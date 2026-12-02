@@ -38,12 +38,6 @@ class CqrsRuntime {
 
   String get actor => _actor;
 
-  /// Read and follow events in this runtime's event store.
-  ///
-  /// For application use only. Other code should use [LogPlayer] directly.
-  /// TODO: this should be removed from here!
-  LogPlayer get logPlayer => _logPlayer;
-
   EventRegistry get eventRegistry => _eventRegistry;
 
   Future<void> execute(Command command) {
