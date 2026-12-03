@@ -220,6 +220,7 @@ Future<bool> _seedCommand(
 }) {
   return database.addStoredCommand(
     StoredCommand(
+      blobs: const [],
       commandId: commandId,
       dependency: dependency ?? CommandDependency(),
       occuredAt: _timestamp,

@@ -8,7 +8,6 @@ environment:
   sdk: ^3.13.4
 
 dependencies:
-  blob: ^1.0.0
   claudare_logging: ^1.0.0
   claudare_crypto: ^1.0.0
   cqrs: ^1.0.0

@@ -51,6 +51,7 @@ final class CqrsTestRuntime extends CqrsRuntime {
       final info = await _eventStore.getStreamInfo(append.streamPath);
       await _eventStore.saveChanges(
         CommandChanges(
+          blobs: const [],
           actor: events[index].actor,
           dependency: CommandDependency(),
           occuredAt: append.occuredAt,

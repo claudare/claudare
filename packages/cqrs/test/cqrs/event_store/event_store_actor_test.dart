@@ -261,6 +261,7 @@ StoredCommand _stored(
   int sequence = 1,
   CommandDependency? dependency,
 }) => StoredCommand(
+  blobs: const [],
   commandId: CommandId(actor, sequence),
   dependency: dependency ?? CommandDependency(),
   occuredAt: DateTime.utc(2026),
@@ -279,6 +280,7 @@ CommandChanges _changes(
   int version = -1,
   CommandDependency? dependency,
 }) => CommandChanges(
+  blobs: const [],
   actor: actor,
   dependency: dependency ?? CommandDependency(),
   occuredAt: DateTime.utc(2026),

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:cqrs/src/cqrs/blob_metadata.dart';
+
 import 'package:cqrs/src/cqrs/command/stored_command.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
@@ -20,15 +22,18 @@ import 'package:mutex/mutex.dart';
 /// This is a reference implementation of the [EventStore].
 /// It is slow yet correct.
 class MemoryEventStore implements EventStore {
-  final StreamController<CommandChange> _commandChanges =
-      StreamController<CommandChange>.broadcast();
-  final StreamController<EventChange> _eventChanges =
-      StreamController<EventChange>.broadcast();
+  final _commandChanges = StreamController<CommandChange>.broadcast();
+  final _eventChanges = StreamController<EventChange>.broadcast();
+  final _blobChanges = StreamController<BlobChange>.broadcast();
+
   final List<_MemoryLogCommand> _commands = [];
   final List<_MemoryLogEvent> _events = [];
   // Each stream links to zero-based indexes in _events, in stream order.
   final Map<String, List<int>> _streamVersions = {};
   final Map<String, bool> _streamDeleted = {};
+  var _blobs =
+      <String, ({int position, CommandId owner, BlobMetadata metadata})>{};
+  int _nextBlobPosition = 0;
 
   final int _eventFetchPageSize;
   final ReadWriteMutex _mutex = ReadWriteMutex();
@@ -45,6 +50,9 @@ class MemoryEventStore implements EventStore {
 
   @override
   Stream<EventChange> get eventChanges => _eventChanges.stream;
+
+  @override
+  Stream<BlobChange> get blobChanges => _blobChanges.stream;
 
   void _publishChanges(
     ChangeOrigin origin,
@@ -95,6 +103,23 @@ class MemoryEventStore implements EventStore {
     }
     return CommandDependency(values);
   }
+
+  @override
+  Future<PaginatedResult<BlobMetadata>> getNextBlobMetadatas(
+    int logPosition,
+    int count,
+  ) => _read('Failed to read blobs', () {
+    if (logPosition < 0) throw ArgumentError.value(logPosition, 'logPosition');
+    if (count <= 0) throw ArgumentError.value(count, 'count');
+    final entries = _blobs.values
+        .where((entry) => entry.position >= logPosition)
+        .take(count)
+        .toList();
+    return PaginatedResult(
+      data: [for (final entry in entries) entry.metadata],
+      next: entries.isEmpty ? null : entries.last.position + 1,
+    );
+  });
 
   @override
   Future<EventDatabaseState> getState() =>
@@ -231,6 +256,10 @@ class MemoryEventStore implements EventStore {
               commandId: commandId,
               dependency: command.dependency,
               occuredAt: command.occuredAt,
+              blobs: [
+                for (final entry in _blobs.values)
+                  if (entry.owner == commandId) entry.metadata,
+              ],
               events: [
                 for (var index = 0; index < _events.length; index++)
                   if (_events[index].eventId.commandId == commandId)
@@ -251,8 +280,25 @@ class MemoryEventStore implements EventStore {
     required CommandDependency dependency,
     required DateTime occuredAt,
     required List<EventAppend> events,
+    required List<BlobMetadata> blobs,
     required bool remote,
   }) {
+    final updated = blobs.isEmpty ? _blobs : Map.of(_blobs);
+    var position = _nextBlobPosition;
+    for (final blob in blobs) {
+      final previous = updated.remove(blob.blobId);
+      if (blob is BlobDeleted && previous == null) {
+        throw Exception('Unknown blob: ${blob.blobId}');
+      }
+      if (blob is BlobCreated && previous != null) {
+        throw Exception('Duplicate blob: ${blob.blobId}');
+      }
+      updated[blob.blobId] = (
+        position: position++,
+        owner: previous?.owner ?? commandId,
+        metadata: blob,
+      );
+    }
     final command = _MemoryLogCommand(
       commandId: commandId,
       dependency: dependency,
@@ -325,6 +371,8 @@ class MemoryEventStore implements EventStore {
           )
           .add(eventIndex);
     }
+    _blobs = updated;
+    _nextBlobPosition = position;
     _commands.add(command);
     _events.addAll(appended);
     _streamVersions.addAll(streamVersions);
@@ -356,8 +404,12 @@ class MemoryEventStore implements EventStore {
           dependency: command.dependency,
           occuredAt: command.occuredAt,
           events: events,
+          blobs: command.blobs,
           remote: true,
         );
+        if (command.blobs.isNotEmpty) {
+          _blobChanges.add(const BlobChange(origin: ChangeOrigin.remote));
+        }
         _publishChanges(ChangeOrigin.remote, command.commandId, events);
         return true;
       });
@@ -365,6 +417,9 @@ class MemoryEventStore implements EventStore {
   @override
   Future<void> saveChanges(CommandChanges changes) =>
       _write('Failed to append command batch', () {
+        if (changes.events.isEmpty && changes.blobs.isNotEmpty) {
+          throw ArgumentError('Blob changes require an event');
+        }
         if (changes.isEmpty()) return;
         final state = _getState();
         if (!state.logVersion.contains(changes.dependency)) {
@@ -387,8 +442,12 @@ class MemoryEventStore implements EventStore {
           dependency: changes.dependency,
           occuredAt: changes.occuredAt,
           events: changes.events,
+          blobs: changes.blobs,
           remote: false,
         );
+        if (changes.blobs.isNotEmpty) {
+          _blobChanges.add(const BlobChange(origin: ChangeOrigin.local));
+        }
         _publishChanges(ChangeOrigin.local, commandId, changes.events);
       });
 }

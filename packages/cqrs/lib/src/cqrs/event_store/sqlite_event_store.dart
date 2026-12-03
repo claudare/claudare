@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'package:cqrs/src/cqrs/blob_metadata.dart';
+
 import 'dart:typed_data';
 
 import 'package:common/common.dart';
@@ -50,20 +53,31 @@ final eventDatabaseMigrations =
           occured_at INTEGER NOT NULL,
           UNIQUE(id_actor, id_sequence, id_index)
         );''');
+        // NOTE: event indexes are wierd.
         tx.execute(
           'CREATE INDEX idx_event_stream ON event(stream_path, stream_version);',
         );
         tx.execute('''CREATE UNIQUE INDEX idx_log_event_stream_version
           ON event(stream_path, stream_version);''');
+        tx.execute('''CREATE TABLE blob(
+          log_position INTEGER PRIMARY KEY NOT NULL CHECK(log_position >= 0),
+          blob_id TEXT NOT NULL,
+          id_actor TEXT NOT NULL,
+          id_sequence INTEGER NOT NULL,
+          deleted INTEGER NOT NULL CHECK(deleted IN (0, 1)),
+          UNIQUE(blob_id)
+        );''');
+        tx.execute(
+          'CREATE INDEX idx_blob_command ON blob(id_actor, id_sequence)',
+        );
       }),
     );
 
 /// Stores commands and events in SQLite transactions.
 class SqliteEventStore implements EventStore {
-  final StreamController<CommandChange> _commandChanges =
-      StreamController<CommandChange>.broadcast();
-  final StreamController<EventChange> _eventChanges =
-      StreamController<EventChange>.broadcast();
+  final _commandChanges = StreamController<CommandChange>.broadcast();
+  final _eventChanges = StreamController<EventChange>.broadcast();
+  final _blobChanges = StreamController<BlobChange>.broadcast();
   final IsolateSqlite _database;
 
   final int _eventFetchPageSize;
@@ -81,6 +95,9 @@ class SqliteEventStore implements EventStore {
 
   @override
   Stream<EventChange> get eventChanges => _eventChanges.stream;
+
+  @override
+  Stream<BlobChange> get blobChanges => _blobChanges.stream;
 
   void _publishChanges(
     ChangeOrigin origin,
@@ -115,6 +132,23 @@ class SqliteEventStore implements EventStore {
 
   /// Creates or migrates the event schema before use.
   Future<void> migrate() => eventDatabaseMigrations.migrate(_database);
+
+  @override
+  Future<PaginatedResult<BlobMetadata>> getNextBlobMetadatas(
+    int logPosition,
+    int count,
+  ) => _transaction('Failed to read blobs', (tx) {
+    if (logPosition < 0) throw ArgumentError.value(logPosition, 'logPosition');
+    if (count <= 0) throw ArgumentError.value(count, 'count');
+    final rows = tx.query(
+      'SELECT blob_id, deleted, log_position FROM blob WHERE log_position >= ? ORDER BY log_position LIMIT ?',
+      [logPosition, count],
+    );
+    return PaginatedResult(
+      data: [for (final row in rows) _blobMetadata(row)],
+      next: rows.isEmpty ? null : rows.last.field<int>('log_position') + 1,
+    );
+  });
 
   @override
   Future<EventDatabaseState> getState() =>
@@ -298,6 +332,11 @@ class SqliteEventStore implements EventStore {
           ORDER BY id_index ASC;''',
           [commandId.actor, commandId.sequence],
         );
+        final blobRows = tx.query(
+          'SELECT blob_id, deleted FROM blob WHERE id_actor = ? AND id_sequence = ? ORDER BY log_position',
+          [commandId.actor, commandId.sequence],
+        );
+
         return StoredCommand(
           commandId: commandId,
           dependency: _decodeDependency(
@@ -315,6 +354,7 @@ class SqliteEventStore implements EventStore {
                 occuredAt: _date(row.field<int>('occured_at')),
               ),
           ],
+          blobs: [for (final row in blobRows) _blobMetadata(row)],
         );
       });
 
@@ -323,7 +363,10 @@ class SqliteEventStore implements EventStore {
     final commandId = await _transaction('Failed to append command batch', (
       tx,
     ) {
-      if (changes.events.isEmpty) return null;
+      if (changes.events.isEmpty && changes.blobs.isNotEmpty) {
+        throw ArgumentError('Blob changes require an event');
+      }
+      if (changes.isEmpty()) return null;
       final state = _getState(tx);
       if (!state.logVersion.contains(changes.dependency)) {
         throw StateError('command dependency is not in the log');
@@ -347,11 +390,15 @@ class SqliteEventStore implements EventStore {
         dependency: changes.dependency,
         occuredAt: changes.occuredAt,
         events: changes.events,
+        blobs: changes.blobs,
         remote: false,
       );
       return commandId;
     });
     if (commandId == null) return;
+    if (changes.blobs.isNotEmpty) {
+      _blobChanges.add(const BlobChange(origin: ChangeOrigin.local));
+    }
     _publishChanges(ChangeOrigin.local, commandId, [
       for (final event in changes.events) event.streamPath,
     ]);
@@ -382,11 +429,15 @@ class SqliteEventStore implements EventStore {
               occuredAt: event.occuredAt,
             ),
         ],
+        blobs: command.blobs,
         remote: true,
       );
       return true;
     });
     if (added) {
+      if (command.blobs.isNotEmpty) {
+        _blobChanges.add(const BlobChange(origin: ChangeOrigin.remote));
+      }
       _publishChanges(ChangeOrigin.remote, command.commandId, [
         for (final event in command.events) event.streamPath,
       ]);
@@ -421,6 +472,7 @@ void _append(
   required CommandDependency dependency,
   required DateTime occuredAt,
   required List<EventAppend> events,
+  required List<BlobMetadata> blobs,
   required bool remote,
 }) {
   tx.execute(
@@ -437,7 +489,29 @@ void _append(
     ],
   );
   _insertLogEvents(tx, commandId, events);
+  if (blobs.isEmpty) return;
+  var position = _nextLogPosition(tx, 'blob');
+  for (final blob in blobs) {
+    if (blob is BlobCreated) {
+      tx.execute(
+        'INSERT INTO blob(log_position, blob_id, id_actor, id_sequence, deleted) VALUES (?, ?, ?, ?, 0)',
+        [position++, blob.blobId, commandId.actor, commandId.sequence],
+      );
+    } else {
+      final result = tx.execute(
+        'UPDATE blob SET log_position = ?, deleted = 1 WHERE blob_id = ?',
+        [position++, blob.blobId],
+      );
+      if (result.modified == 0) {
+        throw Exception('Unknown blob: ${blob.blobId}');
+      }
+    }
+  }
 }
+
+BlobMetadata _blobMetadata(Row row) => row.field<int>('deleted') == 1
+    ? BlobDeleted(blobId: row.field<String>('blob_id'))
+    : BlobCreated(blobId: row.field<String>('blob_id'));
 
 int _nextLogPosition(SyncContext tx, String table) {
   final highest = tx

@@ -52,6 +52,7 @@ void main() {
 }
 
 StoredCommand _event(String actor, int sequence) => StoredCommand(
+  blobs: const [],
   commandId: CommandId(actor, sequence),
   dependency: CommandDependency(),
   occuredAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
@@ -65,6 +66,7 @@ StoredCommand _event(String actor, int sequence) => StoredCommand(
 );
 
 StoredCommand _deleted(String actor, int sequence) => StoredCommand(
+  blobs: const [],
   commandId: CommandId(actor, sequence),
   dependency: CommandDependency(),
   occuredAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),

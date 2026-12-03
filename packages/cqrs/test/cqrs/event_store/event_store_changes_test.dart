@@ -17,6 +17,43 @@ void main() {
         store = session.store;
       });
 
+      test('repeated deletion advances the original blob tombstone', () async {
+        const deleted = BlobDeleted(blobId: 'b');
+        await store.saveChanges(
+          _changes(blobs: const [BlobCreated(blobId: 'b')]),
+        );
+        await store.saveChanges(_changes(version: 0, blobs: [deleted]));
+        await store.saveChanges(_changes(version: 1, blobs: [deleted]));
+
+        final page = await store.getNextBlobMetadatas(0, 3);
+        expect(page.data.single.toJson(), deleted.toJson());
+        expect(page.next, 3);
+      });
+
+      test('deleting an unknown blob rolls back an earlier creation', () async {
+        await expectLater(
+          store.saveChanges(
+            _changes(
+              blobs: const [
+                BlobCreated(blobId: 'a'),
+                BlobDeleted(blobId: 'unknown'),
+              ],
+            ),
+          ),
+          throwsA(isA<EventStoreException>()),
+        );
+        expect((await store.getNextBlobMetadatas(0, 1)).data, isEmpty);
+      });
+
+      test('creating a duplicate blob rolls back the first creation', () async {
+        const blob = BlobCreated(blobId: 'a');
+        await expectLater(
+          store.saveChanges(_changes(blobs: [blob, blob])),
+          throwsA(isA<EventStoreException>()),
+        );
+        expect((await store.getNextBlobMetadatas(0, 1)).data, isEmpty);
+      });
+
       test('local write emits one command and one change per event', () async {
         final command = store.commandChanges.first;
         final events = store.eventChanges.take(4).toList();
@@ -92,6 +129,7 @@ void main() {
         await expectLater(
           store.saveChanges(
             CommandChanges(
+              blobs: const [],
               actor: valid.actor,
               dependency: valid.dependency,
               occuredAt: valid.occuredAt,
@@ -164,12 +202,14 @@ void main() {
 }
 
 CommandChanges _changes({
+  List<BlobMetadata> blobs = const [],
   int count = 1,
   int version = -1,
   CommandDependency? dependency,
 }) {
   final time = DateTime.utc(2026);
   return CommandChanges(
+    blobs: blobs,
     actor: 'actor',
     dependency: dependency ?? CommandDependency(),
     occuredAt: time,
@@ -185,9 +225,14 @@ CommandChanges _changes({
   );
 }
 
-StoredCommand _storedCommand(CommandId commandId, List<String> streams) {
+StoredCommand _storedCommand(
+  CommandId commandId,
+  List<String> streams, {
+  List<BlobMetadata> blobs = const [],
+}) {
   final time = DateTime.utc(2026);
   return StoredCommand(
+    blobs: blobs,
     commandId: commandId,
     dependency: CommandDependency(),
     occuredAt: time,
