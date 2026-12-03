@@ -10,10 +10,9 @@ Important workspace packages are listed below.
 
 | Package            | Ownership                                                    |
 | ------------------ | ------------------------------------------------------------ |
-| `cqrs`             | Commands, event codecs and storage, projections, runtime     |
-| `blob`             | Blob storage, CQRS integration, and blob replication         |
+| `cqrs`             | Commands, events, blob storage, projections, and runtime     |
 | `crdt`             | Text CRDT, editor binding, and timestamp-based value helpers |
-| `sync`             | Actor identities and replication coordination                |
+| `sync`             | Actor identities, command replication, and blob replication  |
 | `transport`        | Peer discovery, channels, and protocol multiplexing          |
 | `id_generator`     | ID generation                                                |
 | `time_provider`    | System and deterministic clocks                              |
@@ -48,10 +47,10 @@ after a command before reading its changes.
 
 ### Large file storage
 
-Large files (blobs) are stored in the `BlobStore`. Commands can save and delete
-blobs by injecting `BlobWriter` into the concrete `Command`. Blobs can be read
-using the `BlobReader` interface. Blob bytes are stored separately from events.
-However, their metadata is saved to the event-store within the same command.
+Supply a `BlobStore` to `CqrsRuntime` to store blob bytes separately from
+events. Commands use `context.blob.save` and `context.blob.delete` alongside
+an event. The event store commits the blob metadata with that event. Use
+`runtime.readBlob` to read the bytes by ID.
 
 ### Replication
 
