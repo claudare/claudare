@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 Future<void> seed(EventStore store, String id) async {
   await store.addStoredCommand(
     StoredCommand(
+      blobs: const [],
       commandId: CommandId(id, 1),
       dependency: CommandDependency(),
       occuredAt: DateTime.utc(2026),

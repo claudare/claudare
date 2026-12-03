@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:blob/blob.dart';
 import 'package:blob/src/blob_event.dart';
-import 'package:cqrs/cqrs.dart';
+import 'package:cqrs/cqrs.dart' hide BlobCreated;
 import 'package:cqrs/cqrs_test_utils.dart';
 import 'package:test/test.dart';
 
@@ -246,6 +246,7 @@ final class _Command implements Command {
 }
 
 StoredCommand _storedEvent(String stream, EncodedEvent event) => StoredCommand(
+  blobs: const [],
   commandId: const CommandId('remote', 1),
   dependency: CommandDependency(),
   occuredAt: DateTime.utc(2026),

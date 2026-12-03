@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:blob/blob.dart';
 import 'package:blob/src/blob_cleanup_projection.dart';
 import 'package:blob/src/blob_event.dart';
 import 'package:blob/src/path.dart';
-import 'package:cqrs/cqrs.dart';
+import 'package:cqrs/cqrs.dart' hide BlobCreated;
 
 abstract interface class BlobWriter {
   Future<String> save(Uint8List data);

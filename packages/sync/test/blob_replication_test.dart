@@ -44,6 +44,7 @@ void main() {
     await firstBlobs.save('id', Uint8List.fromList([1, 2]));
     await firstEvents.addStoredCommand(
       StoredCommand(
+        blobs: const [],
         commandId: const CommandId('id', 1),
         dependency: CommandDependency(),
         occuredAt: DateTime.utc(2026),

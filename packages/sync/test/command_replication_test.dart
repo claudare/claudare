@@ -820,6 +820,7 @@ StoredCommand _command(
 }) {
   final time = DateTime.utc(2026);
   return StoredCommand(
+    blobs: const [],
     commandId: CommandId(actor, sequence),
     dependency: CommandDependency(dependency),
     occuredAt: time,
@@ -841,6 +842,7 @@ Future<void> _append(EventStore store, String actor) async {
   final info = await store.getStreamInfo(actor);
   await store.saveChanges(
     CommandChanges(
+      blobs: const [],
       actor: actor,
       dependency: (await store.getState()).logVersion,
       occuredAt: time,

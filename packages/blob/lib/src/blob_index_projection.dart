@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:blob/src/blob_event.dart';
 import 'package:blob/src/path.dart';
-import 'package:cqrs/cqrs.dart';
+import 'package:cqrs/cqrs.dart' hide BlobCreated;
 
 /// Tracks active and permanently deleted blob stream IDs.
 final class BlobIndexProjection

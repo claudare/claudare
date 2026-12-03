@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:blob/src/blob_event.dart';
-import 'package:blob/src/blob_store/blob_store.dart';
 import 'package:blob/src/path.dart';
 import 'package:cqrs/cqrs.dart';
 

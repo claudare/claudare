@@ -4,7 +4,6 @@ import 'package:blob/src/path.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 
-import '../blob_store/blob_store.dart';
 import 'blob_replication_channel.dart';
 import 'blob_replication_exception.dart';
 import 'blob_replication_message.dart';

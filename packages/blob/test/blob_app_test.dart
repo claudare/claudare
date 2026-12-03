@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:blob/blob.dart';
 import 'package:blob/src/blob_event.dart';
 import 'package:blob/src/blob_index_projection.dart';
-import 'package:cqrs/cqrs.dart';
+import 'package:cqrs/cqrs.dart' hide BlobCreated;
 import 'package:cqrs/cqrs_test_utils.dart';
 import 'package:id_generator/id_generator.dart';
 import 'package:test/test.dart';

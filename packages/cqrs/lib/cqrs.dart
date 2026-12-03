@@ -12,6 +12,12 @@ export 'src/cqrs/event/event_id.dart';
 export 'src/cqrs/event_store/memory_event_store.dart';
 export 'src/cqrs/event_store/sqlite_event_store.dart';
 
+// blob store
+export 'src/cqrs/blob_metadata.dart';
+export 'src/cqrs/blob_store/blob_store.dart';
+export 'src/cqrs/blob_store/memory_blob_store.dart';
+export 'src/cqrs/blob_store/file_blob_store.dart';
+
 // event
 export 'src/cqrs/event/event_codec.dart';
 export 'src/cqrs/event/encoded_event.dart';
@@ -35,6 +41,7 @@ export 'src/cqrs/projection.dart';
 export 'src/cqrs/log_filter.dart';
 
 // exception
+export 'src/cqrs/exception/blob_not_enabled_exception.dart';
 export 'src/cqrs/exception/command_exception.dart';
 export 'src/cqrs/exception/concurrency_problem.dart';
 export 'src/cqrs/exception/event_codec_exception.dart';

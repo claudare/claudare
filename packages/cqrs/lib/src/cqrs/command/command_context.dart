@@ -1,3 +1,7 @@
+import 'dart:typed_data';
+
+import 'package:cqrs/src/cqrs/blob_metadata.dart';
+import 'package:cqrs/src/cqrs/blob_store/blob_store.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency_builder.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
@@ -8,6 +12,7 @@ import 'package:cqrs/src/cqrs/event/event_append.dart';
 import 'package:cqrs/src/cqrs/event/encoded_event.dart';
 import 'package:cqrs/src/cqrs/event/event_registry.dart';
 import 'package:cqrs/src/cqrs/event_store/event_store.dart';
+import 'package:cqrs/src/cqrs/exception/blob_not_enabled_exception.dart';
 import 'package:cqrs/src/cqrs/exception/stream_already_exists_exception.dart';
 import 'package:cqrs/src/cqrs/exception/stream_not_found_exception.dart';
 import 'package:cqrs/src/cqrs/exception/stream_deleted_exception.dart';
@@ -16,9 +21,37 @@ import 'package:time_provider/time_provider.dart';
 
 part 'command_stream.dart';
 
+class CommandContextBlob implements CommandContextBlobApi {
+  final BlobStore _blobStore;
+  final IdGenerator _idGenerator;
+  final Function(String blobId) _addBlob;
+  final Function(String blobId) _deleteBlob;
+
+  new(this._blobStore, this._idGenerator, this._addBlob, this._deleteBlob);
+
+  @override
+  Future<String> save(Uint8List data) async {
+    final blobId = _idGenerator.generateId();
+    await _blobStore.save(blobId, data);
+    _addBlob(blobId);
+    return blobId;
+  }
+
+  @override
+  Future<Uint8List?> read(String blobId) async {
+    return await _blobStore.get(blobId);
+  }
+
+  @override
+  void delete(String blobId) {
+    _deleteBlob(blobId);
+  }
+}
+
 /// Collects a command's events, stream locks, and dependencies.
 class CommandContext implements CommandContextApi {
   final EventStore _eventStore;
+  final BlobStore? _blobStore;
   final String _actor;
   final StreamReader _streamReader;
   final EventRegistry _eventRegistry;
@@ -26,12 +59,14 @@ class CommandContext implements CommandContextApi {
   final IdGenerator _idGenerator;
   final DateTime _occuredAt;
   final List<EventAppend> _events = [];
+  final List<BlobMetadata> _blobs = [];
   final Map<String, _CommandStreamState> _streams = {};
   final CommandDependencyBuilder _dependency = CommandDependencyBuilder();
   bool _finished = false;
 
   CommandContext({
     required this._eventStore,
+    this._blobStore,
     required this._actor,
     required this._streamReader,
     required this._eventRegistry,
@@ -40,7 +75,25 @@ class CommandContext implements CommandContextApi {
   }) : _timeProvider = timeProvider,
        _occuredAt = timeProvider.now();
 
+  Iterable<BlobCreated> get createdBlobs => _blobs.whereType<BlobCreated>();
+
+  Iterable<BlobDeleted> get deletedBlobs => _blobs.whereType<BlobDeleted>();
+
   CommandDependency get dependency => _dependency.finish();
+
+  @override
+  CommandContextBlob get blob {
+    _ensureOpen();
+    if (_blobStore == null) {
+      throw BlobNotEnabledException();
+    }
+    return CommandContextBlob(
+      _blobStore,
+      _idGenerator,
+      (blobId) => _blobs.add(BlobCreated(blobId: blobId)),
+      (blobId) => _blobs.add(BlobDeleted(blobId: blobId)),
+    );
+  }
 
   @override
   CommandStream<TEvent> stream<TEvent extends Object>(String streamPath) {
@@ -65,6 +118,7 @@ class CommandContext implements CommandContextApi {
         _streams.values.map((state) => state.lock).whereType<StreamLock>(),
       ),
       events: List.unmodifiable(_events),
+      blobs: List.unmodifiable(_blobs),
     );
   }
 

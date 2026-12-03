@@ -221,6 +221,7 @@ StoredCommand _command(
   CommandDependency? dependency,
   int eventCount = 1,
 }) => StoredCommand(
+  blobs: const [],
   commandId: CommandId(actor, sequence),
   dependency: dependency ?? CommandDependency(),
   occuredAt: DateTime.utc(2026),
@@ -235,6 +236,7 @@ StoredCommand _command(
 );
 
 StoredCommand _streamEvent(String actor) => StoredCommand(
+  blobs: const [],
   commandId: CommandId(actor, 1),
   dependency: CommandDependency(),
   occuredAt: DateTime.utc(2026),
@@ -248,6 +250,7 @@ StoredCommand _streamEvent(String actor) => StoredCommand(
 );
 
 StoredCommand _streamDeletion() => StoredCommand(
+  blobs: const [],
   commandId: const CommandId('delete', 1),
   dependency: CommandDependency(),
   occuredAt: DateTime.utc(2026),

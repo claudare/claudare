@@ -1,3 +1,4 @@
+import 'package:cqrs/src/cqrs/blob_metadata.dart';
 import 'package:cqrs/src/cqrs/log_filter.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
@@ -52,6 +53,12 @@ final class EventChange {
   const EventChange({required this.stream});
 }
 
+final class BlobChange {
+  final ChangeOrigin origin;
+
+  const new({required this.origin});
+}
+
 class PaginatedResult<T> {
   final List<T> data;
   final int? next;
@@ -59,6 +66,7 @@ class PaginatedResult<T> {
   const PaginatedResult({required this.data, required this.next});
 }
 
+// NOTE: rename to EventStoreEventReplication.
 abstract interface class EventStoreReplication {
   /// Broadcasts commands saved after listening begins.
   Stream<CommandChange> get commandChanges;
@@ -95,7 +103,20 @@ abstract interface class EventStoreReplication {
   );
 }
 
-abstract interface class EventStore implements EventStoreReplication {
+abstract interface class EventStoreBlobReplication {
+  /// Broadcasts one blob change per command saved after listening begins.
+  Stream<BlobChange> get blobChanges;
+
+  /// Returns at most [count] [BlobMetadata].
+  /// Reads from the inclusive position, skipping holes left by deletions.
+  Future<PaginatedResult<BlobMetadata>> getNextBlobMetadatas(
+    int logPosition,
+    int count,
+  );
+}
+
+abstract interface class EventStore
+    implements EventStoreReplication, EventStoreBlobReplication {
   /// Returns stream state.
   Future<StreamInfo> getStreamInfo(String streamPath);
 
