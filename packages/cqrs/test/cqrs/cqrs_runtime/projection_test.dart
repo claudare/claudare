@@ -426,6 +426,26 @@ void main() {
       ]);
     });
 
+    test('publishes one live update with all events from a command', () async {
+      final runtime = CqrsTestRuntime(eventStore: store);
+      runtime.eventRegistry.add(const ProjectionEventCodec());
+      final live = runtime.liveProjection(_Projection<ProjectionEvent>());
+      addTearDown(live.stop);
+      await live.latest();
+      final snapshots = live.updates.map(_values).toList();
+      final updated = live.updates.skip(1).first;
+
+      await runtime.execute(const _AppendProjectionEvents());
+      await updated;
+      await live.latest();
+      await live.stop();
+
+      expect(await snapshots, [
+        <String>[],
+        ['first', 'second'],
+      ]);
+    });
+
     test('replays the current model to a late listener', () async {
       final live = create(_Projection<ProjectionEvent>());
       await live.latest();
@@ -803,6 +823,18 @@ Future<void> _expectFailure<T>(
 class _Model<T extends Object> {
   final events = <EventEnvelope<T>>[];
   final deletions = <StreamDeletion>[];
+}
+
+final class _AppendProjectionEvents implements Command {
+  const _AppendProjectionEvents();
+
+  @override
+  Future<void> handle(CommandContextApi ctx) async {
+    final stream = ctx.stream<ProjectionEvent>('notes/one');
+    await stream.lockLatest();
+    stream.append(const ProjectionEvent('first'));
+    stream.append(const ProjectionEvent('second'));
+  }
 }
 
 class _Projection<T extends Object> implements Projection<_Model<T>, T> {
