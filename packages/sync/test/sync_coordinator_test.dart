@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:blob/blob.dart';
-
 import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -16,14 +14,14 @@ import 'package:transport_test/transport_test.dart';
 import 'sync_test_utils.dart';
 
 void main() {
-  test('blob sessions announce and serve newly stored bytes', () async {
+  test('blob sessions serve stored bytes on request', () async {
     final blobs = MemoryBlobStore();
     final h = await _Harness.create(blobStore: blobs);
     final peer = h.discover();
     await flushMessages();
     await blobs.save('id', Uint8List.fromList([1]));
     await flushMessages();
-    expect(peer.blobMessages.single, isA<BlobReplicationMessageAvailable>());
+    expect(peer.blobMessages, isEmpty);
     peer.sendBlob(const BlobReplicationMessageRequest(blobId: 'id'));
     await flushMessages();
     expect(peer.blobMessages.last, isA<BlobReplicationMessageData>());
@@ -58,17 +56,13 @@ void main() {
     );
   });
 
-  test('closing coordinator stops availability announcements', () async {
-    final blobs = MemoryBlobStore();
-    final h = await _Harness.create(blobStore: blobs);
+  test('a peer without blob storage replies missing', () async {
+    final h = await _Harness.create();
     final peer = h.discover();
     await flushMessages();
-    await h.coordinator.close();
+    peer.sendBlob(const BlobReplicationMessageRequest(blobId: 'absent'));
     await flushMessages();
-    await blobs.save('id', Uint8List(0));
-    await flushMessages();
-    expect(peer.blobMessages, isEmpty);
-    expect(h.clock.activeTimers, 0);
+    expect(peer.blobMessages.single, isA<BlobReplicationMessageMissing>());
   });
 
   test('failure timestamps update only when a new failure occurs', () async {
@@ -976,49 +970,27 @@ class _Peer {
       .add(const BlobReplicationMessageCodec().encode(message));
 }
 
-class _Store implements EventStoreReplication {
-  @override
-  Stream<EventChange> get eventChanges => store.eventChanges;
-
-  @override
-  Future<PaginatedResult<StoredEvent>> getLogEvents(
-    LogFilter filter,
-    int position,
-  ) => store.getLogEvents(filter, position);
-
-  final store = MemoryEventStore();
+class _Store extends MemoryEventStore {
   Future<EventDatabaseState> Function()? readState;
   Future<bool> Function(StoredCommand)? save;
   int stateReads = 0;
   int saves = 0;
 
   @override
-  Stream<CommandChange> get commandChanges => store.commandChanges;
-
-  @override
   Future<EventDatabaseState> getState() {
     stateReads++;
-    return readState?.call() ?? store.getState();
+    return readState?.call() ?? super.getState();
   }
 
   @override
   Future<bool> addStoredCommand(StoredCommand command) {
     saves++;
-    return save?.call(command) ?? store.addStoredCommand(command);
+    return save?.call(command) ?? super.addStoredCommand(command);
   }
-
-  @override
-  Future<StoredCommand?> getStoredCommand(CommandId commandId) =>
-      store.getStoredCommand(commandId);
-
-  @override
-  Future<List<CommandId>> getNextCommandIds(
-    CommandDependency dependency,
-    int count,
-  ) => store.getNextCommandIds(dependency, count);
 }
 
 StoredCommand _command({String actor = 'writer'}) => StoredCommand(
+  blobs: const [],
   commandId: CommandId(actor, 1),
   dependency: CommandDependency(),
   occuredAt: DateTime.utc(2026),

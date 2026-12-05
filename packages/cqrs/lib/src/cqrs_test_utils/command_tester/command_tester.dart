@@ -107,6 +107,7 @@ class CommandTester {
       final timestamp = _timeProvider.now();
       await _eventStore.saveChanges(
         CommandChanges(
+          blobs: const [],
           actor: _testActor,
           dependency: CommandDependency(),
           occuredAt: timestamp,

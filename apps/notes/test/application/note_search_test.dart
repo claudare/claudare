@@ -110,6 +110,7 @@ void main() {
     final time = DateTime.utc(2026);
     final accepted = await store.addStoredCommand(
       StoredCommand(
+        blobs: const [],
         commandId: const CommandId('deleting-actor', 1),
         dependency: (await store.getState()).logVersion,
         occuredAt: time,

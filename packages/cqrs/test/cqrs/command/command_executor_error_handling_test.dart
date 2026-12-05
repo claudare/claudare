@@ -2,20 +2,109 @@ import 'package:id_generator/id_generator.dart';
 
 import 'dart:typed_data';
 
-import 'package:cqrs/src/cqrs/cqrs_runtime/log_player.dart';
-import 'package:cqrs/src/cqrs/command/command.dart';
+import 'package:cqrs/cqrs.dart';
+
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
-import 'package:cqrs/src/cqrs/command/command_context_api.dart';
 import 'package:cqrs/src/cqrs/command/command_executor.dart';
-import 'package:cqrs/src/cqrs/event/event_codec.dart';
-import 'package:cqrs/src/cqrs/event/event_registry.dart';
-import 'package:cqrs/src/cqrs/event_store/event_store.dart';
-import 'package:cqrs/src/cqrs/event_store/memory_event_store.dart';
-import 'package:cqrs/src/cqrs/log_filter.dart';
 import 'package:test/test.dart';
 import 'package:time_provider/time_provider.dart';
 
 void main() {
+  CqrsRuntime runtime([BlobStore? blobs]) => CqrsRuntime(
+    eventStore: MemoryEventStore(),
+    blobStore: blobs,
+    actor: 'actor',
+    idGenerator: IdGeneratorSequential(),
+    timeProvider: FakeTimeProviderStatic.unixMilliseconds(0),
+  )..eventRegistry.add(const _EventCodec());
+
+  test('runtime shares committed blob bytes with command handlers', () async {
+    final app = runtime(MemoryBlobStore());
+    late String id;
+    await app.execute(
+      _CallbackCommand((ctx) async {
+        final stream = ctx.stream<_Event>('new');
+        await stream.mustNotExist();
+        id = await ctx.blob.save(Uint8List.fromList([7]));
+        stream.append(const _Event());
+      }),
+    );
+    expect(await app.readBlob(id), [7]);
+    await app.execute(
+      _CallbackCommand((ctx) async {
+        final stream = ctx.stream<_Event>('another');
+        await stream.mustNotExist();
+        expect(await ctx.blob.read(id), [7]);
+        ctx.blob.delete(id);
+        stream.append(const _Event());
+      }),
+    );
+    expect(await app.readBlob(id), isNull);
+  });
+
+  test('runtime reports disabled blob access', () async {
+    final app = runtime();
+    expect(() => app.readBlob('a'), throwsA(isA<BlobNotEnabledException>()));
+    await expectLater(
+      app.execute(
+        _CallbackCommand((ctx) async {
+          await ctx.blob.read('a');
+        }),
+      ),
+      throwsA(isA<BlobNotEnabledException>()),
+    );
+  });
+
+  test(
+    'blob-only command failure cleans up saves and preserves pending deletions',
+    () async {
+      final bytes = MemoryBlobStore();
+      await bytes.save('existing', Uint8List(1));
+      await expectLater(
+        runtime(bytes).execute(
+          _CallbackCommand((ctx) async {
+            await ctx.blob.save(Uint8List(2));
+            ctx.blob.delete('existing');
+          }),
+        ),
+        throwsException,
+      );
+      expect(await bytes.listIds(), ['existing']);
+    },
+  );
+
+  test('handler failure cleans up saved bytes', () async {
+    final bytes = MemoryBlobStore();
+    final failure = StateError('failed');
+    await expectLater(
+      runtime(bytes).execute(
+        _CallbackCommand((ctx) async {
+          await ctx.blob.save(Uint8List(1));
+          throw failure;
+        }),
+      ),
+      throwsA(same(failure)),
+    );
+    expect(await bytes.listIds(), isEmpty);
+  });
+
+  test('store rejection cleans up saved bytes', () async {
+    final bytes = MemoryBlobStore();
+    await expectLater(
+      runtime(bytes).execute(
+        _CallbackCommand((ctx) async {
+          final stream = ctx.stream<_Event>('new');
+          await stream.mustNotExist();
+          stream.append(const _Event());
+          await ctx.blob.save(Uint8List(1));
+          ctx.blob.delete('unknown');
+        }),
+      ),
+      throwsException,
+    );
+    expect(await bytes.listIds(), isEmpty);
+  });
+
   test('propagates command exceptions unchanged', () async {
     final database = MemoryEventStore();
     final exception = FormatException('invalid command');

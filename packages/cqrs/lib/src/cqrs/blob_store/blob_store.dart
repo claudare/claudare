@@ -16,6 +16,7 @@ abstract interface class BlobStore {
   Future<void> save(String blobId, Uint8List data);
 
   /// Returns the IDs of locally stored blobs, in unspecified order.
+  /// TODO: make this paginated or remove it.
   Future<List<String>> listIds();
 
   /// Deletes a blob if it exists.

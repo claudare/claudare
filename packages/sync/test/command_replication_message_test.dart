@@ -65,6 +65,7 @@ void main() {
     final time = DateTime.utc(2026, 10, 3, 12, 30);
     final original = CommandReplicationMessageCommand(
       StoredCommand(
+        blobs: const [],
         commandId: const CommandId('local', 3),
         dependency: CommandDependency({'local': 2, 'remote': 5}),
         occuredAt: time,
@@ -109,6 +110,7 @@ void main() {
   test('invalid deletion command throws FormatException', () {
     final json = CommandReplicationMessageCommand(
       StoredCommand(
+        blobs: const [],
         commandId: const CommandId('local', 1),
         dependency: CommandDependency(),
         occuredAt: DateTime.utc(2026),

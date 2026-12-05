@@ -115,6 +115,7 @@ void main() {
         final time = DateTime.utc(2026);
         await store.saveChanges(
           CommandChanges(
+            blobs: const [],
             actor: 'local',
             dependency: CommandDependency(),
             occuredAt: time,
@@ -149,6 +150,7 @@ Future<void> _appendPaths(
   final time = DateTime.utc(2026);
   final accepted = await store.addStoredCommand(
     StoredCommand(
+      blobs: const [],
       commandId: CommandId('actor', sequence),
       dependency: CommandDependency(),
       occuredAt: time,

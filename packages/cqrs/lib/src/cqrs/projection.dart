@@ -210,20 +210,23 @@ class LiveProjection<TModel extends Object, TEvent extends Object> {
       }
       while (!_ended && _replayRequested) {
         _replayRequested = false;
+        var applied = false;
         await for (final event in _logPlayer.logReader(
           _projection.filter,
           fromPosition: _position + 1,
         )) {
           if (_ended) break;
-          final applied = await _applyLogEvent(
+          if (await _applyLogEvent(
             _projection,
             _model!,
             event,
             _eventRegistry,
-          );
+          )) {
+            applied = true;
+          }
           _position = event.position;
-          if (applied && !_ended && _ready) _publish();
         }
+        if (applied && !_ended && _ready) _publish();
       }
       if (!_ended) {
         final completion = _latest!;

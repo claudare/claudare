@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:cqrs/src/cqrs/blob_metadata.dart';
 import 'package:cqrs/src/cqrs/command/command_id.dart';
 import 'package:cqrs/src/cqrs/event/encoded_event.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
@@ -10,13 +11,16 @@ class StoredCommand {
   final CommandDependency dependency;
   final DateTime occuredAt;
   final List<StoredCommandEvent> events;
+  final List<BlobMetadata> blobs;
 
   StoredCommand({
     required this.commandId,
     required this.dependency,
     required this.occuredAt,
     required List<StoredCommandEvent> events,
-  }) : events = _validateEvents(List.unmodifiable(events));
+    required List<BlobMetadata> blobs,
+  }) : blobs = List.unmodifiable(blobs),
+       events = _validateEvents(List.unmodifiable(events));
 
   static List<StoredCommandEvent> _validateEvents(
     List<StoredCommandEvent> events,
@@ -43,6 +47,7 @@ class StoredCommand {
     'dependency': dependency.toJson(),
     'occuredAt': occuredAt.toUtc().toIso8601String(),
     'events': [for (final event in events) event.toJson()],
+    'blobs': [for (final blob in blobs) blob.toJson()],
   };
 
   factory StoredCommand.fromJson(Map<String, dynamic> json) => StoredCommand(
@@ -55,12 +60,16 @@ class StoredCommand {
       for (final event in json['events'] as List<dynamic>)
         StoredCommandEvent.fromJson(event as Map<String, dynamic>),
     ],
+    blobs: [
+      for (final blob in json['blobs'] as List<dynamic>)
+        BlobMetadata.fromJson(blob as Map<String, dynamic>),
+    ],
   );
 
   @override
   String toString() =>
       'StoredCommand(commandId: $commandId, dependency: $dependency, '
-      'occuredAt: $occuredAt, events: $events)';
+      'occuredAt: $occuredAt, events: $events, blobs: $blobs)';
 }
 
 /// An event in a [StoredCommand], positioned by its list index.

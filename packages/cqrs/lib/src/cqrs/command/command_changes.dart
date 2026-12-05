@@ -1,3 +1,4 @@
+import 'package:cqrs/src/cqrs/blob_metadata.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
 import 'package:cqrs/src/cqrs/event/event_append.dart';
 
@@ -9,6 +10,7 @@ class CommandChanges {
   final DateTime occuredAt;
   final List<StreamLock> locks;
   final List<EventAppend> events;
+  final List<BlobMetadata> blobs;
 
   const CommandChanges({
     required this.actor,
@@ -16,14 +18,15 @@ class CommandChanges {
     required this.occuredAt,
     required this.locks,
     required this.events,
+    required this.blobs,
   });
 
   bool isEmpty() {
-    return events.isEmpty;
+    return events.isEmpty && blobs.isEmpty;
   }
 
-  /// Checks whether locks are unique by stream and cover every appended event.
   bool isValid() {
+    if (events.isEmpty && blobs.isNotEmpty) return false;
     final lockedStreamPaths = <String>{};
 
     for (final lock in locks) {

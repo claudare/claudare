@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:blob/blob.dart';
+import 'package:cqrs/cqrs.dart';
 import 'package:test/test.dart';
 
 void main() {

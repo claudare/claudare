@@ -124,6 +124,7 @@ Future<void> appendProjectionEvent(
   final time = occuredAt ?? projectionTime;
   final accepted = await store.addStoredCommand(
     StoredCommand(
+      blobs: const [],
       commandId: CommandId(actor, sequence),
       dependency: state.logVersion,
       occuredAt: time,

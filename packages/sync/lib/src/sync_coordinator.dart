@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:blob/blob.dart';
 import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
@@ -9,6 +8,8 @@ import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';
 
 import 'actor/actor_identity_store.dart';
+import 'replication/blob_replication/blob_replication_message_codec.dart';
+import 'replication/blob_replication/blob_replicator.dart';
 import 'replication/command_replication/command_replication_message_codec.dart';
 import 'replication/command_replication/command_replicator.dart';
 import 'sync_defaults.dart';
@@ -24,9 +25,9 @@ typedef TransportFactory = Transport Function();
 /// Protocol failures restart replication on the same peer connection after
 /// [reconnectInterval]. Injected stores remain open.
 class SyncCoordinator {
-  final EventStoreReplication eventStore;
+  final EventStore eventStore;
 
-  /// Enables blob sessions. Share this instance with all local blob writers.
+  /// Enables downloading and serving bytes. Without storage, replies missing.
   final BlobStore? blobStore;
   final ActorIdentityStore identityStore;
   final TransportFactory createTransport;
@@ -247,11 +248,9 @@ class SyncCoordinator {
       session.commandSessions = multiplexer
           .sessions(_commandsProtocol)
           .listen((channel) => _commandSession(generation, session, channel));
-      if (blobStore != null) {
-        session.blobSessions = multiplexer
-            .sessions('blobs')
-            .listen((channel) => _blobSession(generation, session, channel));
-      }
+      session.blobSessions = multiplexer
+          .sessions('blobs')
+          .listen((channel) => _blobSession(generation, session, channel));
     } catch (error) {
       logger.error('Sync peer admission failed');
       if (_admitted(generation, session)) {
@@ -357,10 +356,11 @@ class SyncCoordinator {
           ),
         ),
         eventStore: eventStore,
-        blobStore: blobStore!,
+        blobStore: blobStore,
+        timerFactory: timerFactory,
         logger: logger,
       );
-      session.blobRunning = true;
+      session.blobRunning = blobStore != null;
       void ended([String? failure]) {
         if (!_admitted(generation, session) ||
             !identical(session.blobReplicator, worker)) {

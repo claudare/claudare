@@ -12,6 +12,7 @@ void main() {
   ]) {
     test('$kind survives command JSON serialization', () {
       final original = StoredCommand(
+        blobs: const [],
         commandId: const CommandId('actor', 1),
         dependency: CommandDependency(),
         occuredAt: DateTime.utc(2026),
@@ -41,6 +42,10 @@ void main() {
   }
 
   StoredCommand command() => StoredCommand(
+    blobs: const [
+      BlobCreated(blobId: 'a'),
+      BlobDeleted(blobId: 'b'),
+    ],
     commandId: const CommandId('writer/actor', 3),
     dependency: CommandDependency({'writer/actor': 2, 'peer': 4}),
     occuredAt: DateTime.utc(2026),
@@ -164,6 +169,7 @@ void main() {
 
 StoredCommand _commandWithEvents(List<StoredCommandEvent> events) =>
     StoredCommand(
+      blobs: const [],
       commandId: const CommandId('actor', 1),
       dependency: CommandDependency(),
       occuredAt: DateTime.utc(2026),

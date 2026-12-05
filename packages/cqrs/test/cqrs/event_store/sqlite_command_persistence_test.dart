@@ -255,9 +255,14 @@ void main() {
   );
 }
 
-CommandChanges _changes(String path, {int count = 1}) {
+CommandChanges _changes(
+  String path, {
+  int count = 1,
+  List<BlobMetadata> blobs = const [],
+}) {
   final timestamp = DateTime.utc(2026);
   return CommandChanges(
+    blobs: blobs,
     actor: 'test-actor',
     dependency: CommandDependency(),
     occuredAt: timestamp,
@@ -281,6 +286,7 @@ StoredCommand _bundle(
 }) {
   final time = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   return StoredCommand(
+    blobs: const [],
     commandId: id,
     dependency: dependency ?? CommandDependency(),
     occuredAt: time,

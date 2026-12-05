@@ -70,6 +70,7 @@ void main() {
       test('bundle event order defines stored indexes', () async {
         final bundle = _bundle(CommandId('actor-1', 1), ['one', 'two']);
         final reordered = StoredCommand(
+          blobs: const [],
           commandId: bundle.commandId,
           dependency: bundle.dependency,
           occuredAt: bundle.occuredAt,
@@ -97,6 +98,7 @@ void main() {
 StoredCommand _bundle(CommandId id, List<String> paths) {
   final time = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   return StoredCommand(
+    blobs: const [],
     commandId: id,
     dependency: CommandDependency(),
     occuredAt: time,
