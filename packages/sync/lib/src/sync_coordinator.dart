@@ -22,6 +22,7 @@ typedef TransportFactory = Transport Function();
 /// Owns background transport and replication lifetimes.
 ///
 /// Admits known peers when sessions start; removal leaves active sessions open.
+/// Replicates peering state before starting.
 /// Protocol failures restart replication on the same peer connection after
 /// [reconnectInterval]. Injected stores remain open.
 class SyncCoordinator {

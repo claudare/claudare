@@ -7,8 +7,4 @@ class LocalIdentity {
   final PublicKey publicKey;
 
   const new({required this.publicKey});
-
-  factory LocalIdentity.secureRandom() {
-    return LocalIdentity(publicKey: PublicKey.secureRandom());
-  }
 }
