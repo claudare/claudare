@@ -1,0 +1,174 @@
+import 'dart:typed_data';
+
+import 'package:claudare_crypto/crypto.dart';
+import 'package:ess/ess.dart';
+import 'package:test/test.dart';
+
+class _Codec implements Codec<String> {
+  @override
+  String decode(Uint8List bytes) => String.fromCharCodes(bytes);
+
+  @override
+  Uint8List encode(String event) => Uint8List.fromList(event.codeUnits);
+}
+
+class _Factory implements StateFactory<String> {
+  String? rejected;
+
+  @override
+  _State create() => _State(this);
+}
+
+class _State implements State<String> {
+  final _Factory factory;
+  final events = <RuntimeEvent<String>>[];
+  _State(this.factory);
+
+  @override
+  void apply(RuntimeEvent<String> event) {
+    if (event.event == factory.rejected) throw Exception('Rejected');
+    events.add(event);
+  }
+}
+
+class _Store implements Storage {
+  final events = <StoredEvent>[];
+  final candidates = <ReplicatedEvent>[];
+  bool rejectSave = false;
+
+  @override
+  Future<void> save(StoredEvent event) async {
+    if (rejectSave) throw Exception('Save failed');
+    expect(event.position, events.length);
+    events.add(event);
+  }
+
+  @override
+  Future<ReadResult<StoredEvent>> readPage(int cursor, int pageSize) async {
+    final page = events.skip(cursor + 1).take(pageSize).toList();
+    return ReadResult(page, cursor + page.length);
+  }
+
+  @override
+  Future<List<ReplicatedEvent>> getReplicationEvents(
+    Dvv fromDvv,
+    int pageSize,
+  ) async => candidates.take(pageSize).toList();
+}
+
+void main() {
+  final local = PublicKey.staticValue(1);
+  final remote = PublicKey.staticValue(2);
+  final codec = _Codec();
+  late _Store store;
+  late _Factory factory;
+  Ess<String> open() =>
+      Ess(store: store, actor: local, factory: factory, codec: codec);
+  late Ess<String> ess;
+  ReplicatedEvent peer(int sequence, [Dvv? dep]) => ReplicatedEvent(
+    id: EventId(remote, sequence),
+    dep: dep ?? Dvv.zero(),
+    bytes: codec.encode('peer'),
+  );
+  setUp(() {
+    store = _Store();
+    factory = _Factory();
+    ess = open();
+  });
+
+  test(
+    'local appends preserve dependency snapshots across reopening',
+    () async {
+      await ess.add('one');
+      await ess.add('two');
+      ess = open();
+      await ess.add('three');
+      expect(store.events.map((e) => e.id.sequence), [1, 2, 3]);
+      expect(store.events.map((e) => e.dep.getSequence(local)), [0, 1, 2]);
+      ess.currentDvv.value.clear();
+      expect(ess.currentDvv.getSequence(local), 3);
+    },
+  );
+
+  test('a reopened store accepts a peer event depending on its log', () async {
+    await ess.add('one');
+    ess = open();
+    await ess.addReplicatedEvent(peer(1, Dvv({local: 1})));
+    final reopened = open();
+    final state = await reopened.latest() as _State;
+    final event = state.events.last;
+    expect(event.event, 'peer');
+    expect(event.id.actor, remote);
+    expect(event.id.sequence, 1);
+    expect(event.dep.value, {local: 1});
+    expect(reopened.currentDvv.value, {local: 1, remote: 1});
+  });
+
+  test('concurrent latest calls replay each event once', () async {
+    await ess.add('one');
+    ess = open();
+    await Future.wait([ess.latest(), ess.latest()]);
+    expect((ess.immediateValue() as _State).events, hasLength(1));
+  });
+
+  test('replay resumes at the first rejected event', () async {
+    await ess.add('one');
+    await ess.add('two');
+    ess = open();
+    factory.rejected = 'two';
+    await expectLater(ess.latest(), throwsException);
+    factory.rejected = null;
+    expect(((await ess.latest()) as _State).events.map((e) => e.event), [
+      'one',
+      'two',
+    ]);
+  });
+
+  test('causally inapplicable peer events leave the log unchanged', () async {
+    await ess.addReplicatedEvent(peer(1));
+    for (final event in [
+      peer(1),
+      peer(3),
+      peer(2, Dvv({local: 1})),
+    ]) {
+      await expectLater(ess.addReplicatedEvent(event), throwsException);
+      expect(store.events, hasLength(1));
+    }
+  });
+
+  test('state rejection keeps the peer event out of storage', () async {
+    factory.rejected = 'peer';
+    await expectLater(ess.addReplicatedEvent(peer(1)), throwsException);
+    expect(store.events, isEmpty);
+    expect(ess.currentDvv.value, isEmpty);
+  });
+
+  test('a failed peer save recovers the committed state', () async {
+    await ess.add('one');
+    store.rejectSave = true;
+    await expectLater(ess.addReplicatedEvent(peer(1)), throwsException);
+    expect(((await ess.latest()) as _State).events.single.event, 'one');
+    expect(ess.currentDvv.value, {local: 1});
+  });
+
+  test('an empty candidate page produces an empty batch', () async {
+    expect(await ess.getEventsToReplicate(Dvv.zero()), isEmpty);
+  });
+
+  test(
+    'outgoing batches advance dependencies only for included events',
+    () async {
+      final from = Dvv.zero();
+      final first = peer(1);
+      final second = peer(2, Dvv({remote: 1}));
+      store.candidates.addAll([
+        peer(3),
+        first,
+        peer(2, Dvv({local: 1})),
+        second,
+      ]);
+      expect(await ess.getEventsToReplicate(from), [first, second]);
+      expect(from.value, isEmpty);
+    },
+  );
+}
