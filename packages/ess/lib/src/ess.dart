@@ -1,132 +1,12 @@
 import 'dart:async';
 import 'dart:typed_data';
-
 import 'package:claudare_crypto/crypto.dart';
 import 'package:mutex/mutex.dart';
-
-class ReadResult<T> {
-  final List<T> data;
-  final int cursor; // aka position
-
-  new(this.data, this.cursor);
-}
-
-abstract interface class Codec<T> {
-  T decode(Uint8List bytes);
-  Uint8List encode(T event);
-}
-
-class StoredEvent {
-  final int position;
-  final EventId id;
-  final Dvv dep;
-  final Uint8List bytes;
-
-  new({
-    required this.position,
-    required this.id,
-    required this.dep,
-    required this.bytes,
-  });
-}
-
-class ReplicatedEvent {
-  final EventId id;
-  final Dvv dep;
-  final Uint8List bytes;
-
-  new({required this.id, required this.dep, required this.bytes});
-}
-
-class RuntimeEvent<T> {
-  final EventId id;
-  final Dvv dep;
-  final T event;
-
-  new({required this.id, required this.dep, required this.event});
-}
-
-abstract interface class Storage {
-  Future<void> save(StoredEvent event);
-
-  /// Reads events in ascending position order, strictly after [cursor].
-  Future<ReadResult<StoredEvent>> readPage(int cursor, int pageSize);
-
-  /// Returns events for replication greater then (not including) the peers
-  /// [Dvv]. Events returned are ordered ascending by position.
-  Future<List<ReplicatedEvent>> getReplicationEvents(Dvv fromDvv, int pageSize);
-}
-
-abstract interface class State<T> {
-  /// Event is applied on success. Changes rolled back on failure
-  void apply(RuntimeEvent<T> event);
-}
-
-/// This is used to create the state.
-/// In the future, this could give the serialized state actually :)
-abstract interface class StateFactory<T> {
-  State<T> create();
-}
-
-class EventId {
-  final PublicKey actor;
-  final int sequence;
-
-  new(this.actor, this.sequence);
-}
-
-/// Dotted Version Vector
-class Dvv {
-  final Map<PublicKey, int> value;
-
-  const new(this.value);
-
-  new zero() : this({});
-
-  bool doesDominate(Dvv other) {
-    return other.value.entries.every(
-      (entry) => getSequence(entry.key) >= entry.value,
-    );
-  }
-
-  int getSequence(PublicKey actor) {
-    if (value[actor] == null) {
-      return 0;
-    }
-    return value[actor]!;
-  }
-
-  bool canApply(EventId id, Dvv other) {
-    final sequence = getSequence(id.actor);
-    if (id.sequence != sequence + 1) {
-      // out of order
-      return false;
-    }
-    // also we need to have all of the dependencies
-    return doesDominate(other);
-  }
-
-  Dvv clone() {
-    return Dvv(Map.of(value));
-  }
-
-  Dvv cloneNext(PublicKey actor) {
-    final next = clone();
-    if (next.value[actor] == null) {
-      next.value[actor] = 1;
-    } else {
-      next.value[actor] = next.value[actor]! + 1;
-    }
-    return next;
-  }
-}
-
-class ChangeNotification {
-  final bool isLocal;
-  final int position;
-
-  new({required this.isLocal, required this.position});
-}
+import 'dvv.dart';
+import 'event.dart';
+import 'event_id.dart';
+import 'event_log/event_log.dart';
+import 'state.dart';
 
 abstract interface class LocalEss<T> {
   /// Triggers when the state changes.
@@ -160,7 +40,7 @@ abstract interface class ReplicationEss {
 }
 
 class Ess<T> implements LocalEss<T>, ReplicationEss {
-  final Storage _store;
+  final EventLog _store;
   final Codec<T> _codec;
   final StateFactory<T> _factory;
   final PublicKey _actor;

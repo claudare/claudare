@@ -31,23 +31,18 @@ class _State implements State<String> {
   }
 }
 
-class _Store implements Storage {
-  final events = <StoredEvent>[];
-  final candidates = <ReplicatedEvent>[];
+class _FailingLog extends MemoryEventLog {
   bool rejectSave = false;
 
   @override
   Future<void> save(StoredEvent event) async {
     if (rejectSave) throw Exception('Save failed');
-    expect(event.position, events.length);
-    events.add(event);
+    await super.save(event);
   }
+}
 
-  @override
-  Future<ReadResult<StoredEvent>> readPage(int cursor, int pageSize) async {
-    final page = events.skip(cursor + 1).take(pageSize).toList();
-    return ReadResult(page, cursor + page.length);
-  }
+class _CandidateLog extends MemoryEventLog {
+  final candidates = <ReplicatedEvent>[];
 
   @override
   Future<List<ReplicatedEvent>> getReplicationEvents(
@@ -60,7 +55,7 @@ void main() {
   final local = PublicKey.staticValue(1);
   final remote = PublicKey.staticValue(2);
   final codec = _Codec();
-  late _Store store;
+  late MemoryEventLog store;
   late _Factory factory;
   Ess<String> open() =>
       Ess(store: store, actor: local, factory: factory, codec: codec);
@@ -71,7 +66,7 @@ void main() {
     bytes: codec.encode('peer'),
   );
   setUp(() {
-    store = _Store();
+    store = MemoryEventLog();
     factory = _Factory();
     ess = open();
   });
@@ -83,8 +78,18 @@ void main() {
       await ess.add('two');
       ess = open();
       await ess.add('three');
-      expect(store.events.map((e) => e.id.sequence), [1, 2, 3]);
-      expect(store.events.map((e) => e.dep.getSequence(local)), [0, 1, 2]);
+      expect((await store.readPage(-1, 10)).data.map((e) => e.id.sequence), [
+        1,
+        2,
+        3,
+      ]);
+      expect(
+        (await store.readPage(
+          -1,
+          10,
+        )).data.map((e) => e.dep.getSequence(local)),
+        [0, 1, 2],
+      );
       ess.currentDvv.value.clear();
       expect(ess.currentDvv.getSequence(local), 3);
     },
@@ -132,20 +137,23 @@ void main() {
       peer(2, Dvv({local: 1})),
     ]) {
       await expectLater(ess.addReplicatedEvent(event), throwsException);
-      expect(store.events, hasLength(1));
+      expect((await store.readPage(-1, 10)).data, hasLength(1));
     }
   });
 
   test('state rejection keeps the peer event out of storage', () async {
     factory.rejected = 'peer';
     await expectLater(ess.addReplicatedEvent(peer(1)), throwsException);
-    expect(store.events, isEmpty);
+    expect((await store.readPage(-1, 10)).data, isEmpty);
     expect(ess.currentDvv.value, isEmpty);
   });
 
   test('a failed peer save recovers the committed state', () async {
+    final failing = _FailingLog();
+    store = failing;
+    ess = open();
     await ess.add('one');
-    store.rejectSave = true;
+    failing.rejectSave = true;
     await expectLater(ess.addReplicatedEvent(peer(1)), throwsException);
     expect(((await ess.latest()) as _State).events.single.event, 'one');
     expect(ess.currentDvv.value, {local: 1});
@@ -161,7 +169,10 @@ void main() {
       final from = Dvv.zero();
       final first = peer(1);
       final second = peer(2, Dvv({remote: 1}));
-      store.candidates.addAll([
+      final log = _CandidateLog();
+      store = log;
+      ess = open();
+      log.candidates.addAll([
         peer(3),
         first,
         peer(2, Dvv({local: 1})),
