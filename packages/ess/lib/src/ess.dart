@@ -10,6 +10,9 @@ import 'event_log/event_log.dart';
 import 'state.dart';
 
 abstract interface class LocalEss<TEvent, TState extends State<TEvent>> {
+  /// The current actor's public key
+  PublicKey get actor;
+
   /// Triggers when the state changes.
   Stream<void> get changes;
 
@@ -62,6 +65,11 @@ class Ess<TEvent, TState extends State<TEvent>>
     this._readPageSize = 20,
     this._replicatePageSize = 20,
   });
+
+  @override
+  PublicKey get actor {
+    return _actor;
+  }
 
   @override
   Stream<void> get changes => _changes.stream;

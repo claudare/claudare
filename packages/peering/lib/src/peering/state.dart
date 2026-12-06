@@ -15,6 +15,11 @@ class PeerData {
     this.removed = false,
     this.accepted = false,
   });
+
+  new _fromState(this.actor, _PeerState state)
+    : name = state.name.value,
+      removed = state.removed,
+      accepted = state.accepted;
 }
 
 /// Keeps the string written by the greatest full event version.
@@ -60,31 +65,43 @@ class PeeringState implements State<PeeringEvent> {
     }
   }
 
-  PeeringQuery get query => PeeringQuery._(
-    List.unmodifiable([
+  PeeringQuery query(PublicKey ownActor) => PeeringQuery._(
+    Map.unmodifiable({
       for (final entry in _peers.entries)
-        PeerData(
-          actor: entry.key,
-          name: entry.value.name.value,
-          removed: entry.value.removed,
-          accepted: entry.value.accepted,
-        ),
-    ]),
+        entry.key: PeerData._fromState(entry.key, entry.value),
+    }),
+    ownActor,
   );
 }
 
+/// A snapshot of peer membership from the local actor's perspective.
 class PeeringQuery {
-  final List<PeerData> _peers;
+  final Map<PublicKey, PeerData> _peers;
+  final PublicKey _ownActor;
 
-  new _(this._peers);
+  new _(this._peers, this._ownActor);
 
-  List<PeerData> allPeers() {
-    return _peers;
+  PeerData? getPeer(PublicKey actor) {
+    return _peers[actor];
   }
 
+  PeerData ownPeer() {
+    final peer = getPeer(_ownActor);
+    if (peer == null) throw StateError('Own peer not found');
+    return peer;
+  }
+
+  /// Returns peer records other than the local actor's record.
+  List<PeerData> otherPeers() {
+    return List.unmodifiable(_peers.values.where((p) => p.actor != _ownActor));
+  }
+
+  /// Returns all other peers that can be replicated with.
   List<PublicKey> activePeers() {
     return List.unmodifiable(
-      _peers.where((p) => p.accepted && !p.removed).map((p) => p.actor),
+      _peers.values
+          .where((p) => p.accepted && !p.removed && p.actor != _ownActor)
+          .map((p) => p.actor),
     );
   }
 }

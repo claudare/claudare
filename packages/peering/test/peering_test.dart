@@ -10,15 +10,25 @@ void main() {
   final second = PublicKey.staticValue(2);
   final key = PublicKey.staticValue(3);
   final codec = PeeringEventCodec();
-  PeerData peer(String name) => PeerData(actor: key, name: name);
   late MemoryEventLog log;
   late Peering a;
   late Peering b;
 
-  setUp(() {
+  Future<Peering> openPeering(EventLog eventLog, PublicKey actor) async {
+    final peering = Peering(
+      eventLog: eventLog,
+      identityStore: MemoryIdentityStore(LocalIdentity(publicKey: actor)),
+    );
+    await peering.init();
+    return peering;
+  }
+
+  setUp(() async {
     log = MemoryEventLog();
-    a = Peering(eventLog: log, actor: first);
-    b = Peering(eventLog: MemoryEventLog(), actor: second);
+    a = await openPeering(log, first);
+    b = await openPeering(MemoryEventLog(), second);
+    await a.selfRegister('phone');
+    await b.selfRegister('laptop');
   });
 
   Future<void> replicate(Peering from, Peering to) async {
@@ -29,6 +39,18 @@ void main() {
     for (final event in events) {
       await receiver.addReplicatedEvent(event);
     }
+  }
+
+  Future<void> replicateAcceptance(Peering to, PublicKey actor) {
+    final receiver = to.replication();
+    final dep = receiver.currentDvv;
+    return receiver.addReplicatedEvent(
+      ReplicatedEvent(
+        id: EventId(key, dep.getSequence(key) + 1),
+        dep: dep,
+        bytes: codec.encode(PeerAccepted(actor: actor)),
+      ),
+    );
   }
 
   for (final event in [
@@ -63,74 +85,76 @@ void main() {
   }
 
   test('replicated creation includes the initial name', () async {
-    await a.selfRegister(peer('phone'));
-    final events = await a.replication().getEventsToReplicate(Dvv.zero());
-    await b.replication().addReplicatedEvent(events.single);
-    expect((await b.query).allPeers().single.name, 'phone');
+    await replicate(a, b);
+    final peer = (await b.query).otherPeers().single;
+    expect(peer.name, 'phone');
+    expect(peer.accepted, isFalse);
   });
 
-  test('a created peer becomes active after explicit acceptance', () async {
-    await a.selfRegister(peer('phone'));
-    expect((await a.query).activePeers(), isEmpty);
-    await a.command(PeerAccepted(actor: key));
-    expect((await a.query).activePeers(), [key]);
+  test('active peers exclude the local actor', () async {
+    await replicateAcceptance(a, first);
+    await replicateAcceptance(a, second);
+    await replicate(b, a);
+    expect((await a.query).activePeers(), [second]);
   });
 
   test('replicated acceptance activates an unknown peer', () async {
-    await a.command(PeerAccepted(actor: key));
-    await replicate(a, b);
-    expect((await b.query).activePeers(), [key]);
+    await replicateAcceptance(b, first);
+    expect((await b.query).activePeers(), [first]);
   });
 
   test('reopening restores accepted peers', () async {
-    await a.command(PeerAccepted(actor: key));
-    final query = await Peering(eventLog: log, actor: first).query;
-    expect(query.activePeers(), [key]);
+    await replicateAcceptance(a, second);
+    final reopened = await openPeering(log, first);
+    expect((await reopened.query).activePeers(), [second]);
   });
 
   test('reopening restores renamed and removed peers', () async {
-    await a.selfRegister(peer('phone'));
-    await a.renamePeer(key, 'tablet');
-    await a.removePeer(key);
-    final query = await Peering(eventLog: log, actor: first).query;
+    await replicate(b, a);
+    await replicateAcceptance(a, second);
+    await a.renamePeer(second, 'tablet');
+    await a.removePeer(second);
+    final reopened = await openPeering(log, first);
+    final query = await reopened.query;
     expect(query.activePeers(), isEmpty);
-    expect(query.allPeers().single.name, 'tablet');
-    expect(query.allPeers().single.removed, isTrue);
+    expect(query.otherPeers().single.name, 'tablet');
+    expect(query.otherPeers().single.removed, isTrue);
   });
 
-  test('a causally later creation updates the name', () async {
-    await a.selfRegister(peer('phone'));
-    await a.selfRegister(peer('other'));
-    expect((await a.query).allPeers().single.name, 'other');
+  test('a query retains the local name from when it was read', () async {
+    final snapshot = await a.query;
+    await a.selfRegister('other');
+    expect(snapshot.ownPeer().name, 'phone');
+    expect((await a.query).ownPeer().name, 'other');
   });
 
   test('creating a removed peer preserves its removal', () async {
-    await a.selfRegister(peer('phone'));
-    await a.removePeer(key);
-    await a.selfRegister(peer('other'));
-    final stored = (await a.query).allPeers().single;
+    await replicate(b, a);
+    await a.removePeer(second);
+    await replicate(a, b);
+    await b.selfRegister('other');
+    await replicate(b, a);
+    final stored = (await a.query).otherPeers().single;
     expect(stored.name, 'other');
     expect(stored.removed, isTrue);
   });
 
-  test('concurrent creations converge on the same name', () async {
-    await a.selfRegister(peer('first'));
-    await b.selfRegister(peer('second'));
+  test('concurrent registrations converge on both peers', () async {
     await replicate(b, a);
     await replicate(a, b);
-    expect((await a.query).allPeers().single.name, 'first');
-    expect((await b.query).allPeers().single.name, 'first');
+    expect((await a.query).otherPeers().single.actor, second);
+    expect((await b.query).otherPeers().single.actor, first);
   });
 
   test('concurrent renames converge on the same name', () async {
-    await a.selfRegister(peer('phone'));
-    await replicate(a, b);
-    await a.renamePeer(key, 'first');
-    await b.renamePeer(key, 'second');
     await replicate(a, b);
     await replicate(b, a);
-    expect((await a.query).allPeers().single.name, 'first');
-    expect((await b.query).allPeers().single.name, 'first');
+    await a.renamePeer(first, 'first');
+    await b.renamePeer(first, 'second');
+    await replicate(a, b);
+    await replicate(b, a);
+    expect((await a.query).ownPeer().name, 'first');
+    expect((await b.query).otherPeers().single.name, 'first');
   });
 
   test('replicated removal of a missing peer is rejected', () async {
@@ -143,6 +167,6 @@ void main() {
       a.replication().addReplicatedEvent(removal),
       throwsException,
     );
-    expect((await a.query).allPeers(), isEmpty);
+    expect((await a.query).otherPeers(), isEmpty);
   });
 }
