@@ -15,10 +15,7 @@ void main() {
   late Peering b;
 
   Future<Peering> openPeering(EventLog eventLog, PublicKey actor) async {
-    final peering = Peering(
-      eventLog: eventLog,
-      identityStore: MemoryIdentityStore(StaticKeyPair(publicKey: actor)),
-    );
+    final peering = Peering(eventLog: eventLog, actor: actor);
     await peering.init();
     return peering;
   }

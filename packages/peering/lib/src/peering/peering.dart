@@ -2,34 +2,31 @@ import 'dart:async';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
-import 'package:peering/src/identity_store/identity_store.dart';
 import 'package:peering/src/peering/transport.dart';
 
 import 'events.dart';
 import 'state.dart';
 
 class Peering {
-  final EventLog _eventLog;
-  final IdentityStore _identityStore;
-
-  Ess<PeeringEvent, PeeringState>? _ess;
+  final Ess<PeeringEvent, PeeringState> _ess;
+  bool _isInitialized = false;
   bool _needsSetup = true;
 
-  new({required this._eventLog, required this._identityStore});
+  new({required EventLog eventLog, required PublicKey actor})
+    : _ess = Ess(
+        store: eventLog,
+        actor: actor,
+        codec: PeeringEventCodec(),
+        factory: PeeringStateFactory(),
+      );
 
   Future<void> init() async {
-    if (_ess != null) {
+    if (_isInitialized) {
       throw StateError('already initialized');
     }
-    final actor = (await _identityStore.getOrDefault()).publicKey;
-    final ess = Ess(
-      store: _eventLog,
-      actor: actor,
-      codec: PeeringEventCodec(),
-      factory: PeeringStateFactory(),
-    );
-    _needsSetup = (await ess.latest()).membershipQuery(actor).ownPeer() == null;
-    _ess = ess;
+    final state = await _ess.latest();
+    _needsSetup = state.membershipQuery(_ess.actor).ownPeer() == null;
+    _isInitialized = true;
   }
 
   bool get needsSetup {
@@ -37,16 +34,16 @@ class Peering {
   }
 
   Ess<PeeringEvent, PeeringState> get _readyEss {
-    if (_ess == null) throw StateError('Not initialized');
-    if (_needsSetup) throw StateError('Not setup');
-    return _ess!;
+    if (!_isInitialized) throw StateError('Not initialized');
+    if (needsSetup) throw StateError('Not setup');
+    return _ess;
   }
 
   Future<void> selfRegister(String name) async {
-    if (_ess == null) {
+    if (!_isInitialized) {
       throw StateError('Not initialized');
     }
-    await _ess!.add(PeerSelfRegistered(actor: _ess!.actor, name: name));
+    await _ess.add(PeerSelfRegistered(actor: _ess.actor, name: name));
     _needsSetup = false;
   }
 
