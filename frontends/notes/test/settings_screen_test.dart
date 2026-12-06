@@ -156,8 +156,8 @@ void main() {
     expect(find.text('Disconnected'), findsOneWidget);
     await tester.tap(find.text('Proxy'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Disable proxy transport'));
-    await tester.tap(find.text('Disable proxy transport'));
+    await tester.ensureVisible(find.text('Disable Transport'));
+    await tester.tap(find.text('Disable Transport'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Disable'));
     await tester.pumpAndSettle();
@@ -220,8 +220,28 @@ void main() {
     expect(find.text('Error'), findsNothing);
     await tester.tap(find.text('Proxy'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Latest failure'));
-    await tester.pumpAndSettle();
+    expect(_value(tester, 'Connection'), 'Idle');
+    expect(
+      tester.getTopLeft(find.text('Connection')).dy,
+      lessThan(tester.getTopLeft(find.text('Latest failure')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('Latest failure')).dy,
+      lessThan(
+        tester.getTopLeft(find.widgetWithText(TextField, 'Server URL')).dy,
+      ),
+    );
+    for (final (state, expected) in [
+      (SyncConnectionState.idle, 'Idle'),
+      (SyncConnectionState.connecting, 'Connecting'),
+      (SyncConnectionState.connected, 'Connected'),
+      (SyncConnectionState.reconnecting, 'Reconnecting'),
+      (SyncConnectionState.closed, 'Closed'),
+    ]) {
+      coordinator.updates.add(SyncSnapshot(connection: state));
+      await tester.pumpAndSettle();
+      expect(_value(tester, 'Connection'), expected);
+    }
     expect(find.text('None'), findsOneWidget);
     coordinator.updates.add(
       SyncSnapshot(
@@ -233,6 +253,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Sync transport failed'), findsOneWidget);
     expect(find.text('2026-10-08 12:34:56'), findsOneWidget);
+    final replacement = _FakeCoordinator();
+    addTearDown(replacement.updates.close);
+    await tester.pumpWidget(
+      NoteSyncProvider(
+        coordinator: replacement,
+        restartSync: () async {},
+        child: MaterialApp(home: TransportsScreen(peering: peering)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_value(tester, 'Connection'), 'Idle');
+    expect(find.text('None'), findsOneWidget);
+    expect(find.text('Sync transport failed'), findsNothing);
   });
 
   for (final (eventPosition, commandPosition, events, commands) in [

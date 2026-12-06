@@ -66,7 +66,36 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey(peer)));
+    await tester.pumpAndSettle();
+    expect(find.text('Connection'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Connection')).dy,
+      lessThan(tester.getTopLeft(find.text('Actor ID')).dy),
+    );
     coordinator.updates.add(
+      SyncSnapshot(
+        connection: SyncConnectionState.connected,
+        activePeers: [peer.toString()],
+        lastFailure: 'Other peer failed',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Connected'), findsOneWidget);
+    expect(find.text('Other peer failed'), findsNothing);
+    final replacement = _FakeCoordinator();
+    addTearDown(replacement.updates.close);
+    await tester.pumpWidget(
+      NoteSyncProvider(
+        coordinator: replacement,
+        restartSync: () async {},
+        child: MaterialApp(home: DevicesScreen(peering: peering)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Disconnected'), findsOneWidget);
+    replacement.updates.add(
       SyncSnapshot(
         connection: SyncConnectionState.connected,
         activePeers: [peer.toString()],
@@ -74,7 +103,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Connected'), findsOneWidget);
-    coordinator.updates.add(
+    replacement.updates.add(
       SyncSnapshot(connection: SyncConnectionState.connected),
     );
     await tester.pumpAndSettle();
@@ -115,6 +144,7 @@ void main() {
       await tester.tap(find.byKey(ValueKey(remote ? peer : peering.key)));
       await tester.pumpAndSettle();
       expect(find.text('Actor ID'), findsOneWidget);
+      if (remote) expect(find.text('Disconnected'), findsOneWidget);
       expect(
         tester
             .widget<TextButton>(find.widgetWithText(TextButton, 'Save'))

@@ -86,8 +86,8 @@ void main() {
       await tester.tap(find.text('Proxy'));
       await tester.pumpAndSettle();
       if (initiallyEnabled) {
-        await tester.ensureVisible(find.text('Disable proxy transport'));
-        await tester.tap(find.text('Disable proxy transport'));
+        await tester.ensureVisible(find.text('Disable Transport'));
+        await tester.tap(find.text('Disable Transport'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Disable'));
       } else {

@@ -54,6 +54,7 @@ void main() {
           group: 'notes',
           check: (_) async => success,
         );
+        await tester.ensureVisible(find.text('Test connection'));
         await tester.tap(find.text('Test connection'));
         await tester.pumpAndSettle();
         expect(
@@ -76,6 +77,7 @@ void main() {
         group: 'notes',
         check: (_) => pending.future,
       );
+      await tester.ensureVisible(find.text('Test connection'));
       await tester.tap(find.text('Test connection'));
       await tester.pump();
       await tester.tap(find.text(preset));
@@ -224,6 +226,11 @@ void main() {
   testWidgets('missing settings produce empty editable fields', (tester) async {
     await _show(tester, await TestPeering().ready(), url: null, group: null);
 
+    final connection = tester.widget<ListTile>(
+      find.widgetWithText(ListTile, 'Connection'),
+    );
+    expect((connection.subtitle! as Text).data, 'Disabled');
+    expect(find.text('None'), findsOneWidget);
     expect(_field(tester, 'Server URL').controller!.text, '');
     expect(_field(tester, 'Group').controller!.text, '');
     expect(_field(tester, 'Server URL').enabled, isTrue);
@@ -263,8 +270,8 @@ void main() {
       ProxyTransportConfig(url: 'ws://example.test', group: 'notes'),
     );
     await _show(tester, peering, url: 'ws://example.test', group: 'notes');
-    await tester.ensureVisible(find.text('Disable proxy transport'));
-    await tester.tap(find.text('Disable proxy transport'));
+    await tester.ensureVisible(find.text('Disable Transport'));
+    await tester.tap(find.text('Disable Transport'));
     await tester.pumpAndSettle();
     expect(
       find.text('Disabling the transport may disable it on other devices.'),
@@ -273,7 +280,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect((await peering.transport).proxyConfig().isDefined, isTrue);
-    await tester.tap(find.text('Disable proxy transport'));
+    await tester.tap(find.text('Disable Transport'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Disable'));
     await tester.pumpAndSettle();
@@ -387,6 +394,7 @@ void main() {
           return true;
         },
       );
+      await tester.ensureVisible(find.text('Test connection'));
       await tester.tap(find.text('Test connection'));
       await tester.pumpAndSettle();
 
@@ -406,6 +414,7 @@ void main() {
         group: 'notes',
         check: (_) async => success,
       );
+      await tester.ensureVisible(find.text('Test connection'));
       await tester.tap(find.text('Test connection'));
       await tester.pumpAndSettle();
 
@@ -431,6 +440,7 @@ void main() {
       group: 'notes',
       check: (_) async => throw Exception('private data'),
     );
+    await tester.ensureVisible(find.text('Test connection'));
     await tester.tap(find.text('Test connection'));
     await tester.pumpAndSettle();
 
@@ -448,6 +458,7 @@ void main() {
         group: 'notes',
         check: (_) => pending.future,
       );
+      await tester.ensureVisible(find.text('Test connection'));
       await tester.tap(find.text('Test connection'));
       await tester.pump();
 
@@ -473,6 +484,7 @@ void main() {
       group: 'notes',
       check: (_) => pending.future,
     );
+    await tester.ensureVisible(find.text('Test connection'));
     await tester.tap(find.text('Test connection'));
     await tester.pump();
     await tester.tap(find.byTooltip('Back'));

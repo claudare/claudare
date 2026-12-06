@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:notes/application/note_sync_provider.dart';
 import 'package:peering/peering.dart';
+import 'package:sync/sync.dart';
 
 /// Edits a remote device. Its settings will differ from local device settings.
 class RemoteDeviceSettingsScreen extends StatefulWidget {
@@ -108,6 +110,30 @@ class _RemoteDeviceSettingsScreenState
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
+          Builder(
+            builder: (context) {
+              final coordinator = NoteSyncProvider.maybeOf(context)
+                  ?.coordinator;
+              return StreamBuilder<SyncSnapshot>(
+                key: ObjectKey(coordinator),
+                stream: coordinator?.changes,
+                initialData: coordinator?.snapshot,
+                builder: (context, snapshot) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Connection'),
+                  subtitle: Text(
+                    snapshot.data?.activePeers.contains(
+                              widget.device.actor.toString(),
+                            ) ==
+                            true
+                        ? 'Connected'
+                        : 'Disconnected',
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 24),
           const Text('Actor ID'),
           SelectableText(widget.device.actor.toString()),
           const SizedBox(height: 16),

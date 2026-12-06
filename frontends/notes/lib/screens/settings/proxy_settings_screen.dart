@@ -204,6 +204,56 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
+          Builder(
+            builder: (context) {
+              final runtime = NoteSyncProvider.maybeOf(context);
+              final coordinator = runtime?.coordinator;
+              return StreamBuilder<SyncSnapshot>(
+                key: ObjectKey(coordinator),
+                stream: coordinator?.changes,
+                initialData: coordinator?.snapshot,
+                builder: (context, snapshot) {
+                  final data = snapshot.data;
+                  final status = switch (data?.connection) {
+                    SyncConnectionState.idle => 'Idle',
+                    SyncConnectionState.connecting => 'Connecting',
+                    SyncConnectionState.connected => 'Connected',
+                    SyncConnectionState.reconnecting => 'Reconnecting',
+                    SyncConnectionState.closed => 'Closed',
+                    null => runtime?.unavailableReason ?? 'Disabled',
+                  };
+                  return Column(
+                    children: [
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Connection'),
+                        subtitle: Text(status),
+                      ),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Latest failure'),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(data?.lastFailure ?? 'None'),
+                            if (data?.lastFailureAt != null)
+                              Text(
+                                data!.lastFailureAt!
+                                    .toLocal()
+                                    .toString()
+                                    .split('.')
+                                    .first,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+          ),
+          const SizedBox(height: 24),
           TextField(
             controller: _url,
             enabled: !_saving,
@@ -261,43 +311,10 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
               textColor: Theme.of(context).colorScheme.error,
               iconColor: Theme.of(context).colorScheme.error,
               leading: const Icon(Icons.link_off),
-              title: const Text('Disable proxy transport'),
+              title: const Text('Disable Transport'),
               onTap: _saving || _testing ? null : _confirmDisable,
             ),
           ],
-          const SizedBox(height: 24),
-          Builder(
-            builder: (context) {
-              final coordinator = NoteSyncProvider.maybeOf(context)
-                  ?.coordinator;
-              return StreamBuilder<SyncSnapshot>(
-                key: ObjectKey(coordinator),
-                stream: coordinator?.changes,
-                initialData: coordinator?.snapshot,
-                builder: (context, snapshot) {
-                  final failure = snapshot.data;
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Latest failure'),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(failure?.lastFailure ?? 'None'),
-                        if (failure?.lastFailureAt != null)
-                          Text(
-                            failure!.lastFailureAt!
-                                .toLocal()
-                                .toString()
-                                .split('.')
-                                .first,
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
         ],
       ),
     ),
