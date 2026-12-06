@@ -105,8 +105,8 @@ void main() {
     expect(event.event, 'peer');
     expect(event.id.actor, remote);
     expect(event.id.sequence, 1);
-    expect(event.dep.value, {local: 1});
-    expect(reopened.currentDvv.value, {local: 1, remote: 1});
+    expect(event.dep, Dvv({local: 1}));
+    expect(reopened.currentDvv, Dvv({local: 1, remote: 1}));
   });
 
   test('concurrent latest calls replay each event once', () async {
@@ -145,7 +145,7 @@ void main() {
     factory.rejected = 'peer';
     await expectLater(ess.addReplicatedEvent(peer(1)), throwsException);
     expect((await store.readPage(-1, 10)).data, isEmpty);
-    expect(ess.currentDvv.value, isEmpty);
+    expect(ess.currentDvv, Dvv.zero());
   });
 
   test('a failed peer save recovers the committed state', () async {
@@ -156,7 +156,7 @@ void main() {
     failing.rejectSave = true;
     await expectLater(ess.addReplicatedEvent(peer(1)), throwsException);
     expect(((await ess.latest()) as _State).events.single.event, 'one');
-    expect(ess.currentDvv.value, {local: 1});
+    expect(ess.currentDvv, Dvv({local: 1}));
   });
 
   test('an empty candidate page produces an empty batch', () async {
@@ -179,7 +179,7 @@ void main() {
         second,
       ]);
       expect(await ess.getEventsToReplicate(from), [first, second]);
-      expect(from.value, isEmpty);
+      expect(from, Dvv.zero());
     },
   );
 }

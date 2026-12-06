@@ -9,6 +9,8 @@ environment:
 
 dependencies:
   claudare_crypto: ^1.0.0
+  common: ^1.0.0
+  isolate_sqlite: ^0.3.1
   mutex: ^3.1.0
 
 dev_dependencies:
