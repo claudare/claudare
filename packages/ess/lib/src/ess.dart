@@ -10,21 +10,21 @@ import 'event_id.dart';
 import 'event_log/event_log.dart';
 import 'state.dart';
 
-abstract interface class LocalEss<T> {
+abstract interface class LocalEss<TEvent, TState extends State<TEvent>> {
   /// Triggers when the state changes.
   Stream<void> get changes;
 
   /// Adds event to the stream.
-  Future<void> add(T event);
+  Future<void> add(TEvent event);
 
   /// Returns the latest value of the state. It will be upto-date.
-  Future<State<T>> latest();
+  Future<TState> latest();
 
   /// Returns the value at the state as it is now.
   /// Be careful when using this. The state could have been reset due to an
   /// error.
   /// Maybe this could be removed.
-  State<T> immediateValue();
+  TState immediateValue();
 }
 
 abstract interface class ReplicationEss {
@@ -41,10 +41,11 @@ abstract interface class ReplicationEss {
   Future<List<ReplicatedEvent>> getEventsToReplicate(Dvv fromDvv);
 }
 
-class Ess<T> implements LocalEss<T>, ReplicationEss {
+class Ess<TEvent, TState extends State<TEvent>>
+    implements LocalEss<TEvent, TState>, ReplicationEss {
   final EventLog _store;
-  final EventCodec<T> _codec;
-  final StateFactory<T> _factory;
+  final EventCodec<TEvent> _codec;
+  final StateFactory<TEvent, TState> _factory;
   final PublicKey _actor;
   final ReadWriteMutex _mutex = ReadWriteMutex();
   final int _readPageSize;
@@ -53,7 +54,7 @@ class Ess<T> implements LocalEss<T>, ReplicationEss {
   /// Stream of changes. Emits current position of the state.
   final _changes = StreamController<ChangeNotification>.broadcast();
 
-  late State<T> _state;
+  late TState _state;
   late int _position;
   late Dvv _dvv;
 
@@ -81,11 +82,11 @@ class Ess<T> implements LocalEss<T>, ReplicationEss {
   }
 
   @override
-  Future<void> add(T event) => _mutex.protectWrite(() async {
+  Future<void> add(TEvent event) => _mutex.protectWrite(() async {
     await _catchup();
     final id = EventId(_actor, _dvv.getSequence(_actor) + 1);
     await _append(
-      RuntimeEvent(id: id, dep: _dvv.clone(), event: event),
+      EventEnvelope(id: id, dep: _dvv.clone(), event: event),
       _codec.encode(event),
       isLocal: true,
     );
@@ -99,7 +100,7 @@ class Ess<T> implements LocalEss<T>, ReplicationEss {
           throw Exception('Cannot apply peer event');
         }
         await _append(
-          RuntimeEvent(
+          EventEnvelope(
             id: incoming.id,
             dep: incoming.dep.clone(),
             event: _codec.decode(incoming.bytes),
@@ -110,7 +111,7 @@ class Ess<T> implements LocalEss<T>, ReplicationEss {
       });
 
   Future<void> _append(
-    RuntimeEvent<T> event,
+    EventEnvelope<TEvent> event,
     Uint8List bytes, {
     required bool isLocal,
   }) async {
@@ -161,13 +162,13 @@ class Ess<T> implements LocalEss<T>, ReplicationEss {
   }
 
   @override
-  Future<State<T>> latest() => _mutex.protectWrite(() async {
+  Future<TState> latest() => _mutex.protectWrite(() async {
     await _catchup();
     return _state;
   });
 
   @override
-  State<T> immediateValue() {
+  TState immediateValue() {
     return _state;
   }
 
@@ -178,7 +179,7 @@ class Ess<T> implements LocalEss<T>, ReplicationEss {
       if (page.data.isEmpty) break;
       for (final stored in page.data) {
         _state.apply(
-          RuntimeEvent(
+          EventEnvelope(
             id: stored.id,
             dep: stored.dep.clone(),
             event: _codec.decode(stored.bytes),

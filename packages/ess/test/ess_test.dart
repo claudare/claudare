@@ -12,7 +12,7 @@ class _Codec implements EventCodec<String> {
   Uint8List encode(String event) => Uint8List.fromList(event.codeUnits);
 }
 
-class _Factory implements StateFactory<String> {
+class _Factory implements StateFactory<String, _State> {
   String? rejected;
 
   @override
@@ -21,11 +21,11 @@ class _Factory implements StateFactory<String> {
 
 class _State implements State<String> {
   final _Factory factory;
-  final events = <RuntimeEvent<String>>[];
+  final events = <EventEnvelope<String>>[];
   _State(this.factory);
 
   @override
-  void apply(RuntimeEvent<String> event) {
+  void apply(EventEnvelope<String> event) {
     if (event.event == factory.rejected) throw Exception('Rejected');
     events.add(event);
   }
@@ -57,9 +57,9 @@ void main() {
   final codec = _Codec();
   late MemoryEventLog store;
   late _Factory factory;
-  Ess<String> open() =>
+  Ess<String, _State> open() =>
       Ess(store: store, actor: local, factory: factory, codec: codec);
-  late Ess<String> ess;
+  late Ess<String, _State> ess;
   ReplicatedEvent peer(int sequence, [Dvv? dep]) => ReplicatedEvent(
     id: EventId(remote, sequence),
     dep: dep ?? Dvv.zero(),
@@ -100,7 +100,9 @@ void main() {
     ess = open();
     await ess.addReplicatedEvent(peer(1, Dvv({local: 1})));
     final reopened = open();
-    final state = await reopened.latest() as _State;
+    final LocalEss<String, _State> localEss = reopened;
+    final state = await localEss.latest();
+    expect(localEss.immediateValue().events, state.events);
     final event = state.events.last;
     expect(event.event, 'peer');
     expect(event.id.actor, remote);
@@ -113,7 +115,7 @@ void main() {
     await ess.add('one');
     ess = open();
     await Future.wait([ess.latest(), ess.latest()]);
-    expect((ess.immediateValue() as _State).events, hasLength(1));
+    expect(ess.immediateValue().events, hasLength(1));
   });
 
   test('replay resumes at the first rejected event', () async {
@@ -123,10 +125,7 @@ void main() {
     factory.rejected = 'two';
     await expectLater(ess.latest(), throwsException);
     factory.rejected = null;
-    expect(((await ess.latest()) as _State).events.map((e) => e.event), [
-      'one',
-      'two',
-    ]);
+    expect((await ess.latest()).events.map((e) => e.event), ['one', 'two']);
   });
 
   test('causally inapplicable peer events leave the log unchanged', () async {
@@ -155,7 +154,7 @@ void main() {
     await ess.add('one');
     failing.rejectSave = true;
     await expectLater(ess.addReplicatedEvent(peer(1)), throwsException);
-    expect(((await ess.latest()) as _State).events.single.event, 'one');
+    expect((await ess.latest()).events.single.event, 'one');
     expect(ess.currentDvv, Dvv({local: 1}));
   });
 

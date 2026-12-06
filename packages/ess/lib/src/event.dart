@@ -30,7 +30,7 @@ class ReplicatedEvent {
   new({required this.id, required this.dep, required this.bytes});
 }
 
-class RuntimeEvent<T> {
+class EventEnvelope<T> {
   final EventId id;
   final Dvv dep;
   final T event;
