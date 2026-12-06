@@ -7,8 +7,14 @@ class PeerData {
   final PublicKey actor;
   final String name;
   final bool removed;
+  final bool accepted;
 
-  new({required this.actor, this.name = '', this.removed = false});
+  new({
+    required this.actor,
+    this.name = '',
+    this.removed = false,
+    this.accepted = false,
+  });
 }
 
 /// Keeps the string written by the greatest full event version.
@@ -28,6 +34,7 @@ class _LwwString {
 class _PeerState {
   final name = _LwwString();
   bool removed = false;
+  bool accepted = false;
 }
 
 class PeeringState implements State<PeeringEvent> {
@@ -38,7 +45,7 @@ class PeeringState implements State<PeeringEvent> {
     final actor = envelope.event.actor;
     final peer = _peers[actor];
     switch (envelope.event) {
-      case PeerAdded(:final name):
+      case PeerSelfRegistered(:final name):
         final entry = _peers.putIfAbsent(actor, _PeerState.new);
         entry.name.assign(name, envelope.dep, envelope.id);
       case PeerRenamed(:final newName):
@@ -47,6 +54,9 @@ class PeeringState implements State<PeeringEvent> {
       case PeerRemoved():
         if (peer == null) throw Exception('peer missing');
         peer.removed = true;
+      case PeerAccepted():
+        final entry = _peers.putIfAbsent(actor, _PeerState.new);
+        entry.accepted = true;
     }
   }
 
@@ -57,6 +67,7 @@ class PeeringState implements State<PeeringEvent> {
           actor: entry.key,
           name: entry.value.name.value,
           removed: entry.value.removed,
+          accepted: entry.value.accepted,
         ),
     ]),
   );
@@ -73,7 +84,7 @@ class PeeringQuery {
 
   List<PublicKey> activePeers() {
     return List.unmodifiable(
-      _peers.where((p) => !p.removed).map((p) => p.actor),
+      _peers.where((p) => p.accepted && !p.removed).map((p) => p.actor),
     );
   }
 }

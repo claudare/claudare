@@ -34,25 +34,28 @@ void main() {
   }
 
   for (final event in [
-    PeerAdded(actor: key, name: 'alice'),
+    PeerSelfRegistered(actor: key, name: 'alice'),
     PeerRenamed(actor: key, newName: 'bob'),
     PeerRemoved(actor: key),
+    PeerAccepted(actor: key),
   ]) {
     test('${event.runtimeType} survives a codec round trip', () {
       final decoded = codec.decode(codec.encode(event));
       expect(decoded.actor, key);
       switch (event) {
-        case PeerAdded(:final name):
-          expect((decoded as PeerAdded).name, name);
+        case PeerSelfRegistered(:final name):
+          expect((decoded as PeerSelfRegistered).name, name);
         case PeerRenamed(:final newName):
           expect((decoded as PeerRenamed).newName, newName);
         case PeerRemoved():
           expect(decoded, isA<PeerRemoved>());
+        case PeerAccepted():
+          expect(decoded, isA<PeerAccepted>());
       }
     });
   }
 
-  for (final type in ['unknown', 'add', 'rename']) {
+  for (final type in ['unknown', PeerSelfRegistered.type, PeerRenamed.type]) {
     test('rejects invalid $type payload', () {
       final bytes = utf8.encode(
         jsonEncode({'actor': key.toString(), 'type': type}),
@@ -62,19 +65,33 @@ void main() {
   }
 
   test('replicated creation includes the initial name', () async {
-    await a.addPeer(peer('phone'));
+    await a.selfRegister(peer('phone'));
     final events = await a.replication().getEventsToReplicate(Dvv.zero());
     await b.replication().addReplicatedEvent(events.single);
     expect((await b.query).allPeers().single.name, 'phone');
   });
 
-  test('active peers contains the added key', () async {
-    await a.addPeer(peer('phone'));
+  test('a created peer becomes active after explicit acceptance', () async {
+    await a.selfRegister(peer('phone'));
+    expect((await a.query).activePeers(), isEmpty);
+    await a.command(PeerAccepted(actor: key));
     expect((await a.query).activePeers(), [key]);
   });
 
+  test('replicated acceptance activates an unknown peer', () async {
+    await a.command(PeerAccepted(actor: key));
+    await replicate(a, b);
+    expect((await b.query).activePeers(), [key]);
+  });
+
+  test('reopening restores accepted peers', () async {
+    await a.command(PeerAccepted(actor: key));
+    final query = await Peering(eventLog: log, actor: first).query;
+    expect(query.activePeers(), [key]);
+  });
+
   test('reopening restores renamed and removed peers', () async {
-    await a.addPeer(peer('phone'));
+    await a.selfRegister(peer('phone'));
     await a.renamePeer(key, 'tablet');
     await a.removePeer(key);
     final query = await Peering(eventLog: log, actor: first).query;
@@ -83,24 +100,24 @@ void main() {
     expect(query.allPeers().single.removed, isTrue);
   });
 
-  test('a causally later add updates the name', () async {
-    await a.addPeer(peer('phone'));
-    await a.addPeer(peer('other'));
+  test('a causally later creation updates the name', () async {
+    await a.selfRegister(peer('phone'));
+    await a.selfRegister(peer('other'));
     expect((await a.query).allPeers().single.name, 'other');
   });
 
-  test('adding a removed peer preserves its removal', () async {
-    await a.addPeer(peer('phone'));
+  test('creating a removed peer preserves its removal', () async {
+    await a.selfRegister(peer('phone'));
     await a.removePeer(key);
-    await a.addPeer(peer('other'));
+    await a.selfRegister(peer('other'));
     final stored = (await a.query).allPeers().single;
     expect(stored.name, 'other');
     expect(stored.removed, isTrue);
   });
 
-  test('concurrent adds converge on the same name', () async {
-    await a.addPeer(peer('first'));
-    await b.addPeer(peer('second'));
+  test('concurrent creations converge on the same name', () async {
+    await a.selfRegister(peer('first'));
+    await b.selfRegister(peer('second'));
     await replicate(b, a);
     await replicate(a, b);
     expect((await a.query).allPeers().single.name, 'first');
@@ -108,7 +125,7 @@ void main() {
   });
 
   test('concurrent renames converge on the same name', () async {
-    await a.addPeer(peer('phone'));
+    await a.selfRegister(peer('phone'));
     await replicate(a, b);
     await a.renamePeer(key, 'first');
     await b.renamePeer(key, 'second');

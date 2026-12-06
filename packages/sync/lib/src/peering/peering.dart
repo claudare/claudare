@@ -22,8 +22,8 @@ class Peering {
     return _ess.add(event);
   }
 
-  Future<void> addPeer(PeerData data) async {
-    await _ess.add(PeerAdded(actor: data.actor, name: data.name));
+  Future<void> selfRegister(PeerData data) async {
+    await _ess.add(PeerSelfRegistered(actor: data.actor, name: data.name));
   }
 
   Future<void> renamePeer(PublicKey actor, String newName) async {

@@ -16,15 +16,14 @@ class PeeringEventCodec implements EventCodec<PeeringEvent> {
         throw const FormatException('Invalid peer key');
       }
       return switch (json) {
-        {'type': 'add', 'name': final String name} => PeerAdded(
-          actor: actor,
-          name: name,
-        ),
-        {'type': 'rename', 'newName': final String name} => PeerRenamed(
+        {'type': PeerSelfRegistered.type, 'name': final String name} =>
+          PeerSelfRegistered(actor: actor, name: name),
+        {'type': PeerRenamed.type, 'newName': final String name} => PeerRenamed(
           actor: actor,
           newName: name,
         ),
-        {'type': 'remove'} => PeerRemoved(actor: actor),
+        {'type': PeerRemoved.type} => PeerRemoved(actor: actor),
+        {'type': PeerAccepted.type} => PeerAccepted(actor: actor),
         _ => throw const FormatException('Invalid peering event'),
       };
     }
@@ -37,9 +36,16 @@ class PeeringEventCodec implements EventCodec<PeeringEvent> {
       jsonEncode({
         'actor': event.actor.toString(),
         ...switch (event) {
-          PeerAdded(:final name) => {'type': 'add', 'name': name},
-          PeerRenamed(:final newName) => {'type': 'rename', 'newName': newName},
-          PeerRemoved() => {'type': 'remove'},
+          PeerSelfRegistered(:final name) => {
+            'type': PeerSelfRegistered.type,
+            'name': name,
+          },
+          PeerRenamed(:final newName) => {
+            'type': PeerRenamed.type,
+            'newName': newName,
+          },
+          PeerRemoved() => {'type': PeerRemoved.type},
+          PeerAccepted() => {'type': PeerAccepted.type},
         },
       }),
     );
@@ -52,18 +58,32 @@ sealed class PeeringEvent {
   new({required this.actor});
 }
 
-class PeerAdded extends PeeringEvent {
+/// Records a peer's self-registration and initial name.
+class PeerSelfRegistered extends PeeringEvent {
+  static const type = 'self.registered';
+
   final String name;
 
   new({required super.actor, required this.name});
 }
 
 class PeerRemoved extends PeeringEvent {
+  static const type = 'removed';
+
   new({required super.actor});
 }
 
 class PeerRenamed extends PeeringEvent {
+  static const type = 'renamed';
+
   final String newName;
 
   new({required super.actor, required this.newName});
+}
+
+/// Grants trust to a peer, including on replicas that have never seen it.
+class PeerAccepted extends PeeringEvent {
+  static const type = 'accepted';
+
+  new({required super.actor});
 }
