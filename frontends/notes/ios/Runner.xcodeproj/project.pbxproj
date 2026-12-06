@@ -328,7 +328,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
-				APP_DISPLAY_NAME = Notes;
+				APP_DISPLAY_NAME = "Notes (Dev)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.claudare.notes;
 			};
 			name = Profile;
@@ -375,7 +375,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 9740EEB21CF90195004384FC /* Debug.xcconfig */;
 			buildSettings = {
-				APP_DISPLAY_NAME = Notes;
+				APP_DISPLAY_NAME = "Notes (Dev)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.claudare.notes;
 			};
 			name = Debug;
@@ -384,7 +384,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
-				APP_DISPLAY_NAME = Notes;
+				APP_DISPLAY_NAME = "Notes (Dev)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.claudare.notes;
 			};
 			name = Release;
@@ -400,7 +400,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
-				APP_DISPLAY_NAME = "Notes";
+				APP_DISPLAY_NAME = "Notes (Dev)";
 				PRODUCT_BUNDLE_IDENTIFIER = "com.claudare.notes.dev";
 			};
 			name = "Profile-dev";
@@ -447,7 +447,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 9740EEB21CF90195004384FC /* Debug.xcconfig */;
 			buildSettings = {
-				APP_DISPLAY_NAME = "Notes";
+				APP_DISPLAY_NAME = "Notes (Dev)";
 				PRODUCT_BUNDLE_IDENTIFIER = "com.claudare.notes.dev";
 			};
 			name = "Debug-dev";
@@ -456,7 +456,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
-				APP_DISPLAY_NAME = "Notes";
+				APP_DISPLAY_NAME = "Notes (Dev)";
 				PRODUCT_BUNDLE_IDENTIFIER = "com.claudare.notes.dev";
 			};
 			name = "Release-dev";

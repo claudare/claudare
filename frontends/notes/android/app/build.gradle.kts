@@ -46,7 +46,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        resValue("string", "app_name", "Notes")
+        resValue("string", "app_name", "Notes (Dev)")
     }
 
     flavorDimensions += "channel"

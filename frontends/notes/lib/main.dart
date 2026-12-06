@@ -146,7 +146,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       bootstrap: widget.bootstrap,
       supportDirectory: widget.supportDirectory,
       child: MaterialApp(
-        title: appFlavor == 'nightly' ? 'Notes (Nightly)' : 'Notes',
+        title: appFlavor == 'nightly' ? 'Notes (Nightly)' : 'Notes (Dev)',
         theme: ThemeData(
           primarySwatch: Colors.blue,
           visualDensity: VisualDensity.adaptivePlatformDensity,
