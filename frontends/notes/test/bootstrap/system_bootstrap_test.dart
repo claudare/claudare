@@ -47,7 +47,7 @@ void main() {
         expect(reopened.peering.needsSetup, !actor);
         if (actor) {
           expect(
-            (await reopened.peering.transport).proxyConfig().isDefined,
+            (await reopened.peering.transport).proxyConfig() != null,
             server,
           );
         }
@@ -167,7 +167,7 @@ void main() {
       expect(copied.identity.publicKey, identity.publicKey);
       expect((await copied.peering.membership).activePeers().single, peer);
       expect(
-        (await copied.peering.transport).proxyConfig().url,
+        (await copied.peering.transport).proxyConfig()!.url,
         'ws://localhost:7000',
       );
       final restored = await second.initialize(system: copied);

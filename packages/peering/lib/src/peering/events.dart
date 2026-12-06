@@ -10,6 +10,9 @@ class PeeringEventCodec implements EventCodec<PeeringEvent> {
   PeeringEvent decode(Uint8List bytes) {
     final json = jsonDecode(utf8.decode(bytes));
     if (json case {'type': ProxyUpdated.type}) {
+      if (json case {'url': null, 'group': null}) {
+        return ProxyUpdated(config: null);
+      }
       if (json case {'url': final String url, 'group': final String group}) {
         return ProxyUpdated(
           config: ProxyTransportConfig(url: url, group: group),
@@ -58,8 +61,8 @@ class PeeringEventCodec implements EventCodec<PeeringEvent> {
           PeerAccepted() => {'type': PeerAccepted.type},
           ProxyUpdated(:final config) => {
             'type': ProxyUpdated.type,
-            'url': config.url,
-            'group': config.group,
+            'url': config?.url,
+            'group': config?.group,
           },
         },
       }),
@@ -110,7 +113,7 @@ class PeerAccepted extends PeerMembershipEvent {
 class ProxyUpdated extends PeeringEvent {
   static const type = 'proxy.updated';
 
-  final ProxyTransportConfig config;
+  final ProxyTransportConfig? config;
 
   new({required this.config});
 }

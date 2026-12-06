@@ -57,9 +57,9 @@ class _SyncSetupState extends State<SyncSetup> {
     await _persist(ProxyTransportConfig(url: value, group: group));
   }
 
-  Future<void> _skip() => _persist(ProxyTransportConfig.undefined());
+  Future<void> _skip() => _persist(null);
 
-  Future<void> _persist(ProxyTransportConfig config) async {
+  Future<void> _persist(ProxyTransportConfig? config) async {
     if (_saving) return;
     setState(() {
       _inputError = null;

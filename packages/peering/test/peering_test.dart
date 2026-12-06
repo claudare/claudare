@@ -39,16 +39,15 @@ void main() {
   }
 
   test('disabling the proxy clears the saved configuration', () async {
-    expect((await a.transport).proxyConfig().isDefined, isFalse);
+    expect((await a.transport).proxyConfig() != null, isFalse);
     await a.updateProxyTransport(
       ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
     );
-    expect((await a.transport).proxyConfig().isDefined, isTrue);
-    await a.updateProxyTransport(ProxyTransportConfig.undefined());
+    expect((await a.transport).proxyConfig() != null, isTrue);
+    await a.updateProxyTransport(null);
     final reopened = await openPeering(log, first);
     final config = (await reopened.transport).proxyConfig();
-    expect(config.isDefined, isFalse);
-    expect(config.group, isEmpty);
+    expect(config, isNull);
   });
 
   for (final event in [
@@ -59,7 +58,7 @@ void main() {
     ProxyUpdated(
       config: ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
     ),
-    ProxyUpdated(config: ProxyTransportConfig.undefined()),
+    ProxyUpdated(config: null),
   ]) {
     test('${event.runtimeType} survives a codec round trip', () {
       final decoded = codec.decode(codec.encode(event));
@@ -77,8 +76,8 @@ void main() {
           expect(decoded, isA<PeerAccepted>());
         case ProxyUpdated(:final config):
           final decodedConfig = (decoded as ProxyUpdated).config;
-          expect(decodedConfig.url, config.url);
-          expect(decodedConfig.group, config.group);
+          expect(decodedConfig?.url, config?.url);
+          expect(decodedConfig?.group, config?.group);
       }
     });
   }
@@ -120,11 +119,11 @@ void main() {
     final firstConfig = (await a.transport).proxyConfig();
     final secondConfig = (await b.transport).proxyConfig();
     expect((
-      firstConfig.url,
+      firstConfig!.url,
       firstConfig.group,
     ), anyOf(('ws://first.test', 'aA09'), ('ws://second.test', 'second')));
     expect(
-      (secondConfig.url, secondConfig.group),
+      (secondConfig!.url, secondConfig.group),
       (firstConfig.url, firstConfig.group),
     );
   });
@@ -145,7 +144,7 @@ void main() {
       a.replication().addReplicatedEvent(event),
       throwsFormatException,
     );
-    expect((await a.transport).proxyConfig().isDefined, isFalse);
+    expect((await a.transport).proxyConfig() != null, isFalse);
   });
 
   for (final type in ['unknown', PeerSelfRegistered.type, PeerRenamed.type]) {

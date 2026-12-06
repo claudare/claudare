@@ -18,7 +18,7 @@ class PeerData {
   });
 
   new _fromState(this.actor, _PeerState state)
-    : name = state.name.value,
+    : name = state.name.value!,
       removed = state.removed,
       accepted = state.accepted;
 }
@@ -26,9 +26,11 @@ class PeerData {
 /// Keeps the string written by the greatest full event version.
 class _LwwString {
   Dvv _version = Dvv.zero();
-  String value = '';
+  String? value;
 
-  void assign(String candidate, Dvv dep, EventId id) {
+  _LwwString(this.value);
+
+  void assign(String? candidate, Dvv dep, EventId id) {
     final version = dep.clone()..setSequence(id.actor, id.sequence);
     if (version.compareTo(_version) > 0) {
       value = candidate;
@@ -38,14 +40,14 @@ class _LwwString {
 }
 
 class _PeerState {
-  final name = _LwwString();
+  final name = _LwwString('');
   bool removed = false;
   bool accepted = false;
 }
 
 class _ProxyState {
-  final url = _LwwString();
-  final group = _LwwString();
+  final url = _LwwString(null);
+  final group = _LwwString(null);
 }
 
 class PeeringState implements State<PeeringEvent> {
@@ -70,8 +72,8 @@ class PeeringState implements State<PeeringEvent> {
         final entry = _peers.putIfAbsent(actor, _PeerState.new);
         entry.accepted = true;
       case ProxyUpdated(:final config):
-        _proxy.url.assign(config.url, envelope.dep, envelope.id);
-        _proxy.group.assign(config.group, envelope.dep, envelope.id);
+        _proxy.url.assign(config?.url, envelope.dep, envelope.id);
+        _proxy.group.assign(config?.group, envelope.dep, envelope.id);
     }
   }
 
@@ -85,7 +87,12 @@ class PeeringState implements State<PeeringEvent> {
 
   TransportQuery transportQuery() {
     return TransportQuery._(
-      ProxyTransportConfig(url: _proxy.url.value, group: _proxy.group.value),
+      _proxy.url.value == null
+          ? null
+          : ProxyTransportConfig(
+              url: _proxy.url.value!,
+              group: _proxy.group.value!,
+            ),
     );
   }
 }
@@ -130,12 +137,12 @@ class PeeringStateFactory implements StateFactory<PeeringEvent, PeeringState> {
 
 /// A snapshot of the shared transport configuration.
 class TransportQuery {
-  final ProxyTransportConfig _proxyConfig;
+  final ProxyTransportConfig? _proxyConfig;
 
   new _(this._proxyConfig);
 
-  /// Returns the proxy configuration, including an undefined configuration.
-  ProxyTransportConfig proxyConfig() {
+  /// Returns the proxy configuration, or null when disabled.
+  ProxyTransportConfig? proxyConfig() {
     return _proxyConfig;
   }
 }

@@ -8,7 +8,7 @@ import 'package:sync/sync.dart';
 /// Edits saved transport settings and checks server availability.
 class ProxySettingsScreen extends StatefulWidget {
   final Peering peering;
-  final ProxyTransportConfig config;
+  final ProxyTransportConfig? config;
   final Future<bool> Function(Uri) testConnection;
 
   ProxySettingsScreen({
@@ -23,11 +23,11 @@ class ProxySettingsScreen extends StatefulWidget {
 }
 
 class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
-  late final _url = TextEditingController(text: widget.config.url);
-  late final _group = TextEditingController(text: widget.config.group);
-  late bool _enabled = widget.config.isDefined;
-  late String _savedUrl = widget.config.url;
-  late String _savedGroup = widget.config.group;
+  late final _url = TextEditingController(text: widget.config?.url ?? '');
+  late final _group = TextEditingController(text: widget.config?.group ?? '');
+  late bool _enabled = widget.config != null;
+  late String _savedUrl = widget.config?.url ?? '';
+  late String _savedGroup = widget.config?.group ?? '';
   bool _saving = false;
   bool _testing = false;
   bool _restartFailed = false;
@@ -72,14 +72,14 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
     });
     try {
       final config = disable
-          ? ProxyTransportConfig.undefined()
+          ? null
           : ProxyTransportConfig(url: _url.text.trim(), group: _group.text);
       await widget.peering.updateProxyTransport(config);
       if (!mounted) return;
       setState(() {
-        _enabled = config.isDefined;
-        _savedUrl = config.url;
-        _savedGroup = config.group;
+        _enabled = config != null;
+        _savedUrl = config?.url ?? '';
+        _savedGroup = config?.group ?? '';
         if (disable) {
           _url.clear();
           _group.clear();

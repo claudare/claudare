@@ -131,14 +131,14 @@ class NoteBootstrap {
     final actor = system.identity.publicKey.toString();
     final generation = ++_syncGeneration;
     final config = (await system.peering.transport).proxyConfig();
-    final url = config.url;
-    final group = config.group;
     if (_closing != null || generation != _syncGeneration) return;
     final previous = _syncCoordinator;
     _syncCoordinator = null;
     await previous?.close();
     if (_closing != null || generation != _syncGeneration) return;
-    if (!config.isDefined) return;
+    if (config == null) return;
+    final url = config.url;
+    final group = config.group;
     final ids = IdGeneratorRandom();
     final coordinator = _syncCoordinator = SyncCoordinator(
       timeProvider: timeProvider,

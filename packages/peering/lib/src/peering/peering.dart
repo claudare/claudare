@@ -47,7 +47,7 @@ class Peering {
     _needsSetup = false;
   }
 
-  Future<void> updateProxyTransport(ProxyTransportConfig config) async {
+  Future<void> updateProxyTransport(ProxyTransportConfig? config) async {
     await _readyEss.add(ProxyUpdated(config: config));
   }
 

@@ -206,7 +206,7 @@ void main() {
     final system = await _system(bootstrap);
     await bootstrap.initialize(system: system);
     final coordinator = bootstrap.syncCoordinator;
-    await system.peering.updateProxyTransport(ProxyTransportConfig.undefined());
+    await system.peering.updateProxyTransport(null);
     await bootstrap.restartSync();
     expect(bootstrap.syncCoordinator, isNull);
     expect(coordinator!.snapshot.connection, SyncConnectionState.closed);

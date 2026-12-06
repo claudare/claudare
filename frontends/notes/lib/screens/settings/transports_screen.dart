@@ -31,7 +31,7 @@ class _TransportsScreenState extends State<TransportsScreen> {
     });
   }
 
-  Future<void> _open(ProxyTransportConfig config) async {
+  Future<void> _open(ProxyTransportConfig? config) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) =>
@@ -71,7 +71,7 @@ class _TransportsScreenState extends State<TransportsScreen> {
             stream: coordinator?.changes,
             initialData: coordinator?.snapshot,
             builder: (context, sync) {
-              final status = !config.isDefined
+              final status = config == null
                   ? 'Disabled'
                   : switch (sync.data?.connection) {
                       SyncConnectionState.connected => 'Connected',
@@ -84,7 +84,7 @@ class _TransportsScreenState extends State<TransportsScreen> {
                   ListTile(
                     title: const Text('Proxy'),
                     subtitle: Text(
-                      config.isDefined
+                      config != null
                           ? '${config.url}@${config.group}'
                           : 'Not configured',
                     ),

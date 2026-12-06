@@ -6,12 +6,21 @@ class ProxyTransportConfig {
   static bool isValidGroup(String group) =>
       group.isNotEmpty && !_invalidGroup.hasMatch(group);
 
+  static bool isValidUrl(String url) {
+    final uri = Uri.tryParse(url);
+    return (uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'ws' || uri.scheme == 'wss'));
+  }
+
+  static bool isValid(ProxyTransportConfig config) =>
+      isValidUrl(config.url) && isValidGroup(config.group);
+
   final String url;
   final String group;
 
   /// Creates an enabled proxy configuration.
   new({required this.url, required this.group}) {
-    if (url == '' && group == '') return;
     final uri = Uri.tryParse(url);
     if (uri == null ||
         (uri.scheme != 'ws' && uri.scheme != 'wss') ||
@@ -20,9 +29,4 @@ class ProxyTransportConfig {
       throw const FormatException('Invalid proxy configuration');
     }
   }
-
-  bool get isDefined => url.isNotEmpty;
-
-  /// Creates a disabled proxy configuration.
-  new undefined() : url = '', group = '';
 }
