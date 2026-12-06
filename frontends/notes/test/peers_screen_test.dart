@@ -19,7 +19,7 @@ void main() {
     await _show(tester, peering);
 
     expect(find.text('Pair another device'), findsOneWidget);
-    expect(find.text('Pair to another device'), findsOneWidget);
+    expect(find.text('Pair this device'), findsOneWidget);
     expect(find.text('Test device'), findsOneWidget);
     expect(find.text('this device'), findsOneWidget);
     expect(find.text('disconnected'), findsOneWidget);
@@ -85,7 +85,7 @@ void main() {
     final peering = await TestPeering().ready();
     final peer = PublicKey.staticValue(42);
     await _show(tester, peering);
-    await _tap(tester, 'Pair to another device');
+    await _tap(tester, 'Pair this device');
     await _tap(tester, 'Add');
     expect(find.text('Enter a valid public key'), findsOneWidget);
     await tester.enterText(
@@ -95,7 +95,7 @@ void main() {
     await _tap(tester, 'Add');
     expect((await peering.membership).activePeers(), [peer]);
     expect(find.text(peer.toString()), findsOneWidget);
-    await _tap(tester, 'Pair to another device');
+    await _tap(tester, 'Pair this device');
     await tester.enterText(
       find.widgetWithText(TextField, 'Public key'),
       peer.toString(),

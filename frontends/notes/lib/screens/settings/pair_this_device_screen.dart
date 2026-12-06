@@ -3,15 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:peering/peering.dart';
 
 /// Adds a device by its public key.
-class AddDeviceScreen extends StatefulWidget {
+class PairThisDeviceScreen extends StatefulWidget {
   final Peering peering;
-  const AddDeviceScreen({super.key, required this.peering});
+  const PairThisDeviceScreen({super.key, required this.peering});
 
   @override
-  State<AddDeviceScreen> createState() => _AddDeviceScreenState();
+  State<PairThisDeviceScreen> createState() => _PairThisDeviceScreenState();
 }
 
-class _AddDeviceScreenState extends State<AddDeviceScreen> {
+class _PairThisDeviceScreenState extends State<PairThisDeviceScreen> {
   final _key = TextEditingController();
   bool _saving = false;
   String? _error;
@@ -65,7 +65,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: Scaffold(
-      appBar: AppBar(title: const Text('Pair to another device')),
+      appBar: AppBar(title: const Text('Pair this device')),
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [

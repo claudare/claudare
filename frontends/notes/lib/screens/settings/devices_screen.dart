@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:notes/application/note_sync_provider.dart';
-import 'package:notes/screens/settings/add_device_screen.dart';
-import 'package:notes/screens/settings/share_key_screen.dart';
+import 'package:notes/screens/settings/pair_this_device_screen.dart';
+import 'package:notes/screens/settings/pair_another_device_screen.dart';
 import 'package:notes/screens/settings/local_device_settings_screen.dart';
 import 'package:notes/screens/settings/remote_device_settings_screen.dart';
 import 'package:peering/peering.dart';
@@ -50,15 +50,16 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: own == null
                     ? null
-                    : () => _open(ShareKeyScreen(actor: own.actor)),
+                    : () => _open(PairAnotherDeviceScreen(actor: own.actor)),
               ),
               ListTile(
                 leading: const Icon(Icons.add_link),
-                title: const Text('Pair to another device'),
+                title: const Text('Pair this device'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: membership == null
                     ? null
-                    : () => _open(AddDeviceScreen(peering: widget.peering)),
+                    : () =>
+                          _open(PairThisDeviceScreen(peering: widget.peering)),
               ),
               if (snapshot.connectionState != ConnectionState.done)
                 const ListTile(title: Text('Loading…'))

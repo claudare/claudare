@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 /// Shows this device's public key for pairing.
-class ShareKeyScreen extends StatelessWidget {
+class PairAnotherDeviceScreen extends StatelessWidget {
   final PublicKey actor;
-  const ShareKeyScreen({super.key, required this.actor});
+  const PairAnotherDeviceScreen({super.key, required this.actor});
 
   @override
   Widget build(BuildContext context) => Scaffold(
