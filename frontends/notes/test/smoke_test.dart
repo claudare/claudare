@@ -55,7 +55,7 @@ void main() {
     await tester.tap(find.text('Devices'));
     await tester.pumpAndSettle();
     expect(find.text('Test device'), findsOneWidget);
-    expect(find.text('this device'), findsOneWidget);
+    expect(find.text('This device'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('System'));

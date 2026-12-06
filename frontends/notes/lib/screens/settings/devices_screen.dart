@@ -61,6 +61,13 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     : () =>
                           _open(PairThisDeviceScreen(peering: widget.peering)),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+                child: Text(
+                  'Devices',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
               if (snapshot.connectionState != ConnectionState.done)
                 const ListTile(title: Text('Loading…'))
               else if (snapshot.hasError || own == null)
@@ -80,9 +87,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     final active = sync.data?.activePeers ?? const <String>[];
                     return Column(
                       children: [
-                        _deviceCard(
+                        _deviceTile(
                           own,
-                          'this device',
+                          'This device',
                           () => _open(
                             LocalDeviceSettingsScreen(
                               peering: widget.peering,
@@ -91,12 +98,13 @@ class _DevicesScreenState extends State<DevicesScreen> {
                           ),
                         ),
                         for (final actor in membership!.activePeers())
-                          if (membership.getPeer(actor) case final peer?)
-                            _deviceCard(
+                          if (membership.getPeer(actor) case final peer?) ...[
+                            const Divider(height: 1),
+                            _deviceTile(
                               peer,
                               active.contains(actor.toString())
-                                  ? 'connected'
-                                  : 'disconnected',
+                                  ? 'Connected'
+                                  : 'Disconnected',
                               () => _open(
                                 RemoteDeviceSettingsScreen(
                                   peering: widget.peering,
@@ -104,6 +112,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                 ),
                               ),
                             ),
+                          ],
                       ],
                     );
                   },
@@ -115,16 +124,19 @@ class _DevicesScreenState extends State<DevicesScreen> {
     );
   }
 
-  Widget _deviceCard(PeerData device, String status, VoidCallback onTap) =>
-      Card(
-        child: ListTile(
-          key: ValueKey(device.actor),
-          title: Text(device.name.isEmpty ? 'Unnamed device' : device.name),
-          subtitle: Text(device.actor.toString()),
-          trailing: Text(status),
-          titleAlignment: ListTileTitleAlignment.top,
-          isThreeLine: true,
-          onTap: onTap,
+  Widget _deviceTile(PeerData device, String status, VoidCallback onTap) =>
+      ListTile(
+        key: ValueKey(device.actor),
+        title: Text(device.name.isEmpty ? 'Unnamed device' : device.name),
+        subtitle: Text(
+          device.actor.toString(),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [Text(status), const Icon(Icons.chevron_right)],
+        ),
+        onTap: onTap,
       );
 }

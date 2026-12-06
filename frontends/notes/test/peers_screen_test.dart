@@ -12,7 +12,7 @@ import 'package:sync/sync.dart';
 import 'setup/setup_test_helpers.dart';
 
 void main() {
-  testWidgets('shows device cards and pairing actions', (tester) async {
+  testWidgets('shows device tiles and pairing actions', (tester) async {
     final peering = await TestPeering().ready();
     final peer = PublicKey.staticValue(42);
     await peering.acceptPeer(peer);
@@ -21,8 +21,8 @@ void main() {
     expect(find.text('Pair another device'), findsOneWidget);
     expect(find.text('Pair this device'), findsOneWidget);
     expect(find.text('Test device'), findsOneWidget);
-    expect(find.text('this device'), findsOneWidget);
-    expect(find.text('disconnected'), findsOneWidget);
+    expect(find.text('This device'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
     expect(find.text(peer.toString()), findsOneWidget);
   });
 
@@ -65,7 +65,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('disconnected'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
     coordinator.updates.add(
       SyncSnapshot(
         connection: SyncConnectionState.connected,
@@ -73,12 +73,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('connected'), findsOneWidget);
+    expect(find.text('Connected'), findsOneWidget);
     coordinator.updates.add(
       SyncSnapshot(connection: SyncConnectionState.connected),
     );
     await tester.pumpAndSettle();
-    expect(find.text('disconnected'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
   });
 
   testWidgets('validates and adds a public key', (tester) async {
