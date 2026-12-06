@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
@@ -41,12 +42,19 @@ class CommandReplicator {
     }
     _started = true;
     try {
-      unawaited(_channel.sink.done.then<void>((_) {}, onError: _fail));
-      _changes = _eventStore.commandChanges.listen(
-        (_) => _enqueue(_sendNext),
-        onError: _fail,
+      unawaited(
+        _channel.sink.done.then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stack) =>
+              _fail(error, stack, 'writing to the peer'),
+        ),
       );
-      _enqueue(() async {
+      _changes = _eventStore.commandChanges.listen(
+        (_) => _enqueue('sending a store change', _sendNext),
+        onError: (Object error, StackTrace stack) =>
+            _fail(error, stack, 'observing store changes'),
+      );
+      _enqueue('subscribing to remote commands', () async {
         if (!receive) return;
         final state = await _eventStore.getState();
         if (_closed) return;
@@ -54,10 +62,15 @@ class CommandReplicator {
         _channel.sink.add(
           CommandReplicationMessageDependency(state.logVersion),
         );
+        _logger.debug(
+          'Subscribed to peer commands at local log position '
+          '${state.lastCommandLogPosition}',
+        );
       });
       _messages = _channel.stream.listen(
         _onMessage,
-        onError: _fail,
+        onError: (Object error, StackTrace stack) =>
+            _fail(error, stack, 'reading a peer message'),
         onDone: () => unawaited(close()),
       );
     } catch (error, stackTrace) {
@@ -75,14 +88,14 @@ class CommandReplicator {
     return _closing ??= Future<void>.microtask(_cleanup);
   }
 
-  void _enqueue(Future<void> Function() action) {
+  void _enqueue(String operation, Future<void> Function() action) {
     if (_closed) return;
     _work = _work.then((_) async {
       if (_closed) return;
       try {
         await action();
       } catch (error, stackTrace) {
-        _fail(error, stackTrace);
+        _fail(error, stackTrace, operation);
       }
     });
   }
@@ -106,7 +119,7 @@ class CommandReplicator {
       );
       return;
     }
-    _enqueue(() => _receive(message));
+    _enqueue('processing ${message.runtimeType}', () => _receive(message));
   }
 
   Future<void> _receive(CommandReplicationMessage message) async {
@@ -117,14 +130,28 @@ class CommandReplicator {
         }
         _merge(version);
         _peerSubscribed = true;
+        _logger.debug(
+          'Peer subscribed to commands with history for '
+          '${version.values.length} actors',
+        );
       case CommandReplicationMessageCommand(:final command):
         // Record knowledge before saving can publish a store change.
         _merge(command.dependency);
         _remember(command.commandId);
         if (!await _eventStore.addStoredCommand(command)) {
-          throw const CommandReplicationException(
-            'Stored command was rejected',
-          );
+          if (_closed) return;
+          final stored = await _eventStore.getStoredCommand(command.commandId);
+          if (stored == null) {
+            throw const CommandReplicationException(
+              'Command sequence or dependencies are ahead of local history',
+            );
+          }
+          if (jsonEncode(stored.toJson()) != jsonEncode(command.toJson())) {
+            throw const CommandReplicationException(
+              'Command ID conflicts with different stored content',
+            );
+          }
+          _logger.debug('Acknowledging an already committed command');
         }
         if (_closed) return;
         _channel.sink.add(
@@ -168,16 +195,30 @@ class CommandReplicator {
     _peerKnowledge = CommandDependency(values);
   }
 
-  void _recordFailure(Object error, StackTrace stackTrace) {
+  void _recordFailure(Object error, StackTrace stackTrace, String operation) {
     if (_failure != null) return;
     _failure = error;
     _failureStack = stackTrace;
-    _logger.error('Replication session failed');
+    final reason = switch (error) {
+      CommandReplicationException(:final message) => message,
+      EventStoreException(:final cause) =>
+        'event store failure (${cause.runtimeType})',
+      _ => error.runtimeType.toString(),
+    };
+    _logger.error(
+      'Command replication failed while $operation: $reason',
+      null,
+      stackTrace,
+    );
   }
 
-  void _fail(Object error, StackTrace stackTrace) {
+  void _fail(
+    Object error,
+    StackTrace stackTrace, [
+    String operation = 'exchanging command messages',
+  ]) {
     if (_done.isCompleted) return;
-    _recordFailure(error, stackTrace);
+    _recordFailure(error, stackTrace, operation);
     unawaited(close());
   }
 
@@ -201,7 +242,7 @@ class CommandReplicator {
     try {
       await operation();
     } catch (error, stackTrace) {
-      _recordFailure(error, stackTrace);
+      _recordFailure(error, stackTrace, 'closing the session');
     }
   }
 }

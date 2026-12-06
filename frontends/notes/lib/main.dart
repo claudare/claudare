@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show appFlavor;
-import 'package:kv/kv.dart';
 import 'package:notes/application/notes_app_provider.dart';
 import 'package:notes_app/notes_app.dart';
 import 'package:notes/application/note_bootstrap.dart';
@@ -13,11 +12,10 @@ import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/application/note_bootstrap_provider.dart';
 import 'package:notes/screens/home/home_screen.dart';
 import 'package:notes/screens/loading_screen.dart';
-import 'package:notes/screens/setup/actor_setup.dart';
+import 'package:notes/screens/setup/device_setup.dart';
 import 'package:notes/screens/setup/sync_setup.dart';
 import 'package:support_directory/support_directory.dart';
 import 'package:time_provider/time_provider.dart';
-import 'package:peering/peering.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -52,17 +50,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   late Future<void> _initialization;
   NotesApp? _ready;
   NoteSystem? _system;
-  LocalActorIdentity? _identity;
-  String? _serverUrl;
-  String? _group;
-  bool? _syncEnabled;
+  bool _needsSyncSetup = false;
   bool _loading = true;
 
-  bool get _syncSetupComplete =>
-      _syncEnabled == false ||
-      (_syncEnabled == true && _serverUrl != null && _group != null);
-
-  bool get _setupComplete => _identity != null && _syncSetupComplete;
+  // wierd but works.
+  bool get _setupComplete => !_system!.peering.needsSetup && !_needsSyncSetup;
 
   @override
   void initState() {
@@ -79,10 +71,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     unawaited(_closeBootstrap(oldWidget.bootstrap));
     _ready = null;
     _system = null;
-    _identity = null;
-    _serverUrl = null;
-    _group = null;
-    _syncEnabled = null;
+    _needsSyncSetup = false;
     _loading = true;
     _initialization = _initialize();
   }
@@ -91,16 +80,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     final bootstrap = widget.bootstrap;
     final filepath = await widget.supportDirectory.getFilePath('main.sqlite');
     final system = await bootstrap.initializeSystem(dbFilepath: filepath);
-    final identity = await system.identities.getLocal();
-    final serverUrl = await system.kv.getString(NoteSystem.serverUrlKey);
-    final group = await system.kv.getString(NoteSystem.groupKey);
-    final syncEnabled = await system.kv.getBool(NoteSystem.syncEnabledKey);
     if (!mounted || !identical(bootstrap, widget.bootstrap)) return;
     _system = system;
-    _identity = identity;
-    _serverUrl = serverUrl;
-    _group = group;
-    _syncEnabled = syncEnabled;
+    _needsSyncSetup = system.peering.needsSetup;
     if (_setupComplete) {
       await _openApplication();
     }
@@ -108,10 +90,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   Future<void> _openApplication() async {
     final bootstrap = widget.bootstrap;
-    final ready = await bootstrap.initialize(
-      system: _system!,
-      actor: _identity!.publicKey.toString(),
-    );
+    final ready = await bootstrap.initialize(system: _system!);
     if (mounted && identical(bootstrap, widget.bootstrap)) _ready = ready;
   }
 
@@ -180,27 +159,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 logger: widget.bootstrap.logger,
                 onReady: _onReady,
               )
-            : _identity == null
-            ? ActorSetup(
-                identities: _system!.identities,
-                onSaved: (identity) {
-                  _identity = identity;
-                  _advanceSetup();
-                },
-              )
-            : !_syncSetupComplete
+            : _system!.peering.needsSetup
+            ? DeviceSetup(peering: _system!.peering, onSaved: _advanceSetup)
+            : _needsSyncSetup
             ? SyncSetup(
-                kv: _system!.kv,
-                initialServerUrl: _serverUrl ?? 'ws://localhost:7000',
-                initialGroup: _group ?? '0',
-                onSaved: (url, group) {
-                  _syncEnabled = true;
-                  _serverUrl = url;
-                  _group = group;
-                  _advanceSetup();
-                },
-                onSkipped: () {
-                  _syncEnabled = false;
+                peering: _system!.peering,
+                onSaved: () {
+                  _needsSyncSetup = false;
                   _advanceSetup();
                 },
               )

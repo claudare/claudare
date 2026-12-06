@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:kv/kv.dart';
+import 'package:peering/peering.dart';
 import 'package:notes/application/app_version.dart';
 import 'package:notes/application/note_bootstrap_provider.dart';
 import 'package:notes_app/notes_app.dart';
@@ -73,10 +73,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => TransportSettingsScreen(
-          kv: widget.system.kv,
-          initialEnabled: data.enabled,
-          initialServerUrl: data.serverUrl,
-          initialGroup: data.group,
+          peering: widget.system.peering,
+          config: data.config,
         ),
       ),
     );
@@ -90,7 +88,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
   Future<void> _openPeers() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (context) => PeersScreen(identities: widget.system.identities),
+        builder: (context) => PeersScreen(peering: widget.system.peering),
       ),
     );
     if (mounted) {
@@ -116,8 +114,12 @@ class _SettingsBodyState extends State<_SettingsBody> {
       return ListView(
         children: [
           ListTile(
+            title: const Text('Device name'),
+            subtitle: Text(display(data?.name)),
+          ),
+          ListTile(
             leading: const Icon(Icons.key),
-            title: const Text('This device actor key'),
+            title: const Text('Device public key'),
             subtitle: SelectableText(display(data?.actor)),
           ),
           ListTile(
@@ -138,8 +140,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
               display(
                 data == null
                     ? null
-                    : data.enabled
-                    ? '${data.serverUrl ?? ''} @ ${data.group ?? ''}'
+                    : data.config.isDefined
+                    ? '${data.config.url} @ ${data.config.group}'
                     : 'Disabled',
               ),
             ),
@@ -201,43 +203,39 @@ class _SettingsBodyState extends State<_SettingsBody> {
 }
 
 class _SettingsData {
+  final String name;
   final String actor;
   final int peerCount;
   final int eventCount;
   final int commandCount;
-  final bool enabled;
-  final String? group;
-  final String? serverUrl;
+  final ProxyTransportConfig config;
 
   const _SettingsData({
+    required this.name,
     required this.actor,
     required this.peerCount,
     required this.eventCount,
     required this.commandCount,
-    required this.enabled,
-    required this.group,
-    required this.serverUrl,
+    required this.config,
   });
 
   static Future<_SettingsData> load(
     NotesApp application,
     NoteSystem system,
   ) async {
-    final (enabled, group, serverUrl, peers, storeState) = await (
-      system.kv.getBool(NoteSystem.syncEnabledKey),
-      system.kv.getString(NoteSystem.groupKey),
-      system.kv.getString(NoteSystem.serverUrlKey),
-      system.identities.allPeers(),
+    final (transport, members, storeState) = await (
+      system.peering.transport,
+      system.peering.membership,
       system.eventStore.getState(),
     ).wait;
+    final config = transport.proxyConfig();
     return _SettingsData(
       actor: application.actor,
-      peerCount: peers.length,
+      name: members.ownPeer()!.name,
+      peerCount: members.activePeers().length,
       eventCount: storeState.lastEventLogPosition + 1,
       commandCount: storeState.lastCommandLogPosition + 1,
-      enabled: enabled ?? false,
-      group: group,
-      serverUrl: serverUrl,
+      config: config,
     );
   }
 }

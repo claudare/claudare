@@ -1,24 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:kv/kv.dart';
-import 'package:notes/application/note_system.dart';
+import 'package:peering/peering.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/server_url_presets.dart';
 import 'package:notes/screens/settings/transport_health_check.dart';
 
 /// Edits saved transport settings and checks server availability.
 class TransportSettingsScreen extends StatefulWidget {
-  final Kv kv;
-  final bool initialEnabled;
-  final String? initialServerUrl;
-  final String? initialGroup;
+  final Peering peering;
+  final ProxyTransportConfig config;
   final Future<bool> Function(Uri) testConnection;
 
   TransportSettingsScreen({
     super.key,
-    required this.kv,
-    this.initialEnabled = false,
-    this.initialServerUrl,
-    this.initialGroup,
+    required this.peering,
+    required this.config,
     Future<bool> Function(Uri)? testConnection,
   }) : testConnection = testConnection ?? TransportHealthCheck().call;
 
@@ -28,9 +23,9 @@ class TransportSettingsScreen extends StatefulWidget {
 }
 
 class _TransportSettingsScreenState extends State<TransportSettingsScreen> {
-  late final _url = TextEditingController(text: widget.initialServerUrl ?? '');
-  late final _group = TextEditingController(text: widget.initialGroup ?? '');
-  late bool _enabled = widget.initialEnabled;
+  late final _url = TextEditingController(text: widget.config.url);
+  late final _group = TextEditingController(text: widget.config.group);
+  late bool _enabled = widget.config.isDefined;
   bool _saving = false;
   bool _testing = false;
   bool _validate = false;
@@ -59,10 +54,10 @@ class _TransportSettingsScreenState extends State<TransportSettingsScreen> {
     });
   }
 
-  Future<void> _save() async {
+  Future<void> _save({bool disable = false}) async {
     if (_saving || _testing) return;
     final sync = NoteSyncProvider.of(context);
-    if (_enabled && !_configured) {
+    if (!disable && !_configured) {
       setState(() => _validate = true);
       return;
     }
@@ -71,10 +66,19 @@ class _TransportSettingsScreenState extends State<TransportSettingsScreen> {
       _saveError = null;
     });
     try {
-      await widget.kv.setAll({
-        NoteSystem.syncEnabledKey: _enabled,
-        NoteSystem.serverUrlKey: _url.text.trim(),
-        NoteSystem.groupKey: _group.text,
+      final config = disable
+          ? ProxyTransportConfig.undefined()
+          : ProxyTransportConfig(url: _url.text.trim(), group: _group.text);
+      await widget.peering.updateProxyTransport(config);
+      if (!mounted) return;
+      setState(() {
+        _enabled = config.isDefined;
+        if (disable) {
+          _url.clear();
+          _group.clear();
+          _validate = false;
+          _testResult = null;
+        }
       });
     } on Exception {
       if (mounted) {
@@ -144,16 +148,13 @@ class _TransportSettingsScreenState extends State<TransportSettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          SwitchListTile(
-            title: const Text('Enabled'),
-            value: _enabled,
-            onChanged: !_saving && (_enabled || _configured)
-                ? (value) => setState(() {
-                    _enabled = value;
-                    _validate = false;
-                  })
-                : null,
-          ),
+          if (_enabled)
+            TextButton(
+              onPressed: _saving || _testing
+                  ? null
+                  : () => _save(disable: true),
+              child: const Text('Disable proxy transport'),
+            ),
           TextField(
             controller: _url,
             enabled: !_saving,

@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kv/kv.dart';
+
+import 'setup/setup_test_helpers.dart';
+
+import 'package:peering/peering.dart';
 import 'package:notes/application/note_sync_provider.dart';
-import 'package:notes/application/note_system.dart';
 import 'package:notes/screens/settings/transport_settings_screen.dart';
 
 void main() {
@@ -13,40 +15,41 @@ void main() {
     ('Production', 'wss://proxy.claudare.org'),
   ]) {
     testWidgets('$preset updates settings draft until Save', (tester) async {
-      final kv = MemoryKv();
-      await kv.setString(NoteSystem.serverUrlKey, 'wss://before.test');
-      await _show(tester, kv, url: 'wss://before.test', group: 'notes');
+      final peering = await TestPeering().ready();
+      await peering.updateProxyTransport(
+        ProxyTransportConfig(url: 'wss://before.test', group: 'notes'),
+      );
+      await _show(tester, peering, url: 'wss://before.test', group: 'notes');
       await tester.tap(find.text(preset));
       await tester.pump();
       expect(_field(tester, 'Server URL').controller!.text, url);
       expect(_field(tester, 'Group').controller!.text, 'notes');
-      expect(_toggle(tester).value, isFalse);
-      expect(await kv.getString(NoteSystem.serverUrlKey), 'wss://before.test');
+      expect((await peering.transport).proxyConfig().url, 'wss://before.test');
       expect(find.text('Restart required'), findsNothing);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(await kv.getString(NoteSystem.serverUrlKey), url);
-      expect(await kv.getString(NoteSystem.groupKey), 'notes');
-      expect(await kv.getBool(NoteSystem.syncEnabledKey), isFalse);
+      expect((await peering.transport).proxyConfig().url, url);
+      expect((await peering.transport).proxyConfig().group, 'notes');
+      expect((await peering.transport).proxyConfig().isDefined, isTrue);
       expect(find.text('Transport settings'), findsOneWidget);
     });
 
     testWidgets('$preset allows custom settings URL edits', (tester) async {
-      final kv = MemoryKv();
-      await _show(tester, kv);
+      final peering = await TestPeering().ready();
+      await _show(tester, peering);
       await tester.tap(find.text(preset));
       await tester.pump();
       await _edit(tester, url: 'wss://custom.test', group: 'notes');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(await kv.getString(NoteSystem.serverUrlKey), 'wss://custom.test');
+      expect((await peering.transport).proxyConfig().url, 'wss://custom.test');
     });
 
     for (final success in [true, false]) {
       testWidgets('$preset clears connection result $success', (tester) async {
         await _show(
           tester,
-          MemoryKv(),
+          await TestPeering().ready(),
           url: 'ws://before.test',
           group: 'notes',
           check: (_) async => success,
@@ -68,7 +71,7 @@ void main() {
       final pending = Completer<bool>();
       await _show(
         tester,
-        MemoryKv(),
+        await TestPeering().ready(),
         url: 'ws://before.test',
         group: 'notes',
         check: (_) => pending.future,
@@ -85,9 +88,9 @@ void main() {
     });
 
     testWidgets('$preset clears settings save error', (tester) async {
-      final kv = _ControlledKv()
+      final peering = (await _controlled())
         ..beforeWrite = () async => throw Exception('save failed');
-      await _show(tester, kv);
+      await _show(tester, peering);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(
@@ -100,24 +103,23 @@ void main() {
         find.text('Could not save transport settings. Try again.'),
         findsNothing,
       );
-      expect(await kv.listKeys(''), isEmpty);
+      expect((await peering.transport).proxyConfig().isDefined, isFalse);
     });
   }
 
   testWidgets('Save persists settings before restarting replication', (
     tester,
   ) async {
-    final kv = MemoryKv();
+    final peering = await TestPeering().ready();
     var restarts = 0;
     await _show(
       tester,
-      kv,
-      enabled: true,
+      peering,
       url: 'ws://before.test',
       group: 'old',
       restartSync: () async {
-        expect(await kv.getString(NoteSystem.serverUrlKey), 'ws://after.test');
-        expect(await kv.getString(NoteSystem.groupKey), 'new');
+        expect((await peering.transport).proxyConfig().url, 'ws://after.test');
+        expect((await peering.transport).proxyConfig().group, 'new');
         restarts++;
       },
     );
@@ -125,8 +127,8 @@ void main() {
     expect(find.text('Restart required'), findsNothing);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(await kv.getString(NoteSystem.serverUrlKey), 'ws://after.test');
-    expect(await kv.getString(NoteSystem.groupKey), 'new');
+    expect((await peering.transport).proxyConfig().url, 'ws://after.test');
+    expect((await peering.transport).proxyConfig().group, 'new');
     expect(restarts, 1);
     expect(find.text('Transport settings'), findsOneWidget);
     expect(_button(tester, 'Save').onPressed, isNotNull);
@@ -137,13 +139,13 @@ void main() {
     tester,
   ) async {
     var restarts = 0;
-    final kv = _ControlledKv()
+    final peering = (await _controlled())
       ..beforeWrite = () async {
         throw Exception('save failed');
       };
     await _show(
       tester,
-      kv,
+      peering,
       restartSync: () async {
         restarts++;
       },
@@ -161,18 +163,18 @@ void main() {
   testWidgets('failed replication restart permits retry after saving', (
     tester,
   ) async {
-    final kv = MemoryKv();
+    final peering = await TestPeering().ready();
     var attempts = 0;
     await _show(
       tester,
-      kv,
+      peering,
       restartSync: () async {
         if (++attempts == 1) throw Exception('private failure');
       },
     );
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(await kv.getBool(NoteSystem.syncEnabledKey), isFalse);
+    expect((await peering.transport).proxyConfig().isDefined, isTrue);
     expect(
       find.text(
         'Settings saved, but replication could not be restarted. '
@@ -191,11 +193,14 @@ void main() {
     'pending replication restart blocks editing and back navigation',
     (tester) async {
       final pending = Completer<void>();
-      await _show(tester, MemoryKv(), restartSync: () => pending.future);
+      await _show(
+        tester,
+        await TestPeering().ready(),
+        restartSync: () => pending.future,
+      );
       await tester.tap(find.text('Save'));
       await tester.pump();
       expect(_field(tester, 'Server URL').enabled, isFalse);
-      expect(_toggle(tester).onChanged, isNull);
       expect(_button(tester, 'Saving…').onPressed, isNull);
       await tester.tap(find.byTooltip('Back'));
       await tester.pump();
@@ -207,14 +212,12 @@ void main() {
   );
 
   testWidgets('missing settings produce empty editable fields', (tester) async {
-    await _show(tester, MemoryKv());
+    await _show(tester, await TestPeering().ready(), url: null, group: null);
 
     expect(_field(tester, 'Server URL').controller!.text, '');
     expect(_field(tester, 'Group').controller!.text, '');
     expect(_field(tester, 'Server URL').enabled, isTrue);
     expect(_field(tester, 'Group').enabled, isTrue);
-    expect(_toggle(tester).value, isFalse);
-    expect(_toggle(tester).onChanged, isNull);
   });
 
   for (final (url, group, configured) in [
@@ -230,59 +233,35 @@ void main() {
     testWidgets('draft eligibility for URL=$url, group="$group"', (
       tester,
     ) async {
-      final kv = MemoryKv();
-      await _show(tester, kv);
+      final peering = await TestPeering().ready();
+      await _show(tester, peering);
       await _edit(tester, url: url, group: group);
 
-      expect(_toggle(tester).onChanged != null, configured);
       expect(_button(tester, 'Test connection').onPressed != null, configured);
-      expect(await kv.listKeys(''), isEmpty);
+      expect((await peering.transport).proxyConfig().isDefined, isFalse);
     });
   }
 
-  testWidgets('turning off retains fields and saves them together', (
-    tester,
-  ) async {
-    final kv = _ControlledKv();
-    await _show(
-      tester,
-      kv,
-      enabled: true,
-      url: 'wss://saved.test',
-      group: 'notes',
+  testWidgets('disabling proxy clears its configuration', (tester) async {
+    final peering = await TestPeering().ready();
+    await peering.updateProxyTransport(
+      ProxyTransportConfig(url: 'ws://example.test', group: 'notes'),
     );
-    await tester.tap(find.byType(SwitchListTile));
-    await tester.pump();
-
-    expect(_field(tester, 'Server URL').controller!.text, 'wss://saved.test');
-    expect(_field(tester, 'Group').controller!.text, 'notes');
-    expect(await kv.listKeys(''), isEmpty);
-    await tester.tap(find.text('Save'));
+    await _show(tester, peering, url: 'ws://example.test', group: 'notes');
+    await tester.tap(find.text('Disable proxy transport'));
     await tester.pumpAndSettle();
-
-    expect(kv.writes, [
-      {
-        NoteSystem.syncEnabledKey: 'false',
-        NoteSystem.serverUrlKey: 'wss://saved.test',
-        NoteSystem.groupKey: 'notes',
-      },
-    ]);
-    expect(find.text('Transport settings'), findsOneWidget);
+    expect((await peering.transport).proxyConfig().isDefined, isFalse);
   });
 
   testWidgets('Save trims URL and preserves entered group', (tester) async {
-    final kv = _ControlledKv();
-    await _show(tester, kv);
+    final peering = (await _controlled());
+    await _show(tester, peering);
     await _edit(tester, url: ' ws://saved.test ', group: ' notes ');
-    await tester.tap(find.byType(SwitchListTile));
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
-    expect(kv.writes.single, {
-      NoteSystem.syncEnabledKey: 'true',
-      NoteSystem.serverUrlKey: 'ws://saved.test',
-      NoteSystem.groupKey: ' notes ',
-    });
+    expect(peering.writes.single.url, 'ws://saved.test');
+    expect(peering.writes.single.group, ' notes ');
     expect(find.text('Transport settings'), findsOneWidget);
   });
 
@@ -291,59 +270,38 @@ void main() {
     ('ws://server.test', '', 'Enter a group'),
   ]) {
     testWidgets('enabled transport rejects $error', (tester) async {
-      final kv = MemoryKv();
-      await _show(
-        tester,
-        kv,
-        enabled: true,
-        url: 'ws://server.test',
-        group: 'notes',
-      );
+      final peering = await TestPeering().ready();
+      await _show(tester, peering, url: 'ws://server.test', group: 'notes');
       await _edit(tester, url: url, group: group);
-      expect(_toggle(tester).value, isTrue);
-      expect(_toggle(tester).onChanged, isNotNull);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
 
       expect(find.text(error), findsOneWidget);
-      expect(await kv.listKeys(''), isEmpty);
-      await tester.tap(find.byType(SwitchListTile));
-      await tester.pump();
+      expect((await peering.transport).proxyConfig().isDefined, isFalse);
+      await _edit(tester, url: 'ws://server.test', group: 'notes');
       expect(find.text(error), findsNothing);
     });
   }
 
-  testWidgets('disabled transport can save empty fields', (tester) async {
-    final kv = MemoryKv();
-    await _show(tester, kv);
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-
-    expect(await kv.getBool(NoteSystem.syncEnabledKey), isFalse);
-    expect(await kv.getString(NoteSystem.serverUrlKey), '');
-    expect(await kv.getString(NoteSystem.groupKey), '');
-  });
-
   testWidgets('back navigation discards drafts', (tester) async {
-    final kv = MemoryKv();
-    await _show(tester, kv);
+    final peering = await TestPeering().ready();
+    await _show(tester, peering);
     await _edit(tester, url: 'ws://draft.test', group: 'draft');
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
-    expect(await kv.listKeys(''), isEmpty);
+    expect((await peering.transport).proxyConfig().isDefined, isFalse);
   });
 
   testWidgets('pending save blocks editing and repeated saves', (tester) async {
     final pending = Completer<void>();
-    final kv = _ControlledKv()..beforeWrite = () => pending.future;
-    await _show(tester, kv);
+    final peering = (await _controlled())..beforeWrite = () => pending.future;
+    await _show(tester, peering);
     await tester.tap(find.text('Save'));
     await tester.pump();
 
     expect(_field(tester, 'Server URL').enabled, isFalse);
     expect(_field(tester, 'Group').enabled, isFalse);
-    expect(_toggle(tester).onChanged, isNull);
     expect(_button(tester, 'Saving…').onPressed, isNull);
     for (final preset in ['Local Development', 'Production']) {
       expect(_button(tester, preset).onPressed, isNull);
@@ -353,16 +311,16 @@ void main() {
     expect(find.text('Transport settings'), findsOneWidget);
     pending.complete();
     await tester.pumpAndSettle();
-    expect(kv.writes, hasLength(1));
+    expect(peering.writes, hasLength(1));
     expect(find.text('Transport settings'), findsOneWidget);
   });
 
   testWidgets('save failure shows generic error and permits retry', (
     tester,
   ) async {
-    final kv = _ControlledKv()
+    final peering = (await _controlled())
       ..beforeWrite = () async => throw Exception('private data');
-    await _show(tester, kv);
+    await _show(tester, peering);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
@@ -371,11 +329,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('private data'), findsNothing);
-    expect(await kv.listKeys(''), isEmpty);
-    kv.beforeWrite = null;
+    expect((await peering.transport).proxyConfig().isDefined, isFalse);
+    peering.beforeWrite = null;
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(await kv.getBool(NoteSystem.syncEnabledKey), isFalse);
+    expect((await peering.transport).proxyConfig().isDefined, isTrue);
   });
 
   for (final (server, health) in [
@@ -388,10 +346,10 @@ void main() {
   ]) {
     testWidgets('health URL for $server', (tester) async {
       Uri? requested;
-      final kv = MemoryKv();
+      final peering = await TestPeering().ready();
       await _show(
         tester,
-        kv,
+        peering,
         url: server,
         group: 'notes',
         check: (uri) async {
@@ -403,8 +361,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(requested.toString(), health);
-      expect(await kv.listKeys(''), isEmpty);
-      expect(_toggle(tester).value, isFalse);
+      expect((await peering.transport).proxyConfig().isDefined, isFalse);
     });
   }
 
@@ -414,7 +371,7 @@ void main() {
     ) async {
       await _show(
         tester,
-        MemoryKv(),
+        await TestPeering().ready(),
         url: 'ws://server.test',
         group: 'notes',
         check: (_) async => success,
@@ -443,7 +400,7 @@ void main() {
   testWidgets('connection exceptions display generic failure', (tester) async {
     await _show(
       tester,
-      MemoryKv(),
+      await TestPeering().ready(),
       url: 'ws://server.test',
       group: 'notes',
       check: (_) async => throw Exception('private data'),
@@ -460,7 +417,7 @@ void main() {
       final pending = Completer<bool>();
       await _show(
         tester,
-        MemoryKv(),
+        await TestPeering().ready(),
         url: 'ws://server.test',
         group: 'notes',
         check: (_) => pending.future,
@@ -485,7 +442,7 @@ void main() {
     final pending = Completer<bool>();
     await _show(
       tester,
-      MemoryKv(),
+      await TestPeering().ready(),
       url: 'ws://server.test',
       group: 'notes',
       check: (_) => pending.future,
@@ -504,10 +461,9 @@ void main() {
 
 Future<void> _show(
   WidgetTester tester,
-  Kv kv, {
-  bool enabled = false,
-  String? url,
-  String? group,
+  Peering peering, {
+  String? url = 'ws://default.test',
+  String? group = 'notes',
   Future<bool> Function(Uri)? check,
   Future<void> Function()? restartSync,
 }) async {
@@ -521,10 +477,11 @@ Future<void> _show(
               onPressed: () => Navigator.of(context).push<bool>(
                 MaterialPageRoute(
                   builder: (_) => TransportSettingsScreen(
-                    kv: kv,
-                    initialEnabled: enabled,
-                    initialServerUrl: url,
-                    initialGroup: group,
+                    peering: peering,
+                    config: ProxyTransportConfig(
+                      url: url ?? '',
+                      group: group ?? '',
+                    ),
                     testConnection: check ?? (_) async => true,
                   ),
                 ),
@@ -553,9 +510,6 @@ Future<void> _edit(
 TextField _field(WidgetTester tester, String label) =>
     tester.widget<TextField>(find.widgetWithText(TextField, label));
 
-SwitchListTile _toggle(WidgetTester tester) =>
-    tester.widget<SwitchListTile>(find.byType(SwitchListTile));
-
 ButtonStyleButton _button(WidgetTester tester, String label) =>
     tester.widget<ButtonStyleButton>(
       find.ancestor(
@@ -566,14 +520,19 @@ ButtonStyleButton _button(WidgetTester tester, String label) =>
       ),
     );
 
-class _ControlledKv extends MemoryKv {
-  final writes = <Map<String, String>>[];
-  Future<void> Function()? beforeWrite;
+Future<_ControlledPeering> _controlled() async {
+  final peering = _ControlledPeering();
+  await peering.ready();
+  return peering;
+}
 
+class _ControlledPeering extends TestPeering {
+  final writes = <ProxyTransportConfig>[];
+  Future<void> Function()? beforeWrite;
   @override
-  Future<void> setAllStrings(Map<String, String> values) async {
+  Future<void> updateProxyTransport(ProxyTransportConfig config) async {
     await beforeWrite?.call();
-    writes.add(Map.of(values));
-    await super.setAllStrings(values);
+    writes.add(config);
+    await super.updateProxyTransport(config);
   }
 }

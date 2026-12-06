@@ -328,8 +328,29 @@ void main() {
       },
     );
 
+    test(
+      'a command committed during catch-up is acknowledged once received',
+      () async {
+        final store = MemoryEventStore();
+        final peer = _Peer(store);
+        await peer.next<CommandReplicationMessageDependency>();
+        await _seed(store, [_command('remote', 1)]);
+        peer.send(CommandReplicationMessageCommand(_command('remote', 1)));
+        expect(
+          (await peer.next<CommandReplicationMessageCommandAck>()).commandId,
+          const CommandId('remote', 1),
+        );
+        expect((await store.getState()).lastCommandLogPosition, 0);
+        peer.send(CommandReplicationMessageCommand(_command('remote', 2)));
+        expect(
+          (await peer.next<CommandReplicationMessageCommandAck>()).commandId,
+          const CommandId('remote', 2),
+        );
+      },
+    );
+
     for (final (name, command) in [
-      ('duplicate', _command('local', 1)),
+      ('conflicting duplicate', _command('local', 1, dependency: {'other': 1})),
       ('sequence gap', _command('remote', 2)),
       ('missing dependency', _command('remote', 1, dependency: {'missing': 1})),
     ]) {

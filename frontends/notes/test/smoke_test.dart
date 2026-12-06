@@ -55,7 +55,7 @@ void main() {
     await tester.tap(find.text('System'));
     await tester.pumpAndSettle();
 
-    expect(find.text('This device actor key'), findsOneWidget);
+    expect(find.text('Device public key'), findsOneWidget);
     expect(find.text('test-actor'), findsOneWidget);
     expect(find.text('Transport'), findsOneWidget);
     expect(find.text('ws://localhost:7000 @ 0'), findsOneWidget);
@@ -128,10 +128,7 @@ class _ControlledBootstrap extends NoteBootstrap {
       testSystem();
 
   @override
-  Future<NotesApp> initialize({
-    required NoteSystem system,
-    required String actor,
-  }) {
+  Future<NotesApp> initialize({required NoteSystem system}) {
     initializeCount++;
     return _application.future;
   }

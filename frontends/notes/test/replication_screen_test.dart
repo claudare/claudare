@@ -1,3 +1,5 @@
+import 'setup/setup_test_helpers.dart';
+
 import 'dart:async';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -7,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/replication_screen.dart';
-import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
 import 'package:time_provider/time_provider.dart';
 import 'package:transport_test/transport_test.dart';
@@ -92,7 +93,8 @@ void main() {
   ) async {
     final h = _Harness();
     final peer = PublicKey.staticValue(2);
-    await h.identities.addPeer(PeerActorIdentity(publicKey: peer));
+    await h.identities.ready();
+    await h.identities.acceptPeer(peer);
     h.coordinator.start();
     await tester.pumpWidget(h.screen);
     final pair = createMemoryPeerPair(
@@ -114,10 +116,10 @@ void main() {
 
 class _Harness {
   final transport = TestTransport();
-  final identities = MemoryActorIdentityStore();
+  final identities = TestPeering();
   late final coordinator = SyncCoordinator(
     eventStore: MemoryEventStore(),
-    identityStore: identities,
+    peering: identities,
     createTransport: () => transport,
     logger: const NoopLogger(),
     timeProvider: FakeTimeProviderStatic(DateTime(2026, 10, 8, 12, 34, 56)),

@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:cqrs/cqrs.dart';
-import 'package:kv/kv.dart';
+import 'package:ess/ess.dart' show MemoryEventLog;
 import 'package:notes/application/note_system.dart';
 import 'package:path/path.dart' as path;
 import 'package:peering/peering.dart';
@@ -20,60 +20,34 @@ class FakeSupportDirectory implements SupportDirectory {
   Future<void> delete() async {}
 }
 
-class TestIdentities extends MemoryActorIdentityStore {
-  Exception? saveError;
-  Future<void>? saveDelay;
+class TestPeering extends Peering {
+  final PublicKey key;
+  TestPeering({PublicKey? key}) : this._(key ?? PublicKey.staticValue(900));
+  TestPeering._(this.key) : super(eventLog: MemoryEventLog(), actor: key);
 
-  @override
-  Future<LocalActorIdentity> setLocal(LocalActorIdentity identity) async {
-    await saveDelay;
-    if (saveError != null) throw saveError!;
-    return super.setLocal(identity);
-  }
-}
-
-class TestKv extends MemoryKv {
-  Exception? saveError;
-  Future<void>? saveDelay;
-
-  @override
-  Future<void> setString(String key, String value) async {
-    await saveDelay;
-    if (saveError != null) throw saveError!;
-    await super.setString(key, value);
-  }
-
-  @override
-  Future<void> setAllStrings(Map<String, String> entries) async {
-    await saveDelay;
-    if (saveError != null) throw saveError!;
-    await super.setAllStrings(entries);
+  Future<TestPeering> ready({bool registered = true}) async {
+    await init();
+    if (registered) await selfRegister('Test device');
+    return this;
   }
 }
 
 Future<NoteSystem> testSystem({
   bool actor = true,
-  bool server = true,
-  bool group = true,
-  bool? syncEnabled = true,
+  bool syncEnabled = true,
+  TestPeering? peering,
+  EventStore? eventStore,
 }) async {
-  final kv = MemoryKv();
-  if (syncEnabled != null) {
-    await kv.setBool(NoteSystem.syncEnabledKey, syncEnabled);
-  }
-  if (server) {
-    await kv.setString(NoteSystem.serverUrlKey, 'ws://localhost:7000');
-  }
-  if (group) await kv.setString(NoteSystem.groupKey, '0');
-  final identities = MemoryActorIdentityStore();
-  if (actor) {
-    await identities.setLocal(
-      LocalActorIdentity(publicKey: PublicKey.staticValue(42)),
+  final members = peering ?? TestPeering();
+  await members.ready(registered: actor);
+  if (actor && syncEnabled) {
+    await members.updateProxyTransport(
+      ProxyTransportConfig(url: 'ws://localhost:7000', group: '0'),
     );
   }
   return NoteSystem(
-    identities: identities,
-    kv: kv,
-    eventStore: MemoryEventStore(),
+    identity: StaticKeyPair(publicKey: members.key),
+    peering: members,
+    eventStore: eventStore ?? MemoryEventStore(),
   );
 }

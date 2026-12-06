@@ -6,9 +6,9 @@ import 'package:peering/peering.dart';
 
 /// Adds and removes saved peer identities without editing existing peers.
 class PeersScreen extends StatefulWidget {
-  final ActorIdentityStore identities;
+  final Peering peering;
 
-  const PeersScreen({super.key, required this.identities});
+  const PeersScreen({super.key, required this.peering});
 
   @override
   State<PeersScreen> createState() => _PeersScreenState();
@@ -16,13 +16,12 @@ class PeersScreen extends StatefulWidget {
 
 class _PeersScreenState extends State<PeersScreen> {
   final _publicKey = TextEditingController();
-  final _staticValue = TextEditingController(text: '0');
-  List<PeerActorIdentity> _peers = [];
+  MembershipQuery? _members;
+  List<PublicKey> get _peers => _members?.activePeers() ?? [];
   bool _loading = true;
   bool _saving = false;
   String? _loadError;
   String? _inputError;
-  String? _staticError;
   String? _saveError;
 
   bool get _available => !_loading && !_saving && _loadError == null;
@@ -39,10 +38,10 @@ class _PeersScreenState extends State<PeersScreen> {
       _loadError = null;
     });
     try {
-      final peers = await widget.identities.allPeers();
+      final members = await widget.peering.membership;
       if (!mounted) return;
       setState(() {
-        _peers = peers;
+        _members = members;
         _loading = false;
       });
     } on Exception {
@@ -53,18 +52,6 @@ class _PeersScreenState extends State<PeersScreen> {
         });
       }
     }
-  }
-
-  void _populateStatic() {
-    final value = int.tryParse(_staticValue.text.trim());
-    setState(() {
-      _staticError = value == null ? 'Enter a valid integer' : null;
-      if (value != null) {
-        _publicKey.text = PublicKey.staticValue(value).toString();
-        _inputError = null;
-        _saveError = null;
-      }
-    });
   }
 
   Future<void> _add() async {
@@ -80,12 +67,12 @@ class _PeersScreenState extends State<PeersScreen> {
       setState(() => _inputError = 'Enter a valid public key');
       return;
     }
-    if (_peers.any((peer) => peer.publicKey == key)) {
+    if (_members!.getPeer(key) != null) {
       setState(() => _inputError = 'Peer already exists');
       return;
     }
     await _persist(
-      () => widget.identities.addPeer(PeerActorIdentity(publicKey: key)),
+      () => widget.peering.acceptPeer(key),
       success: 'Peer added',
       failure: 'Could not add peer. Try again.',
       clearInput: true,
@@ -93,7 +80,7 @@ class _PeersScreenState extends State<PeersScreen> {
   }
 
   Future<void> _remove(PublicKey key) => _persist(
-    () => widget.identities.deletePeer(key),
+    () => widget.peering.removePeer(key),
     success: 'Peer removed',
     failure: 'Could not remove peer. Try again.',
   );
@@ -134,7 +121,6 @@ class _PeersScreenState extends State<PeersScreen> {
   @override
   void dispose() {
     _publicKey.dispose();
-    _staticValue.dispose();
     super.dispose();
   }
 
@@ -158,11 +144,11 @@ class _PeersScreenState extends State<PeersScreen> {
           else
             for (final peer in _peers)
               ListTile(
-                key: ValueKey(peer.publicKey),
+                key: ValueKey(peer),
                 contentPadding: EdgeInsets.zero,
-                title: SelectableText(peer.publicKey.toString()),
+                title: SelectableText(peer.toString()),
                 trailing: TextButton(
-                  onPressed: _available ? () => _remove(peer.publicKey) : null,
+                  onPressed: _available ? () => _remove(peer) : null,
                   child: const Text('Remove'),
                 ),
               ),
@@ -187,10 +173,6 @@ class _PeersScreenState extends State<PeersScreen> {
                     'Add peer',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Enter a peer public key, or populate one from a static value.',
-                  ),
                   const SizedBox(height: 16),
                   TextField(
                     controller: _publicKey,
@@ -204,30 +186,6 @@ class _PeersScreenState extends State<PeersScreen> {
                       border: const OutlineInputBorder(),
                       errorText: _inputError,
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Use a static value',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _staticValue,
-                    enabled: _available,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      signed: true,
-                    ),
-                    onChanged: (_) => setState(() => _staticError = null),
-                    decoration: InputDecoration(
-                      labelText: 'Static integer value',
-                      border: const OutlineInputBorder(),
-                      errorText: _staticError,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    onPressed: _available ? _populateStatic : null,
-                    child: const Text('Populate from static value'),
                   ),
                   const SizedBox(height: 16),
                   FilledButton(

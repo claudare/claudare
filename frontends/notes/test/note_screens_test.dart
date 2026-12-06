@@ -8,14 +8,11 @@ import 'package:notes_app/notes_app.dart';
 import 'package:notes/application/note_bootstrap.dart';
 import 'package:notes/application/note_bootstrap_provider.dart';
 import 'package:notes/application/notes_app_provider.dart';
-import 'package:notes/application/note_system.dart';
 import 'package:notes/application/note_system_provider.dart';
 
 import 'package:notes/screens/note/note_screen.dart';
 import 'package:notes/screens/settings/settings_screen.dart';
 
-import 'package:kv/kv.dart';
-import 'package:peering/peering.dart';
 import 'package:time_provider/time_provider.dart';
 
 import 'setup/setup_test_helpers.dart';
@@ -175,6 +172,16 @@ void main() {
       );
     }
     expect(find.text('Rerun projections'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Reset database'),
+      160,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     expect(find.text('Reset database'), findsOneWidget);
   });
 
@@ -183,7 +190,16 @@ void main() {
   ) async {
     await _pumpSettings(tester);
 
-    await tester.ensureVisible(find.text('Reset database'));
+    await tester.scrollUntilVisible(
+      find.text('Reset database'),
+      160,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await tester.tap(find.text('Reset database'));
     await tester.pumpAndSettle();
     expect(
@@ -225,11 +241,7 @@ Future<void> _pumpSettings(
               logger: const NoopLogger(),
             ),
         child: NoteSystemProvider(
-          system: NoteSystem(
-            identities: MemoryActorIdentityStore(),
-            kv: MemoryKv(),
-            eventStore: store,
-          ),
+          system: await testSystem(eventStore: store),
           child: MaterialApp(
             theme: ThemeData(platform: platform),
             home: const SettingsScreen(),

@@ -21,8 +21,7 @@ typedef TransportFactory = Transport Function();
 
 /// Owns background transport and replication lifetimes.
 ///
-/// Admits known peers when sessions start; removal leaves active sessions open.
-/// Replicates peering state before starting.
+/// Checks current trust when each session starts. Removal leaves active sessions open.
 /// Protocol failures restart replication on the same peer connection after
 /// [reconnectInterval]. Injected stores remain open.
 class SyncCoordinator {
@@ -30,7 +29,7 @@ class SyncCoordinator {
 
   /// Enables downloading and serving bytes. Without storage, replies missing.
   final BlobStore? blobStore;
-  final ActorIdentityStore identityStore;
+  final Peering peering;
   final TransportFactory createTransport;
   final Logger logger;
   final TimeProvider timeProvider;
@@ -44,13 +43,14 @@ class SyncCoordinator {
   StreamSubscription<PeerTransport>? _discovery;
   Timer? _reconnect;
   int _generation = 0;
+  int _sessionNumber = 0;
   bool _started = false;
   bool _closed = false;
 
   SyncCoordinator({
     required this.eventStore,
     this.blobStore,
-    required this.identityStore,
+    required this.peering,
     required this.createTransport,
     required this.logger,
     required this.timeProvider,
@@ -129,7 +129,16 @@ class SyncCoordinator {
       _transport = transport;
       _discovery = transport.peerTransports.listen(
         (peer) => _discover(generation, peer),
-        onError: (Object error, StackTrace stack) => _recover(generation),
+        onError: (Object error, StackTrace stack) {
+          if (_current(generation)) {
+            logger.warning(
+              'Peer discovery failed (${error.runtimeType})',
+              null,
+              stack,
+            );
+          }
+          _recover(generation);
+        },
         onDone: () => _recover(generation),
       );
       await transport.start();
@@ -141,7 +150,14 @@ class SyncCoordinator {
         _reconnect = null;
         _publish(connection: SyncConnectionState.connected);
       }
-    } catch (error) {
+    } catch (error, stack) {
+      if (_current(generation)) {
+        logger.warning(
+          'Starting sync transport failed (${error.runtimeType})',
+          null,
+          stack,
+        );
+      }
       _recover(generation);
     }
   }
@@ -199,7 +215,8 @@ class SyncCoordinator {
     }
     final previous = _sessions[peer.actor];
     if (previous != null) _retireSession(previous);
-    final session = _PeerSession(peer);
+    final session = _PeerSession(peer, ++_sessionNumber);
+    logger.debug('Peer session ${session.number} checking local membership');
     _sessions[peer.actor] = session;
     unawaited(_admit(generation, session));
   }
@@ -212,7 +229,11 @@ class SyncCoordinator {
           if (!session.closed) session.incoming.add(message);
         },
         onError: (Object error, StackTrace stack) {
-          logger.error('Sync peer channel failed');
+          logger.error(
+            'Peer session ${session.number} read failed (${error.runtimeType})',
+            null,
+            stack,
+          );
           if (_admitted(generation, session)) {
             _publish(failure: 'Sync peer channel failed');
           }
@@ -224,7 +245,11 @@ class SyncCoordinator {
         session.peer.channel.sink.done.then<void>(
           (_) => _retireSession(session),
           onError: (Object error, StackTrace stack) {
-            logger.error('Sync peer channel failed');
+            logger.error(
+              'Peer session ${session.number} write failed (${error.runtimeType})',
+              null,
+              stack,
+            );
             if (_admitted(generation, session)) {
               _publish(failure: 'Sync peer channel failed');
             }
@@ -232,14 +257,23 @@ class SyncCoordinator {
           },
         ),
       );
-      final peer = await identityStore.getPeer(
-        PublicKey.fromString(session.peer.actor),
-      );
+      final membership = await peering.membership;
+      final peer = PublicKey.fromString(session.peer.actor);
       if (!_admitted(generation, session)) return;
-      if (peer == null) {
+      final record = membership.getPeer(peer);
+      final rejection = switch (record) {
+        null => 'unknown device $peer',
+        PeerData(removed: true) => 'removed device',
+        PeerData(accepted: false) => 'device has no local trust',
+        _ when membership.ownPeer()?.actor == peer => 'local device',
+        _ => null,
+      };
+      if (rejection != null) {
+        logger.debug('Peer session ${session.number} rejected: $rejection');
         _retireSession(session);
         return;
       }
+      logger.debug('Peer session ${session.number} admitted');
       final multiplexer = session.multiplexer = PeerMultiplexer(
         StreamChannel<String>(
           session.incoming.stream,
@@ -252,8 +286,12 @@ class SyncCoordinator {
       session.blobSessions = multiplexer
           .sessions('blobs')
           .listen((channel) => _blobSession(generation, session, channel));
-    } catch (error) {
-      logger.error('Sync peer admission failed');
+    } catch (error, stack) {
+      logger.error(
+        'Peer session ${session.number} admission failed (${error.runtimeType})',
+        null,
+        stack,
+      );
       if (_admitted(generation, session)) {
         _publish(failure: 'Sync peer admission failed');
       }
@@ -290,6 +328,9 @@ class SyncCoordinator {
       start();
     } else {
       session.commandRestartTimer = timerFactory(reconnectInterval, start);
+      logger.debug(
+        'Peer session ${session.number} restarting command replication in $reconnectInterval',
+      );
       _publish();
     }
   }
@@ -313,12 +354,17 @@ class SyncCoordinator {
       logger: logger,
     );
     session.commandRunning = true;
+    logger.debug('Peer session ${session.number} starting command replication');
     void ended({String? failure}) {
       if (!_admitted(generation, session) ||
           !identical(session.commandReplicator, replicator)) {
         return;
       }
-      if (failure != null) logger.error(failure);
+      if (failure != null) {
+        logger.debug(
+          'Peer session ${session.number} command replication stopped after failure',
+        );
+      }
       session.commandRunning = false;
       _publish(failure: failure);
     }
@@ -368,7 +414,11 @@ class SyncCoordinator {
           return;
         }
         session.blobRunning = false;
-        if (failure != null) logger.error(failure);
+        if (failure != null) {
+          logger.debug(
+            'Peer session ${session.number} blob replication stopped after failure',
+          );
+        }
         _publish(failure: failure);
       }
 
@@ -393,6 +443,7 @@ class SyncCoordinator {
   void _retireSession(_PeerSession session) {
     if (session.closed) return;
     session.closed = true;
+    logger.debug('Peer session ${session.number} retired');
     if (identical(_sessions[session.peer.actor], session)) {
       _sessions.remove(session.peer.actor);
     }
@@ -430,6 +481,7 @@ class SyncCoordinator {
 
 class _PeerSession {
   final PeerTransport peer;
+  final int number;
   final incoming = StreamController<String>();
   StreamSubscription<String>? messages;
   StreamSubscription<StreamChannel<String>>? commandSessions;
@@ -445,5 +497,5 @@ class _PeerSession {
   PeerMultiplexer? multiplexer;
   bool closed = false;
 
-  _PeerSession(this.peer);
+  _PeerSession(this.peer, this.number);
 }

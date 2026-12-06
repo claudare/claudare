@@ -4,7 +4,7 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:id_generator/id_generator.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
-import 'package:kv/kv.dart';
+import 'package:ess/ess.dart' show SqliteEventLog;
 import 'package:fts/fts.dart';
 import 'package:notes_app/notes_app.dart';
 import 'package:peering/peering.dart';
@@ -31,7 +31,6 @@ class NoteBootstrap {
   SyncCoordinator? _syncCoordinator;
   String _syncUnavailableReason = 'Disabled';
   NoteSystem? _syncSystem;
-  String? _syncActor;
   int _syncGeneration = 0;
 
   /// The current coordinator, when sync is enabled and configured.
@@ -62,13 +61,18 @@ class NoteBootstrap {
     try {
       await _sqlite.open(filepath);
       _opened = true;
-      final identities = SqliteActorIdentityStore(_sqlite);
-      final kv = SqliteKv(_sqlite);
+      final identity = await SqliteIdentityStore(_sqlite).getOrDefault();
+      final log = SqliteEventLog(_sqlite);
+      await log.migrate();
+      final peering = Peering(eventLog: log, actor: identity.publicKey);
+      await peering.init();
       final eventStore = SqliteEventStore(_sqlite);
-      await identities.migrate();
-      await kv.migrate();
       await eventStore.migrate();
-      return NoteSystem(identities: identities, kv: kv, eventStore: eventStore);
+      return NoteSystem(
+        identity: identity,
+        peering: peering,
+        eventStore: eventStore,
+      );
     } catch (error, stackTrace) {
       try {
         await _closeDatabase();
@@ -83,20 +87,17 @@ class NoteBootstrap {
     }
   }
 
-  /// Creates Notes over the migrated [system] after actor setup.
-  Future<NotesApp> initialize({
-    required NoteSystem system,
-    required String actor,
-  }) {
+  /// Creates Notes over the migrated [system] after device setup.
+  Future<NotesApp> initialize({required NoteSystem system}) {
     if (_closing != null) throw StateError('Notes bootstrap is closed');
-    return _initialization ??= _initialize(system, actor);
+    return _initialization ??= _initialize(system);
   }
 
-  Future<NotesApp> _initialize(NoteSystem system, String actor) async {
+  Future<NotesApp> _initialize(NoteSystem system) async {
     final runtime = CqrsRuntime(
       idGenerator: IdGeneratorRandom(),
       eventStore: system.eventStore,
-      actor: actor,
+      actor: system.identity.publicKey.toString(),
       timeProvider: timeProvider,
     );
     final application = NotesApp(
@@ -108,8 +109,7 @@ class NoteBootstrap {
     application.startProjections().ignore();
     unawaited(_observeProjections(application));
     _syncSystem = system;
-    _syncActor = actor;
-    if (_closing == null) await _reloadSync(system, actor);
+    if (_closing == null) await _reloadSync(system);
     return application;
   }
 
@@ -125,37 +125,31 @@ class NoteBootstrap {
   Future<void> restartSync() {
     if (_closing != null) throw StateError('Notes bootstrap is closed');
     final system = _syncSystem;
-    final actor = _syncActor;
-    if (system == null || actor == null) {
+    if (system == null) {
       throw StateError('Notes has not been initialized');
     }
-    return _reloadSync(system, actor);
+    return _reloadSync(system);
   }
 
-  Future<void> _reloadSync(NoteSystem system, String actor) async {
+  Future<void> _reloadSync(NoteSystem system) async {
+    final actor = system.identity.publicKey.toString();
     final generation = ++_syncGeneration;
-    final values = await Future.wait<Object?>([
-      system.kv.getBool(NoteSystem.syncEnabledKey),
-      system.kv.getString(NoteSystem.serverUrlKey),
-      system.kv.getString(NoteSystem.groupKey),
-    ]);
-    final enabled = values[0] as bool?;
-    final url = values[1] as String?;
-    final group = values[2] as String?;
+    final config = (await system.peering.transport).proxyConfig();
+    final url = config.url;
+    final group = config.group;
     if (_closing != null || generation != _syncGeneration) return;
     final previous = _syncCoordinator;
     _syncCoordinator = null;
     await previous?.close();
     if (_closing != null || generation != _syncGeneration) return;
-    if (enabled != true) {
+    if (!config.isDefined) {
       _syncUnavailableReason = 'Disabled';
       return;
     }
-    final uri = url == null ? null : Uri.tryParse(url);
+    final uri = Uri.tryParse(url);
     if (uri == null ||
         (uri.scheme != 'ws' && uri.scheme != 'wss') ||
         uri.host.isEmpty ||
-        group == null ||
         group.trim().isEmpty) {
       _syncUnavailableReason = 'Not configured';
       return;
@@ -164,11 +158,11 @@ class NoteBootstrap {
     final coordinator = _syncCoordinator = SyncCoordinator(
       timeProvider: timeProvider,
       eventStore: system.eventStore,
-      identityStore: system.identities,
+      peering: system.peering,
       createTransport: () =>
-          _createTransport?.call(url: url!, actor: actor, group: group) ??
+          _createTransport?.call(url: url, actor: actor, group: group) ??
           ProxyTransport(
-            baseUrl: url!,
+            baseUrl: url,
             thisActor: actor,
             group: group,
             logger: logger,

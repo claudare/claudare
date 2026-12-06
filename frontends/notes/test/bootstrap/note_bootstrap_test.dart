@@ -18,10 +18,8 @@ void main() {
     final system = await bootstrap.initializeSystem(
       dbFilepath: IsolateSqlite.memoryFilename,
     );
-    final application = await bootstrap.initialize(
-      system: system,
-      actor: 'test-actor',
-    );
+    await system.peering.selfRegister('Laptop');
+    final application = await bootstrap.initialize(system: system);
     await application.query.searchReady;
 
     await bootstrap.close();
@@ -40,14 +38,9 @@ void main() {
     );
     addTearDown(first.close);
     final system = await first.initializeSystem(dbFilepath: filepath);
-    final application = await first.initialize(
-      system: system,
-      actor: 'test-actor',
-    );
-    expect(
-      await first.initialize(system: system, actor: 'test-actor'),
-      same(application),
-    );
+    await system.peering.selfRegister('Laptop');
+    final application = await first.initialize(system: system);
+    expect(await first.initialize(system: system), same(application));
 
     final noteId = application.generateNoteId();
     await application.command.createNote(noteId);
@@ -60,10 +53,7 @@ void main() {
     );
     addTearDown(second.close);
     final reopenedSystem = await second.initializeSystem(dbFilepath: filepath);
-    final reopened = await second.initialize(
-      system: reopenedSystem,
-      actor: 'test-actor',
-    );
+    final reopened = await second.initialize(system: reopenedSystem);
 
     expect((await readNote(reopened, noteId)).title, 'Persisted title');
     expect(await readNoteList(reopened), hasLength(1));

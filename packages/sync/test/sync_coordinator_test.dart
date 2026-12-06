@@ -1,3 +1,5 @@
+import 'package:ess/ess.dart' show MemoryEventLog;
+
 import 'dart:async';
 
 import 'dart:typed_data';
@@ -189,16 +191,16 @@ void main() {
 
   test('diagnostics list admitted peers until their session closes', () async {
     final h = await _Harness.create();
-    final lookup = Completer<PeerActorIdentity?>();
+    final lookup = Completer<MembershipQuery>();
     h.identities.lookup = () => lookup.future;
     final peer = h.discover();
     await flushMessages();
     expect(h.coordinator.snapshot.activePeers, isEmpty);
-    final identity = (await h.identities.allPeers()).first;
+    final identity = await h.identities.snapshot;
     lookup.complete(identity);
     await flushMessages();
     final admitted = h.coordinator.snapshot;
-    expect(admitted.activePeers, [identity.publicKey.toString()]);
+    expect(admitted.activePeers, [identity.activePeers().first.toString()]);
     expect(() => admitted.activePeers.clear(), throwsUnsupportedError);
     await peer.channel.foreign.sink.close();
     await flushMessages();
@@ -263,6 +265,31 @@ void main() {
     expect(peer.closed, isTrue);
     expect(peer.messages, isEmpty);
   });
+
+  test(
+    'the next connection admits a newly trusted peer without restarting',
+    () async {
+      final h = await _Harness.create();
+      final key = PublicKey.staticValue(3);
+      final rejected = h.discover(actor: key.toString());
+      await flushMessages();
+      expect(rejected.closed, isTrue);
+      await h.identities.acceptPeer(key);
+      final admitted = h.discover(actor: key.toString());
+      await flushMessages();
+      expect(
+        admitted.messages.single,
+        isA<CommandReplicationMessageDependency>(),
+      );
+      expect(
+        h.logger.entries.map((entry) => entry.message),
+        containsAllInOrder([
+          'Peer session 1 rejected: unknown device $key',
+          'Peer session 2 admitted',
+        ]),
+      );
+    },
+  );
 
   for (final failure in [
     Exception('private data'),
@@ -340,17 +367,17 @@ void main() {
     final h = await _Harness.create();
     final active = h.discover();
     await flushMessages();
-    final lookup = Completer<PeerActorIdentity?>();
+    final lookup = Completer<MembershipQuery>();
     h.identities.lookup = () => lookup.future;
     final pending = h.discover(
-      actor: (await h.identities.allPeers()).last.publicKey.toString(),
+      actor: (await h.identities.allPeers()).last.toString(),
     );
     await flushMessages();
     h.transports.single.discovery.addError(Exception('disconnected'));
     await flushMessages();
     expect(active.closed, isTrue);
     expect(pending.closed, isTrue);
-    lookup.complete((await h.identities.allPeers()).last);
+    lookup.complete(await h.identities.snapshot);
     await flushMessages();
     expect(pending.messages, isEmpty);
   });
@@ -390,7 +417,7 @@ void main() {
       final h = await _Harness.create();
       final first = h.discover();
       final second = h.discover(
-        actor: (await h.identities.allPeers()).last.publicKey.toString(),
+        actor: (await h.identities.allPeers()).last.toString(),
       );
       await flushMessages();
       h.store.readState = () async => throw failure;
@@ -599,14 +626,14 @@ void main() {
 
   test('superseded admission cannot replace the current session', () async {
     final h = await _Harness.create();
-    final lookup = Completer<PeerActorIdentity?>();
+    final lookup = Completer<MembershipQuery>();
     h.identities.lookup = () => lookup.future;
     final old = h.discover();
     await flushMessages();
     h.identities.lookup = null;
     final current = h.discover();
     await flushMessages();
-    lookup.complete((await h.identities.allPeers()).first);
+    lookup.complete(await h.identities.snapshot);
     await flushMessages();
     expect(old.closed, isTrue);
     expect(old.messages, isEmpty);
@@ -616,13 +643,13 @@ void main() {
 
   test('channel closure during admission prevents replication', () async {
     final h = await _Harness.create();
-    final lookup = Completer<PeerActorIdentity?>();
+    final lookup = Completer<MembershipQuery>();
     h.identities.lookup = () => lookup.future;
     final peer = h.discover();
     await flushMessages();
     await peer.channel.foreign.sink.close();
     await flushMessages();
-    lookup.complete((await h.identities.allPeers()).first);
+    lookup.complete(await h.identities.snapshot);
     await flushMessages();
     expect(peer.messages, isEmpty);
     expect(h.store.stateReads, 0);
@@ -630,12 +657,12 @@ void main() {
 
   test('messages received during admission are retained', () async {
     final h = await _Harness.create();
-    final lookup = Completer<PeerActorIdentity?>();
+    final lookup = Completer<MembershipQuery>();
     h.identities.lookup = () => lookup.future;
     final peer = h.discover();
     peer.send(CommandReplicationMessageDependency(CommandDependency()));
     await flushMessages();
-    lookup.complete((await h.identities.allPeers()).first);
+    lookup.complete(await h.identities.snapshot);
     await flushMessages();
     expect(peer.closed, isFalse);
     expect(peer.messages.single, isA<CommandReplicationMessageDependency>());
@@ -643,13 +670,13 @@ void main() {
 
   test('channel errors during admission prevent replication', () async {
     final h = await _Harness.create();
-    final lookup = Completer<PeerActorIdentity?>();
+    final lookup = Completer<MembershipQuery>();
     h.identities.lookup = () => lookup.future;
     final peer = h.discover();
     await flushMessages();
     peer.channel.foreign.sink.addError(StateError('private data'));
     await flushMessages();
-    lookup.complete((await h.identities.allPeers()).first);
+    lookup.complete(await h.identities.snapshot);
     await flushMessages();
     expect(peer.closed, isTrue);
     expect(h.store.stateReads, 0);
@@ -701,7 +728,7 @@ void main() {
   for (final fails in [false, true]) {
     test('close during identity lookup ignores late result: $fails', () async {
       final h = await _Harness.create();
-      final lookup = Completer<PeerActorIdentity?>();
+      final lookup = Completer<MembershipQuery>();
       h.identities.lookup = () => lookup.future;
       final peer = h.discover();
       await flushMessages();
@@ -709,7 +736,7 @@ void main() {
       if (fails) {
         lookup.completeError(StateError('private data'));
       } else {
-        lookup.complete((await h.identities.allPeers()).first);
+        lookup.complete(await h.identities.snapshot);
       }
       await flushMessages();
       expect(peer.closed, isTrue);
@@ -771,7 +798,7 @@ void main() {
     final outgoing = StreamController<String>();
     h.transports.single.discovery.add(
       PeerTransport(
-        actor: (await h.identities.allPeers()).first.publicKey.toString(),
+        actor: (await h.identities.allPeers()).first.toString(),
         channel: StreamChannel(incoming.stream, outgoing.sink),
       ),
     );
@@ -851,7 +878,7 @@ class _Harness {
     coordinator = SyncCoordinator(
       eventStore: store,
       blobStore: blobStore,
-      identityStore: identities,
+      peering: identities,
       logger: logger,
       timeProvider: clock,
       timerFactory: (delay, callback) {
@@ -879,10 +906,10 @@ class _Harness {
       reconnectInterval: reconnectInterval,
       blobStore: blobStore,
     );
+    await harness.identities.init();
+    await harness.identities.selfRegister('Device');
     for (final value in [1, 2]) {
-      await harness.identities.addPeer(
-        PeerActorIdentity(publicKey: PublicKey.staticValue(value)),
-      );
+      await harness.identities.acceptPeer(PublicKey.staticValue(value));
     }
     if (start) harness.coordinator.start();
     return harness;
@@ -924,12 +951,20 @@ class _Transport implements Transport {
   }
 }
 
-class _Identities extends MemoryActorIdentityStore {
-  Future<PeerActorIdentity?> Function()? lookup;
+class _Identities extends Peering {
+  _Identities()
+    : super(eventLog: MemoryEventLog(), actor: PublicKey.staticValue(0));
+  Future<MembershipQuery> Function()? lookup;
+  Future<MembershipQuery> get snapshot => super.membership;
+  Future<List<PublicKey>> allPeers() async => (await snapshot).activePeers();
+  Future<void> deleteAllPeers() async {
+    for (final key in await allPeers()) {
+      await removePeer(key);
+    }
+  }
 
   @override
-  Future<PeerActorIdentity?> getPeer(PublicKey publicKey) =>
-      lookup?.call() ?? super.getPeer(publicKey);
+  Future<MembershipQuery> get membership => lookup?.call() ?? snapshot;
 }
 
 class _Peer {
@@ -1012,6 +1047,6 @@ void _expectSafeLogs(RecordingLogger logger) {
   for (final entry in logger.entries) {
     expect(entry.message, isNot(contains('private data')));
     expect(entry.error, isNull);
-    expect(entry.stackTrace, isNull);
+    expect(entry.stackTrace.toString(), isNot(contains('private data')));
   }
 }

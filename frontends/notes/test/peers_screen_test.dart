@@ -1,3 +1,5 @@
+import 'setup/setup_test_helpers.dart';
+
 import 'dart:async';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -7,14 +9,14 @@ import 'package:notes/screens/settings/peers_screen.dart';
 import 'package:peering/peering.dart';
 
 void main() {
-  testWidgets('empty peer list has empty key input and static zero', (
+  testWidgets('adding a peer offers only a public key field', (
     tester,
   ) async {
-    await _show(tester, MemoryActorIdentityStore());
+    await _show(tester, await TestPeering().ready());
 
     expect(find.text('No peers'), findsOneWidget);
     expect(_field(tester, 'Public key').controller!.text, '');
-    expect(_field(tester, 'Static integer value').controller!.text, '0');
+    expect(find.byType(TextField), findsOneWidget);
     expect(find.text('Save'), findsNothing);
     expect(find.text('Edit'), findsNothing);
   });
@@ -22,11 +24,9 @@ void main() {
   testWidgets('stored peers display read-only keys in store order', (
     tester,
   ) async {
-    final identities = MemoryActorIdentityStore();
+    final identities = await TestPeering().ready();
     for (final value in [256, 2, 1]) {
-      await identities.addPeer(
-        PeerActorIdentity(publicKey: PublicKey.staticValue(value)),
-      );
+      await identities.acceptPeer(PublicKey.staticValue(value));
     }
     await _show(tester, identities);
 
@@ -35,16 +35,15 @@ void main() {
         .map((widget) => widget.data)
         .toList();
     expect(keys, [
-      for (final value in [1, 2, 256]) PublicKey.staticValue(value).toString(),
+      for (final value in [256, 2, 1]) PublicKey.staticValue(value).toString(),
     ]);
-    expect(find.byType(TextField), findsNWidgets(2));
     expect(find.text('Remove'), findsNWidgets(3));
   });
 
   testWidgets('adding a trimmed key persists immediately and clears input', (
     tester,
   ) async {
-    final identities = MemoryActorIdentityStore();
+    final identities = await TestPeering().ready();
     final key = PublicKey.staticValue(42);
     await _show(tester, identities);
     await tester.enterText(
@@ -53,69 +52,16 @@ void main() {
     );
     await _tap(tester, 'Add');
 
-    expect((await identities.allPeers()).map((peer) => peer.publicKey), [key]);
+    expect(((await identities.membership).activePeers()), [key]);
     expect(find.text(key.toString()), findsOneWidget);
     expect(_field(tester, 'Public key').controller!.text, '');
     expect(find.text('Peers'), findsOneWidget);
     expect(find.text('No peers'), findsNothing);
   });
 
-  for (final value in [0, 42, -1]) {
-    testWidgets('static value $value populates key without saving', (
-      tester,
-    ) async {
-      final identities = MemoryActorIdentityStore();
-      await _show(tester, identities);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Static integer value'),
-        '$value',
-      );
-      await _tap(tester, 'Populate from static value');
-
-      expect(
-        _field(tester, 'Public key').controller!.text,
-        PublicKey.staticValue(value).toString(),
-      );
-      expect(await identities.allPeers(), isEmpty);
-      await _tap(tester, 'Add');
-      expect(
-        (await identities.allPeers()).single.publicKey,
-        PublicKey.staticValue(value),
-      );
-    });
-  }
-
-  testWidgets('invalid static value preserves key and permits correction', (
-    tester,
-  ) async {
-    final identities = MemoryActorIdentityStore();
-    final key = PublicKey.staticValue(42).toString();
-    await _show(tester, identities);
-    await tester.enterText(find.widgetWithText(TextField, 'Public key'), key);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Static integer value'),
-      'invalid',
-    );
-    await _tap(tester, 'Populate from static value');
-
-    expect(find.text('Enter a valid integer'), findsOneWidget);
-    expect(_field(tester, 'Public key').controller!.text, key);
-    expect(await identities.allPeers(), isEmpty);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Static integer value'),
-      '7',
-    );
-    await _tap(tester, 'Populate from static value');
-    expect(find.text('Enter a valid integer'), findsNothing);
-    expect(
-      _field(tester, 'Public key').controller!.text,
-      PublicKey.staticValue(7).toString(),
-    );
-  });
-
   for (final value in ['', '0-invalid', '1', '1' * 33]) {
     testWidgets('invalid public key "$value" is rejected', (tester) async {
-      final identities = MemoryActorIdentityStore();
+      final identities = await TestPeering().ready();
       await _show(tester, identities);
       await tester.enterText(
         find.widgetWithText(TextField, 'Public key'),
@@ -124,7 +70,7 @@ void main() {
       await _tap(tester, 'Add');
 
       expect(find.text('Enter a valid public key'), findsOneWidget);
-      expect(await identities.allPeers(), isEmpty);
+      expect((await identities.membership).activePeers(), isEmpty);
       expect(tester.takeException(), isNull);
     });
   }
@@ -132,9 +78,9 @@ void main() {
   testWidgets('duplicate peer is rejected without adding another identity', (
     tester,
   ) async {
-    final identities = MemoryActorIdentityStore();
+    final identities = await TestPeering().ready();
     final key = PublicKey.staticValue(42);
-    await identities.addPeer(PeerActorIdentity(publicKey: key));
+    await identities.acceptPeer(key);
     await _show(tester, identities);
     await tester.enterText(
       find.widgetWithText(TextField, 'Public key'),
@@ -143,27 +89,24 @@ void main() {
     await _tap(tester, 'Add');
 
     expect(find.text('Peer already exists'), findsOneWidget);
-    expect(await identities.allPeers(), hasLength(1));
+    expect((await identities.membership).activePeers(), hasLength(1));
   });
 
   testWidgets('Remove immediately deletes only the selected peer', (
     tester,
   ) async {
-    final identities = MemoryActorIdentityStore();
+    final identities = await TestPeering().ready();
     final key = PublicKey.staticValue(42);
     final other = PublicKey.staticValue(43);
-    await identities.setLocal(LocalActorIdentity(publicKey: key));
     for (final peer in [key, other]) {
-      await identities.addPeer(PeerActorIdentity(publicKey: peer));
+      await identities.acceptPeer(peer);
     }
     await _show(tester, identities);
     await tester.tap(_remove(key));
     await tester.pumpAndSettle();
 
-    expect((await identities.allPeers()).map((peer) => peer.publicKey), [
-      other,
-    ]);
-    expect((await identities.getLocal())!.publicKey, key);
+    expect(((await identities.membership).activePeers()), [other]);
+    expect((await identities.membership).ownPeer()!.actor, identities.key);
     expect(find.text(key.toString()), findsNothing);
     expect(find.text(other.toString()), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
@@ -171,9 +114,7 @@ void main() {
   });
 
   testWidgets('adding a peer preserves the local identity', (tester) async {
-    final identities = MemoryActorIdentityStore();
-    final local = PublicKey.staticValue(42);
-    await identities.setLocal(LocalActorIdentity(publicKey: local));
+    final identities = await TestPeering().ready();
     await _show(tester, identities);
     await tester.enterText(
       find.widgetWithText(TextField, 'Public key'),
@@ -181,25 +122,45 @@ void main() {
     );
     await _tap(tester, 'Add');
 
-    expect((await identities.getLocal())!.publicKey, local);
+    expect((await identities.membership).ownPeer()!.actor, identities.key);
   });
 
+  for (final removed in [false, true]) {
+    testWidgets('rejects adding a ${removed ? "removed" : "local"} device', (
+      tester,
+    ) async {
+      final peering = await TestPeering().ready();
+      final key = removed ? PublicKey.staticValue(22) : peering.key;
+      if (removed) {
+        await peering.acceptPeer(key);
+        await peering.removePeer(key);
+      }
+      await _show(tester, peering);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Public key'),
+        key.toString(),
+      );
+      await _tap(tester, 'Add');
+      expect(find.text('Peer already exists'), findsOneWidget);
+      expect((await peering.membership).activePeers(), isEmpty);
+    });
+  }
+
   testWidgets('removing the last peer displays empty state', (tester) async {
-    final identities = MemoryActorIdentityStore();
+    final identities = await TestPeering().ready();
     final key = PublicKey.staticValue(42);
-    await identities.addPeer(PeerActorIdentity(publicKey: key));
+    await identities.acceptPeer(key);
     await _show(tester, identities);
     await tester.tap(_remove(key));
     await tester.pumpAndSettle();
 
     expect(find.text('No peers'), findsOneWidget);
-    expect(await identities.allPeers(), isEmpty);
+    expect((await identities.membership).activePeers(), isEmpty);
   });
 
   testWidgets('pending reads disable mutation controls', (tester) async {
     final pending = Completer<void>();
-    final identities = _ControlledIdentities()
-      ..beforeRead = () => pending.future;
+    final identities = (await _controlled())..beforeRead = () => pending.future;
     await _show(tester, identities);
 
     expect(find.text('Loading…'), findsOneWidget);
@@ -219,7 +180,7 @@ void main() {
   testWidgets('load failure shows generic error and permits retry', (
     tester,
   ) async {
-    final identities = _ControlledIdentities()
+    final identities = (await _controlled())
       ..beforeRead = () async => throw Exception('private data');
     await _show(tester, identities);
 
@@ -236,9 +197,9 @@ void main() {
     testWidgets('pending mutation blocks repeated actions for remove=$remove', (
       tester,
     ) async {
-      final identities = _ControlledIdentities();
+      final identities = (await _controlled());
       final key = PublicKey.staticValue(42);
-      if (remove) await identities.addPeer(PeerActorIdentity(publicKey: key));
+      if (remove) await identities.acceptPeer(key);
       final pending = Completer<void>();
       identities.beforeWrite = () => pending.future;
       await _show(tester, identities);
@@ -265,16 +226,19 @@ void main() {
       }
       pending.complete();
       await tester.pumpAndSettle();
-      expect(await identities.allPeers(), hasLength(remove ? 0 : 1));
+      expect(
+        (await identities.membership).activePeers(),
+        hasLength(remove ? 0 : 1),
+      );
       expect(_field(tester, 'Public key').enabled, isTrue);
     });
 
     testWidgets(
       'failed mutation preserves data and permits retry for remove=$remove',
       (tester) async {
-        final identities = _ControlledIdentities();
+        final identities = (await _controlled());
         final key = PublicKey.staticValue(42);
-        if (remove) await identities.addPeer(PeerActorIdentity(publicKey: key));
+        if (remove) await identities.acceptPeer(key);
         identities.beforeWrite = () async => throw Exception('private data');
         await _show(tester, identities);
         if (remove) {
@@ -297,7 +261,10 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('private data'), findsNothing);
-        expect(await identities.allPeers(), hasLength(remove ? 1 : 0));
+        expect(
+          (await identities.membership).activePeers(),
+          hasLength(remove ? 1 : 0),
+        );
         if (!remove) {
           expect(_field(tester, 'Public key').controller!.text, key.toString());
         }
@@ -308,13 +275,16 @@ void main() {
         } else {
           await _tap(tester, 'Add');
         }
-        expect(await identities.allPeers(), hasLength(remove ? 0 : 1));
+        expect(
+          (await identities.membership).activePeers(),
+          hasLength(remove ? 0 : 1),
+        );
       },
     );
   }
 }
 
-Future<void> _show(WidgetTester tester, ActorIdentityStore identities) async {
+Future<void> _show(WidgetTester tester, Peering identities) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Builder(
@@ -322,7 +292,7 @@ Future<void> _show(WidgetTester tester, ActorIdentityStore identities) async {
           body: TextButton(
             onPressed: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
-                builder: (_) => PeersScreen(identities: identities),
+                builder: (_) => PeersScreen(peering: identities),
               ),
             ),
             child: const Text('Open'),
@@ -348,25 +318,31 @@ Finder _remove(PublicKey key) => find.descendant(
   matching: find.widgetWithText(TextButton, 'Remove'),
 );
 
-class _ControlledIdentities extends MemoryActorIdentityStore {
+Future<_ControlledIdentities> _controlled() async {
+  final peering = _ControlledIdentities();
+  await peering.ready();
+  return peering;
+}
+
+class _ControlledIdentities extends TestPeering {
   Future<void> Function()? beforeRead;
   Future<void> Function()? beforeWrite;
 
   @override
-  Future<List<PeerActorIdentity>> allPeers() async {
+  Future<MembershipQuery> get membership async {
     await beforeRead?.call();
-    return super.allPeers();
+    return super.membership;
   }
 
   @override
-  Future<void> addPeer(PeerActorIdentity identity) async {
+  Future<void> acceptPeer(PublicKey identity) async {
     await beforeWrite?.call();
-    await super.addPeer(identity);
+    await super.acceptPeer(identity);
   }
 
   @override
-  Future<void> deletePeer(PublicKey key) async {
+  Future<void> removePeer(PublicKey key) async {
     await beforeWrite?.call();
-    await super.deletePeer(key);
+    await super.removePeer(key);
   }
 }

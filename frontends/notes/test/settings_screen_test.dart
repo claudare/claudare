@@ -7,7 +7,6 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kv/kv.dart';
 import 'package:notes/application/app_version.dart';
 import 'package:notes/application/note_bootstrap.dart';
 import 'package:notes/application/note_sync_provider.dart';
@@ -27,7 +26,7 @@ import 'setup/setup_test_helpers.dart';
 
 void main() {
   testWidgets('System settings displays the app version last', (tester) async {
-    final system = _system(MemoryKv());
+    final system = await testSystem(syncEnabled: false);
     await tester.pumpWidget(_screen(system, _application(system)));
     await tester.pumpAndSettle();
 
@@ -51,10 +50,20 @@ void main() {
   testWidgets('support directory is selectable and appears above reset', (
     tester,
   ) async {
-    final system = _system(MemoryKv());
+    final system = await testSystem(syncEnabled: false);
     await tester.pumpWidget(_screen(system, _application(system)));
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.text('Reset database'),
+      160,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     expect(_value(tester, 'Support directory'), 'unused');
     final tiles = tester.widgetList<ListTile>(find.byType(ListTile)).toList();
     final directoryIndex = tiles.indexWhere(
@@ -67,7 +76,7 @@ void main() {
   testWidgets('Settings contains active notes and the wrench System submenu', (
     tester,
   ) async {
-    final system = _system(MemoryKv());
+    final system = await testSystem(syncEnabled: false);
     final application = _application(system);
     await application.command.createNote(application.generateNoteId());
     await tester.pumpWidget(
@@ -79,7 +88,7 @@ void main() {
     expect(find.byType(ListTile), findsNWidgets(2));
     expect(find.byIcon(Icons.build), findsOneWidget);
     for (final label in [
-      'This device actor key',
+      'Device public key',
       'Peers',
       'Transport',
       'Event Count',
@@ -95,12 +104,11 @@ void main() {
     expect(find.text('Active Note Count'), findsNothing);
     expect(find.text('System'), findsOneWidget);
     for (final label in [
-      'This device actor key',
+      'Device public key',
       'Peers',
       'Transport',
       'Event Count',
       'Command Count',
-      'Reset database',
     ]) {
       expect(find.text(label), findsOneWidget);
     }
@@ -113,99 +121,64 @@ void main() {
   testWidgets('system read failures leave the main app statistic available', (
     tester,
   ) async {
-    final kv = _ControlledKv()
-      ..read = (_) async => throw Exception('private data');
-    final system = _system(kv);
+    final peering = (await _controlled())
+      ..read = () async => throw Exception('private data');
+    final system = _system(peering);
     await tester.pumpWidget(
       _screen(system, _application(system), systemSettings: false),
     );
     await tester.pumpAndSettle();
 
     expect(_value(tester, 'Active Note Count'), '0');
-    expect(kv.reads, 0);
+    expect(peering.reads, 0);
     await tester.tap(find.text('System'));
     await tester.pumpAndSettle();
     expect(_value(tester, 'Transport'), 'Could not load settings');
   });
 
   testWidgets('enabled transport displays URL at group', (tester) async {
-    final kv = _ControlledKv();
-    await kv.setAllStrings({
-      NoteSystem.syncEnabledKey: 'true',
-      NoteSystem.groupKey: '001-notes',
-      NoteSystem.serverUrlKey: 'wss://example.test/notes',
-    });
-    final system = _system(kv);
+    final peering = (await _controlled());
+    await peering.updateProxyTransport(
+      ProxyTransportConfig(url: 'wss://example.test/notes', group: '001-notes'),
+    );
+    final system = _system(peering);
     final actor = PublicKey.staticValue(42).toString();
     final application = _application(system, actor: actor);
     await tester.pumpWidget(_screen(system, application));
     await tester.pumpAndSettle();
 
-    expect(_value(tester, 'This device actor key'), actor);
+    expect(_value(tester, 'Device public key'), actor);
     expect(_value(tester, 'Transport'), 'wss://example.test/notes @ 001-notes');
     expect(find.byType(TextField), findsNothing);
-    expect(
-      {for (final key in await kv.listKeys('')) key: await kv.getString(key)},
-      {
-        NoteSystem.syncEnabledKey: 'true',
-        NoteSystem.groupKey: '001-notes',
-        NoteSystem.serverUrlKey: 'wss://example.test/notes',
-      },
-    );
   });
 
   testWidgets('missing enabled flag displays disabled transport', (
     tester,
   ) async {
-    final system = _system(MemoryKv());
+    final system = await testSystem(syncEnabled: false);
     await tester.pumpWidget(_screen(system, _application(system)));
     await tester.pumpAndSettle();
 
     expect(_value(tester, 'Transport'), 'Disabled');
-  });
-
-  testWidgets('disabled transport retains saved fields in its editor', (
-    tester,
-  ) async {
-    final kv = MemoryKv();
-    await kv.setBool(NoteSystem.syncEnabledKey, false);
-    await kv.setString(NoteSystem.serverUrlKey, 'wss://saved.test');
-    await kv.setString(NoteSystem.groupKey, '');
-    final system = _system(kv);
-    await tester.pumpWidget(_screen(system, _application(system)));
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Transport'), 'Disabled');
-    await tester.tap(find.text('Disabled'));
-    await tester.pumpAndSettle();
-    expect(find.text('Transport settings'), findsOneWidget);
-    expect(find.text('wss://saved.test'), findsOneWidget);
-    expect(
-      tester
-          .widget<TextField>(find.widgetWithText(TextField, 'Group'))
-          .controller!
-          .text,
-      '',
-    );
   });
 
   testWidgets('pending reads keep all data loading and reset available', (
     tester,
   ) async {
-    final pending = Completer<String?>();
-    final kv = _ControlledKv()..read = (_) => pending.future;
-    final system = _system(kv);
+    final pending = Completer<void>();
+    final peering = (await _controlled())..read = () => pending.future;
+    final system = _system(peering);
     final application = _application(system);
     await application.command.createNote(application.generateNoteId());
     await tester.pumpWidget(_screen(system, application));
     await tester.pumpAndSettle();
 
-    expect(_value(tester, 'This device actor key'), 'Loading…');
+    expect(_value(tester, 'Device public key'), 'Loading…');
     expect(_value(tester, 'Transport'), 'Loading…');
     expect(_value(tester, 'Peers'), 'Loading…');
     expect(_value(tester, 'Event Count'), 'Loading…');
     expect(_value(tester, 'Command Count'), 'Loading…');
-    expect(find.widgetWithText(ListTile, 'Loading…'), findsNWidgets(5));
+    expect(find.widgetWithText(ListTile, 'Loading…'), findsNWidgets(6));
     expect(
       tester.widget<ListTile>(find.widgetWithText(ListTile, 'Peers')).onTap,
       isNull,
@@ -214,15 +187,24 @@ void main() {
       tester.widget<ListTile>(find.widgetWithText(ListTile, 'Transport')).onTap,
       isNull,
     );
-    await tester.ensureVisible(find.text('Reset database'));
+    await tester.scrollUntilVisible(
+      find.text('Reset database'),
+      160,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await tester.tap(find.text('Reset database'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     await tester.tap(find.text('Cancel'));
-    pending.complete(null);
+    pending.complete();
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('This device actor key'),
+      find.text('Device public key'),
       -200,
       scrollable: find
           .descendant(
@@ -233,7 +215,7 @@ void main() {
     );
 
     expect(_value(tester, 'Transport'), 'Disabled');
-    expect(_value(tester, 'This device actor key'), application.actor);
+    expect(_value(tester, 'Device public key'), application.actor);
     expect(_value(tester, 'Event Count'), '1');
     expect(_value(tester, 'Command Count'), '1');
   });
@@ -241,9 +223,9 @@ void main() {
   testWidgets('read failures show one error state and leave reset available', (
     tester,
   ) async {
-    final kv = _ControlledKv()
-      ..read = (_) async => throw Exception('private settings data');
-    final system = _system(kv);
+    final peering = (await _controlled())
+      ..read = () async => throw Exception('private settings data');
+    final system = _system(peering);
     final application = _application(system);
     await application.command.createNote(application.generateNoteId());
     await tester.pumpWidget(_screen(system, application));
@@ -253,67 +235,76 @@ void main() {
     expect(find.textContaining('private settings data'), findsNothing);
     expect(
       find.widgetWithText(ListTile, 'Could not load settings'),
-      findsNWidgets(5),
+      findsNWidgets(6),
     );
-    await tester.ensureVisible(find.text('Reset database'));
+    await tester.scrollUntilVisible(
+      find.text('Reset database'),
+      160,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await tester.tap(find.text('Reset database'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
   });
 
   testWidgets('widget rebuilds reload the saved settings', (tester) async {
-    final kv = _ControlledKv();
-    await kv.setBool(NoteSystem.syncEnabledKey, true);
-    await kv.setString(NoteSystem.serverUrlKey, 'wss://saved.test');
-    await kv.setString(NoteSystem.groupKey, 'before');
-    final system = _system(kv);
+    final peering = (await _controlled());
+    await peering.updateProxyTransport(
+      ProxyTransportConfig(url: 'wss://saved.test', group: 'before'),
+    );
+    final system = _system(peering);
     final application = _application(system);
     await tester.pumpWidget(_screen(system, application));
     await tester.pumpAndSettle();
-    expect(kv.reads, 3);
+    expect(peering.reads, 1);
     expect(_value(tester, 'Transport'), 'wss://saved.test @ before');
 
-    await kv.setString(NoteSystem.groupKey, 'after');
+    await peering.updateProxyTransport(
+      ProxyTransportConfig(url: 'wss://saved.test', group: 'after'),
+    );
     await tester.pumpWidget(_screen(system, application));
     await tester.pumpAndSettle();
 
-    expect(kv.reads, 6);
+    expect(peering.reads, 2);
     expect(_value(tester, 'Transport'), 'wss://saved.test @ after');
   });
 
   testWidgets('a replacement system discards late results from old reads', (
     tester,
   ) async {
-    final pending = Completer<String?>();
-    final oldKv = _ControlledKv()..read = (_) => pending.future;
+    final pending = Completer<void>();
+    final oldKv = (await _controlled())..read = () => pending.future;
     final oldSystem = _system(oldKv);
     final application = _application(oldSystem);
     await tester.pumpWidget(_screen(oldSystem, application));
     await tester.pumpAndSettle();
 
-    final newKv = _ControlledKv();
-    await newKv.setAllStrings({
-      NoteSystem.syncEnabledKey: 'true',
-      NoteSystem.groupKey: 'new group',
-      NoteSystem.serverUrlKey: 'wss://new.test',
-    });
+    final newKv = (await _controlled());
+    await newKv.updateProxyTransport(
+      ProxyTransportConfig(url: 'wss://new.test', group: 'new group'),
+    );
     final newSystem = _system(newKv);
     await tester.pumpWidget(_screen(newSystem, application));
     await tester.pumpAndSettle();
     expect(_value(tester, 'Transport'), 'wss://new.test @ new group');
 
-    pending.complete(null);
+    pending.complete();
     await tester.pumpAndSettle();
 
     expect(_value(tester, 'Transport'), 'wss://new.test @ new group');
     expect(find.text('old value'), findsNothing);
-    expect(newKv.reads, 3);
+    expect(newKv.reads, 1);
   });
 
   testWidgets('replacement application updates the displayed actor', (
     tester,
   ) async {
-    final system = _system(MemoryKv());
+    final system = await testSystem(syncEnabled: false);
     final firstActor = PublicKey.staticValue(1).toString();
     final secondActor = PublicKey.staticValue(2).toString();
     await tester.pumpWidget(
@@ -326,7 +317,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(_value(tester, 'This device actor key'), secondActor);
+    expect(_value(tester, 'Device public key'), secondActor);
     expect(find.text(firstActor), findsNothing);
   });
 
@@ -338,18 +329,18 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final url = 'wss://example.test/${'long-path/' * 12}';
-    final kv = MemoryKv();
-    await kv.setBool(NoteSystem.syncEnabledKey, true);
-    await kv.setString(NoteSystem.groupKey, 'notes');
-    await kv.setString(NoteSystem.serverUrlKey, url);
-    final system = _system(kv);
+    final peering = await TestPeering().ready();
+    await peering.updateProxyTransport(
+      ProxyTransportConfig(url: url, group: 'notes'),
+    );
+    final system = _system(peering);
     final actor = PublicKey.staticValue(42).toString();
     await tester.pumpWidget(
       _screen(system, _application(system, actor: actor)),
     );
     await tester.pumpAndSettle();
 
-    expect(_value(tester, 'This device actor key'), actor);
+    expect(_value(tester, 'Device public key'), actor);
     expect(_value(tester, 'Transport'), '$url @ notes');
     expect(tester.takeException(), isNull);
   });
@@ -357,8 +348,8 @@ void main() {
   testWidgets('returning after saving transport refreshes System settings', (
     tester,
   ) async {
-    final kv = MemoryKv();
-    final system = _system(kv);
+    final peering = await TestPeering().ready();
+    final system = _system(peering);
     await tester.pumpWidget(_screen(system, _application(system)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Transport'));
@@ -369,7 +360,6 @@ void main() {
     );
     await tester.enterText(find.widgetWithText(TextField, 'Group'), 'notes');
     await tester.pump();
-    await tester.tap(find.byType(SwitchListTile));
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
@@ -378,37 +368,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('System'), findsOneWidget);
     expect(_value(tester, 'Transport'), 'ws://saved.test @ notes');
-    expect(await kv.getString(NoteSystem.serverUrlKey), 'ws://saved.test');
-    expect(await kv.getString(NoteSystem.groupKey), 'notes');
+    expect((await peering.transport).proxyConfig().url, 'ws://saved.test');
+    expect((await peering.transport).proxyConfig().group, 'notes');
   });
 
   testWidgets('Peers appears below the device key with its saved count', (
     tester,
   ) async {
-    final system = _system(MemoryKv());
+    final system = await testSystem(syncEnabled: false);
     for (final value in [1, 2]) {
-      await system.identities.addPeer(
-        PeerActorIdentity(publicKey: PublicKey.staticValue(value)),
-      );
+      await system.peering.acceptPeer(PublicKey.staticValue(value));
     }
     await tester.pumpWidget(_screen(system, _application(system)));
     await tester.pumpAndSettle();
 
     expect(_value(tester, 'Peers'), '2');
     final tiles = tester.widgetList<ListTile>(find.byType(ListTile)).toList();
-    expect((tiles[0].title as Text).data, 'This device actor key');
-    expect((tiles[1].title as Text).data, 'Peers');
-    expect(tiles[1].subtitle, isA<Text>());
+    expect((tiles[1].title as Text).data, 'Device public key');
+    expect((tiles[2].title as Text).data, 'Peers');
+    expect(tiles[2].subtitle, isA<Text>());
   });
 
   for (final remove in [false, true]) {
     testWidgets('returning from Peers refreshes count after remove=$remove', (
       tester,
     ) async {
-      final system = _system(MemoryKv());
+      final system = await testSystem(syncEnabled: false);
       final key = PublicKey.staticValue(42);
       if (remove) {
-        await system.identities.addPeer(PeerActorIdentity(publicKey: key));
+        await system.peering.acceptPeer(key);
       }
       await tester.pumpWidget(_screen(system, _application(system)));
       await tester.pumpAndSettle();
@@ -440,7 +428,7 @@ void main() {
     tester,
   ) async {
     final identities = _FailingIdentities();
-    final system = _system(MemoryKv(), identities: identities);
+    final system = await testSystem(syncEnabled: false, peering: identities);
     await tester.pumpWidget(_screen(system, _application(system)));
     await tester.pumpAndSettle();
 
@@ -466,7 +454,7 @@ void main() {
             lastCommandLogPosition: commandPosition,
             logVersion: CommandDependency(),
           );
-        final system = _system(MemoryKv(), eventStore: store);
+        final system = await testSystem(syncEnabled: false, eventStore: store);
         await tester.pumpWidget(_screen(system, _application(system)));
         await tester.pumpAndSettle();
 
@@ -481,7 +469,7 @@ void main() {
   ) async {
     final pending = Completer<EventDatabaseState>();
     final store = _ControlledEventStore()..readState = () => pending.future;
-    final system = _system(MemoryKv(), eventStore: store);
+    final system = await testSystem(syncEnabled: false, eventStore: store);
     await tester.pumpWidget(_screen(system, _application(system)));
     await tester.pumpAndSettle();
 
@@ -502,7 +490,7 @@ void main() {
   testWidgets('store state failure shows generic count errors', (tester) async {
     final store = _ControlledEventStore()
       ..readState = () async => throw Exception('private store data');
-    final system = _system(MemoryKv(), eventStore: store);
+    final system = await testSystem(syncEnabled: false, eventStore: store);
     await tester.pumpWidget(_screen(system, _application(system)));
     await tester.pumpAndSettle();
 
@@ -512,14 +500,10 @@ void main() {
   });
 }
 
-NoteSystem _system(
-  Kv kv, {
-  ActorIdentityStore? identities,
-  EventStore? eventStore,
-}) => NoteSystem(
-  identities: identities ?? MemoryActorIdentityStore(),
-  kv: kv,
-  eventStore: eventStore ?? MemoryEventStore(),
+NoteSystem _system(TestPeering peering) => NoteSystem(
+  identity: StaticKeyPair(publicKey: peering.key),
+  peering: peering,
+  eventStore: MemoryEventStore(),
 );
 
 NotesApp _application(NoteSystem system, {String actor = 'local'}) => NotesApp(
@@ -566,20 +550,26 @@ String _value(WidgetTester tester, String label) {
   return subtitle is Text ? subtitle.data! : (subtitle as SelectableText).data!;
 }
 
-class _ControlledKv extends MemoryKv {
-  Future<String?> Function(String key)? read;
-  int reads = 0;
+Future<_ControlledPeering> _controlled() async {
+  final peering = _ControlledPeering();
+  await peering.ready();
+  return peering;
+}
 
+class _ControlledPeering extends TestPeering {
+  Future<void> Function()? read;
+  int reads = 0;
   @override
-  Future<String?> getString(String key) {
+  Future<TransportQuery> get transport async {
     reads++;
-    return read?.call(key) ?? super.getString(key);
+    await read?.call();
+    return super.transport;
   }
 }
 
-class _FailingIdentities extends MemoryActorIdentityStore {
+class _FailingIdentities extends TestPeering {
   @override
-  Future<List<PeerActorIdentity>> allPeers() async =>
+  Future<MembershipQuery> get membership async =>
       throw Exception('private data');
 }
 

@@ -38,6 +38,19 @@ void main() {
     }
   }
 
+  test('disabling the proxy clears the saved configuration', () async {
+    expect((await a.transport).proxyConfig().isDefined, isFalse);
+    await a.updateProxyTransport(
+      ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
+    );
+    expect((await a.transport).proxyConfig().isDefined, isTrue);
+    await a.updateProxyTransport(ProxyTransportConfig.undefined());
+    final reopened = await openPeering(log, first);
+    final config = (await reopened.transport).proxyConfig();
+    expect(config.isDefined, isFalse);
+    expect(config.group, isEmpty);
+  });
+
   for (final event in [
     PeerSelfRegistered(actor: key, name: 'alice'),
     PeerRenamed(actor: key, newName: 'bob'),

@@ -6,7 +6,9 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
-import 'package:kv/kv.dart';
+
+import '../setup/setup_test_helpers.dart';
+
 import 'package:notes/application/note_bootstrap.dart';
 import 'package:notes/application/note_system.dart';
 import 'package:peering/peering.dart';
@@ -37,21 +39,19 @@ void main() {
           },
         );
         final system = await _system(bootstrap, enabled: initiallyEnabled);
-        final app = await bootstrap.initialize(
-          system: system,
-          actor: _actor(1),
-        );
+        final app = await bootstrap.initialize(system: system);
         await app.command.createNote('retained-note');
         final previous = bootstrap.syncCoordinator;
-        await system.kv.setAll({
-          NoteSystem.syncEnabledKey: true,
-          NoteSystem.serverUrlKey: 'wss://replacement.test',
-          NoteSystem.groupKey: 'replacement',
-        });
+        await system.peering.updateProxyTransport(
+          ProxyTransportConfig(
+            url: 'wss://replacement.test',
+            group: 'replacement',
+          ),
+        );
         await bootstrap.restartSync();
         expect(configurations.last, (
           'wss://replacement.test',
-          _actor(1),
+          system.identity.publicKey.toString(),
           'replacement',
         ));
         expect(transports.last.starts, 1);
@@ -75,7 +75,7 @@ void main() {
       },
     );
     final system = await _system(bootstrap);
-    await bootstrap.initialize(system: system, actor: _actor(1));
+    await bootstrap.initialize(system: system);
     final previous = bootstrap.syncCoordinator;
     await bootstrap.restartSync();
     expect(bootstrap.syncCoordinator, isNot(same(previous)));
@@ -84,18 +84,20 @@ void main() {
   });
 
   test('an older settings reload cannot replace a newer coordinator', () async {
-    final kv = _DelayedKv();
+    final peering = _DelayedPeering();
     final bootstrap = _bootstrap(
       TestTransport(),
       createTransport: ({required url, required actor, required group}) =>
           TestTransport(),
     );
-    final system = await _memorySystem(kv);
-    await bootstrap.initialize(system: system, actor: _actor(1));
-    final held = kv.gate = Completer<void>();
+    final system = await _memorySystem(peering);
+    await bootstrap.initialize(system: system);
+    final held = peering.gate = Completer<void>();
     final stale = bootstrap.restartSync();
-    kv.gate = null;
-    await kv.setString(NoteSystem.groupKey, 'newer');
+    peering.gate = null;
+    await peering.updateProxyTransport(
+      ProxyTransportConfig(url: 'ws://example.test', group: 'newer'),
+    );
     await bootstrap.restartSync();
     final current = bootstrap.syncCoordinator;
     held.complete();
@@ -107,12 +109,12 @@ void main() {
   test(
     'shutdown prevents a pending settings reload from restarting sync',
     () async {
-      final kv = _DelayedKv();
+      final peering = _DelayedPeering();
       final transport = TestTransport();
       final bootstrap = _bootstrap(transport);
-      final system = await _memorySystem(kv);
-      await bootstrap.initialize(system: system, actor: _actor(1));
-      final held = kv.gate = Completer<void>();
+      final system = await _memorySystem(peering);
+      await bootstrap.initialize(system: system);
+      final held = peering.gate = Completer<void>();
       final pending = bootstrap.restartSync();
       await bootstrap.close();
       held.complete();
@@ -127,13 +129,13 @@ void main() {
   );
 
   test('failed configuration reads preserve the current transport', () async {
-    final kv = _DelayedKv();
+    final peering = _DelayedPeering();
     final transport = TestTransport();
     final bootstrap = _bootstrap(transport);
-    final system = await _memorySystem(kv);
-    await bootstrap.initialize(system: system, actor: _actor(1));
+    final system = await _memorySystem(peering);
+    await bootstrap.initialize(system: system);
     final previous = bootstrap.syncCoordinator;
-    kv.failReads = true;
+    peering.failReads = true;
     await expectLater(bootstrap.restartSync(), throwsA(isA<Exception>()));
     expect(bootstrap.syncCoordinator, same(previous));
     expect(transport.closed, isFalse);
@@ -147,10 +149,7 @@ void main() {
       transport.onStart = () => connecting.future;
       final bootstrap = _bootstrap(transport);
       final system = await _system(bootstrap);
-      final application = await bootstrap.initialize(
-        system: system,
-        actor: _actor(1),
-      );
+      final application = await bootstrap.initialize(system: system);
       expect(transport.starts, 1);
       expect(
         bootstrap.syncCoordinator!.snapshot.connection,
@@ -166,15 +165,9 @@ void main() {
     final transport = TestTransport();
     final bootstrap = _bootstrap(transport);
     final system = await _system(bootstrap);
-    final application = await bootstrap.initialize(
-      system: system,
-      actor: _actor(1),
-    );
+    final application = await bootstrap.initialize(system: system);
     final coordinator = bootstrap.syncCoordinator;
-    expect(
-      await bootstrap.initialize(system: system, actor: _actor(1)),
-      same(application),
-    );
+    expect(await bootstrap.initialize(system: system), same(application));
     expect(bootstrap.syncCoordinator, same(coordinator));
     expect(transport.starts, 1);
   });
@@ -184,7 +177,7 @@ void main() {
       final transport = TestTransport();
       final bootstrap = _bootstrap(transport);
       final system = await _system(bootstrap, enabled: enabled);
-      await bootstrap.initialize(system: system, actor: _actor(1));
+      await bootstrap.initialize(system: system);
       expect(transport.starts, 0);
       expect(bootstrap.syncCoordinator, isNull);
       expect(bootstrap.syncUnavailableReason, 'Disabled');
@@ -192,7 +185,6 @@ void main() {
   }
 
   for (final (url, group) in <(String?, String?)>[
-    (null, 'notes'),
     ('invalid', 'notes'),
     ('https://example.test', 'notes'),
     ('ws://', 'notes'),
@@ -205,10 +197,7 @@ void main() {
         final transport = TestTransport();
         final bootstrap = _bootstrap(transport);
         final system = await _system(bootstrap, url: url, group: group);
-        final application = await bootstrap.initialize(
-          system: system,
-          actor: _actor(1),
-        );
+        final application = await bootstrap.initialize(system: system);
         await application.command.createNote('local-note');
         expect(transport.starts, 0);
         expect(bootstrap.syncCoordinator, isNull);
@@ -224,10 +213,7 @@ void main() {
         ..onStart = () async => throw Exception('offline');
       final bootstrap = _bootstrap(transport);
       final system = await _system(bootstrap);
-      final application = await bootstrap.initialize(
-        system: system,
-        actor: _actor(1),
-      );
+      final application = await bootstrap.initialize(system: system);
       await application.command.createNote('local-note');
       expect(
         bootstrap.syncCoordinator!.snapshot.connection,
@@ -241,9 +227,9 @@ void main() {
     final transport = TestTransport();
     final bootstrap = _bootstrap(transport);
     final system = await _system(bootstrap);
-    await bootstrap.initialize(system: system, actor: _actor(1));
+    await bootstrap.initialize(system: system);
     final coordinator = bootstrap.syncCoordinator;
-    await system.kv.setBool(NoteSystem.syncEnabledKey, false);
+    await system.peering.updateProxyTransport(ProxyTransportConfig.undefined());
     await bootstrap.restartSync();
     expect(bootstrap.syncCoordinator, isNull);
     expect(coordinator!.snapshot.connection, SyncConnectionState.closed);
@@ -257,7 +243,7 @@ void main() {
     final sqlite = _ObservedSqlite()..onClose = () => order.add('database');
     final bootstrap = _bootstrap(transport, sqlite: sqlite);
     final system = await _system(bootstrap);
-    await bootstrap.initialize(system: system, actor: _actor(1));
+    await bootstrap.initialize(system: system);
     await bootstrap.close();
     await bootstrap.close();
     expect(order, ['transport', 'database']);
@@ -271,17 +257,14 @@ void main() {
     'shutdown during initialization does not start a transport later',
     () async {
       final transport = TestTransport();
-      final sqlite = _ObservedSqlite();
-      final bootstrap = _bootstrap(transport, sqlite: sqlite);
-      final system = await _system(bootstrap);
-      sqlite.holdNextTransaction = true;
-      final initialization = bootstrap.initialize(
-        system: system,
-        actor: _actor(1),
-      );
-      await sqlite.transactionHeld.future;
+      final peering = _DelayedPeering();
+      final bootstrap = _bootstrap(transport);
+      final system = await _memorySystem(peering);
+      peering.gate = Completer<void>();
+      final initialization = bootstrap.initialize(system: system);
+      await peering.readStarted.future;
       final closing = bootstrap.close();
-      sqlite.releaseTransaction.complete();
+      peering.gate!.complete();
       await initialization;
       await closing;
       expect(transport.starts, 0);
@@ -299,19 +282,13 @@ void main() {
       final firstSystem = await _system(first);
       final secondSystem = await _system(second);
       await _pairIdentities(firstSystem, secondSystem);
-      final firstApp = await first.initialize(
-        system: firstSystem,
-        actor: _actor(1),
-      );
-      final secondApp = await second.initialize(
-        system: secondSystem,
-        actor: _actor(2),
-      );
+      final firstApp = await first.initialize(system: firstSystem);
+      final secondApp = await second.initialize(system: secondSystem);
       await firstApp.command.createNote('shared-note');
       final catchup = secondSystem.eventStore.commandChanges.first;
       final pair = createMemoryPeerPair(
-        firstActor: _actor(1),
-        secondActor: _actor(2),
+        firstActor: firstSystem.identity.publicKey.toString(),
+        secondActor: secondSystem.identity.publicKey.toString(),
       );
       firstTransport.discovery.add(pair.first);
       secondTransport.discovery.add(pair.second);
@@ -330,8 +307,12 @@ void main() {
         (await readNote(firstApp, 'shared-note')).title,
         'From the other device',
       );
-      expect(first.syncCoordinator!.snapshot.activePeers, [_actor(2)]);
-      expect(second.syncCoordinator!.snapshot.activePeers, [_actor(1)]);
+      expect(first.syncCoordinator!.snapshot.activePeers, [
+        secondSystem.identity.publicKey.toString(),
+      ]);
+      expect(second.syncCoordinator!.snapshot.activePeers, [
+        firstSystem.identity.publicKey.toString(),
+      ]);
     },
   );
 
@@ -343,10 +324,8 @@ void main() {
     final sqlite = _ObservedSqlite();
     final bootstrap = _bootstrap(transport, sqlite: sqlite);
     final system = await _system(bootstrap, filepath: filepath);
-    await system.identities.addPeer(
-      PeerActorIdentity(publicKey: PublicKey.staticValue(2)),
-    );
-    await bootstrap.initialize(system: system, actor: _actor(1));
+    await system.peering.acceptPeer(PublicKey.staticValue(2));
+    await bootstrap.initialize(system: system);
     final pair = createMemoryPeerPair(
       firstActor: _actor(1),
       secondActor: _actor(2),
@@ -366,13 +345,10 @@ void main() {
     // Use a real Notes command so the received write follows the normal codec.
     final sourceBootstrap = _bootstrap(TestTransport());
     final sourceSystem = await _system(sourceBootstrap, enabled: false);
-    final sourceApp = await sourceBootstrap.initialize(
-      system: sourceSystem,
-      actor: _actor(2),
-    );
+    final sourceApp = await sourceBootstrap.initialize(system: sourceSystem);
     await sourceApp.command.createNote('incoming-note');
     final command = await sourceSystem.eventStore.getStoredCommand(
-      CommandId(_actor(2), 1),
+      CommandId(sourceSystem.identity.publicKey.toString(), 1),
     );
     sqlite.holdNextTransaction = true;
     commands.sink.add(codec.encode(CommandReplicationMessageCommand(command!)));
@@ -416,21 +392,18 @@ Future<NoteSystem> _system(
   String filepath = IsolateSqlite.memoryFilename,
 }) async {
   final system = await bootstrap.initializeSystem(dbFilepath: filepath);
-  if (enabled != null) {
-    await system.kv.setBool(NoteSystem.syncEnabledKey, enabled);
+  await system.peering.selfRegister('Device');
+  if (enabled == true) {
+    await system.peering.updateProxyTransport(
+      ProxyTransportConfig(url: url ?? '', group: group ?? ''),
+    );
   }
-  if (url != null) await system.kv.setString(NoteSystem.serverUrlKey, url);
-  if (group != null) await system.kv.setString(NoteSystem.groupKey, group);
   return system;
 }
 
 Future<void> _pairIdentities(NoteSystem first, NoteSystem second) async {
-  await first.identities.addPeer(
-    PeerActorIdentity(publicKey: PublicKey.staticValue(2)),
-  );
-  await second.identities.addPeer(
-    PeerActorIdentity(publicKey: PublicKey.staticValue(1)),
-  );
+  await first.peering.acceptPeer(second.identity.publicKey);
+  await second.peering.acceptPeer(first.identity.publicKey);
 }
 
 class _ObservedSqlite extends IsolateSqlite {
@@ -475,28 +448,20 @@ class _SqliteObservation {
   final releaseTransaction = Completer<void>();
 }
 
-Future<NoteSystem> _memorySystem(Kv kv) async {
-  await kv.setAll({
-    NoteSystem.syncEnabledKey: true,
-    NoteSystem.serverUrlKey: 'ws://example.test',
-    NoteSystem.groupKey: 'notes',
-  });
-  return NoteSystem(
-    identities: MemoryActorIdentityStore(),
-    kv: kv,
-    eventStore: MemoryEventStore(),
-  );
-}
+Future<NoteSystem> _memorySystem(_DelayedPeering peering) =>
+    testSystem(peering: peering);
 
-class _DelayedKv extends MemoryKv {
+class _DelayedPeering extends TestPeering {
   Completer<void>? gate;
   bool failReads = false;
+  final readStarted = Completer<void>();
 
   @override
-  Future<String?> getString(String key) async {
+  Future<TransportQuery> get transport async {
     final held = gate;
+    if (held != null && !readStarted.isCompleted) readStarted.complete();
     if (failReads) throw Exception('read failed');
-    final value = await super.getString(key);
+    final value = await super.transport;
     await held?.future;
     return value;
   }

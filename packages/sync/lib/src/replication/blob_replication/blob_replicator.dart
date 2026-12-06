@@ -204,7 +204,10 @@ class BlobReplicator {
     if (_failure != null) return;
     _failure = error;
     _failureStack = stack;
-    _logger.error('Blob replication session failed');
+    final reason = error is BlobReplicationException
+        ? error.message
+        : error.runtimeType.toString();
+    _logger.error('Blob replication failed: $reason', null, stack);
   }
 
   void _fail(Object error, StackTrace stack) {

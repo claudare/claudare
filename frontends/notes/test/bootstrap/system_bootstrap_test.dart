@@ -6,7 +6,6 @@ import 'package:cqrs/cqrs.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
 import 'package:notes/application/note_bootstrap.dart';
-import 'package:notes/application/note_system.dart';
 import 'package:peering/peering.dart';
 import 'package:support_directory/support_directory.dart';
 import 'package:time_provider/time_provider.dart';
@@ -33,15 +32,10 @@ void main() {
           await first.initializeSystem(dbFilepath: filepath),
           same(system),
         );
-        if (actor) {
-          await system.identities.setLocal(
-            LocalActorIdentity(publicKey: PublicKey.staticValue(12)),
-          );
-        }
-        if (server) {
-          await system.kv.setString(
-            NoteSystem.serverUrlKey,
-            'wss://example.test',
+        if (actor) await system.peering.selfRegister('Laptop');
+        if (actor && server) {
+          await system.peering.updateProxyTransport(
+            ProxyTransportConfig(url: 'wss://example.test', group: 'notes'),
           );
         }
         await first.close();
@@ -49,14 +43,14 @@ void main() {
         final second = _bootstrap();
         addTearDown(second.close);
         final reopened = await second.initializeSystem(dbFilepath: filepath);
-        expect(
-          (await reopened.identities.getLocal())?.publicKey,
-          actor ? PublicKey.staticValue(12) : null,
-        );
-        expect(
-          await reopened.kv.getString(NoteSystem.serverUrlKey),
-          server ? 'wss://example.test' : null,
-        );
+        expect(reopened.identity.publicKey, system.identity.publicKey);
+        expect(reopened.peering.needsSetup, !actor);
+        if (actor) {
+          expect(
+            (await reopened.peering.transport).proxyConfig().isDefined,
+            server,
+          );
+        }
       });
     }
   }
@@ -67,7 +61,8 @@ void main() {
     final system = await bootstrap.initializeSystem(
       dbFilepath: IsolateSqlite.memoryFilename,
     );
-    await bootstrap.initialize(system: system, actor: 'actor');
+    await system.peering.selfRegister('Laptop');
+    await bootstrap.initialize(system: system);
     await bootstrap.close();
     await bootstrap.close();
     expect(sqlite.closeCount, 1);
@@ -87,7 +82,7 @@ void main() {
     final filepath = await support.getFilePath('main.sqlite');
     final seed = IsolateSqlite();
     await seed.open(filepath);
-    await seed.execute('CREATE TABLE migrations_kv (wrong INT)');
+    await seed.execute('CREATE TABLE migrations_ess (wrong INT)');
     await seed.close();
     final sqlite = _CountingSqlite();
     final bootstrap = _bootstrap(sqlite: sqlite);
@@ -103,53 +98,45 @@ void main() {
   test('new commands use the configured actor', () async {
     final bootstrap = _bootstrap();
     addTearDown(bootstrap.close);
-    final actor = PublicKey.staticValue(23).toString();
     final system = await bootstrap.initializeSystem(
       dbFilepath: IsolateSqlite.memoryFilename,
     );
-    final application = await bootstrap.initialize(
-      system: system,
-      actor: actor,
-    );
+    await system.peering.selfRegister('Laptop');
+    final application = await bootstrap.initialize(system: system);
     await application.command.createNote('note');
     final commands = await system.eventStore.getNextCommandIds(
       CommandDependency(),
       10,
     );
-    expect(commands.single.actor, actor);
+    expect(commands.single.actor, system.identity.publicKey.toString());
   });
 
-  test(
-    'existing event actors remain readable in the shared database',
-    () async {
-      final support = TempSupportDirectory();
-      addTearDown(support.delete);
-      final filepath = await support.getFilePath('main.sqlite');
-      final first = _bootstrap();
-      addTearDown(first.close);
-      final firstSystem = await first.initializeSystem(dbFilepath: filepath);
-      final old = await first.initialize(
-        system: firstSystem,
-        actor: 'notes-dev',
-      );
-      await old.command.createNote('note');
-      await old.command.updateNoteTitle('note', 'Existing note');
-      await first.close();
+  test('reopened Notes commands use the same device key', () async {
+    final support = TempSupportDirectory();
+    addTearDown(support.delete);
+    final filepath = await support.getFilePath('main.sqlite');
+    final first = _bootstrap();
+    addTearDown(first.close);
+    final firstSystem = await first.initializeSystem(dbFilepath: filepath);
+    await firstSystem.peering.selfRegister('Laptop');
+    final old = await first.initialize(system: firstSystem);
+    await old.command.createNote('note');
+    await old.command.updateNoteTitle('note', 'Existing note');
+    await first.close();
 
-      final second = _bootstrap();
-      addTearDown(second.close);
-      final system = await second.initializeSystem(dbFilepath: filepath);
-      final actor = PublicKey.staticValue(24).toString();
-      final application = await second.initialize(system: system, actor: actor);
-      expect((await readNote(application, 'note')).title, 'Existing note');
-      await application.command.updateNoteTitle('note', 'Updated note');
-      final commands = await system.eventStore.getNextCommandIds(
-        CommandDependency(),
-        10,
-      );
-      expect(commands.map((id) => id.actor), ['notes-dev', 'notes-dev', actor]);
-    },
-  );
+    final second = _bootstrap();
+    addTearDown(second.close);
+    final system = await second.initializeSystem(dbFilepath: filepath);
+    final actor = system.identity.publicKey.toString();
+    final application = await second.initialize(system: system);
+    expect((await readNote(application, 'note')).title, 'Existing note');
+    await application.command.updateNoteTitle('note', 'Updated note');
+    final commands = await system.eventStore.getNextCommandIds(
+      CommandDependency(),
+      10,
+    );
+    expect(commands.map((id) => id.actor), [actor, actor, actor]);
+  });
 
   test(
     'a closed database copy carries notes, settings, and pairings',
@@ -161,15 +148,14 @@ void main() {
       final first = _bootstrap();
       addTearDown(first.close);
       final system = await first.initializeSystem(dbFilepath: filepath);
-      final identity = LocalActorIdentity(publicKey: PublicKey.staticValue(45));
-      final peer = PeerActorIdentity(publicKey: PublicKey.staticValue(46));
-      await system.identities.setLocal(identity);
-      await system.identities.addPeer(peer);
-      await system.kv.setString(NoteSystem.serverUrlKey, 'ws://localhost:7000');
-      final application = await first.initialize(
-        system: system,
-        actor: identity.publicKey.toString(),
+      final identity = system.identity;
+      final peer = PublicKey.staticValue(46);
+      await system.peering.selfRegister('Laptop');
+      await system.peering.acceptPeer(peer);
+      await system.peering.updateProxyTransport(
+        ProxyTransportConfig(url: 'ws://localhost:7000', group: 'notes'),
       );
+      final application = await first.initialize(system: system);
       await application.command.createNote('note');
       await application.command.updateNoteTitle('note', 'Copied note');
       await first.close();
@@ -178,22 +164,13 @@ void main() {
       final second = _bootstrap();
       addTearDown(second.close);
       final copied = await second.initializeSystem(dbFilepath: copiedPath);
+      expect(copied.identity.publicKey, identity.publicKey);
+      expect((await copied.peering.membership).activePeers().single, peer);
       expect(
-        (await copied.identities.getLocal())!.publicKey,
-        identity.publicKey,
-      );
-      expect(
-        (await copied.identities.allPeers()).single.publicKey,
-        peer.publicKey,
-      );
-      expect(
-        await copied.kv.getString(NoteSystem.serverUrlKey),
+        (await copied.peering.transport).proxyConfig().url,
         'ws://localhost:7000',
       );
-      final restored = await second.initialize(
-        system: copied,
-        actor: identity.publicKey.toString(),
-      );
+      final restored = await second.initialize(system: copied);
       expect((await readNote(restored, 'note')).title, 'Copied note');
     },
   );
@@ -207,16 +184,13 @@ void main() {
       final first = _bootstrap();
       addTearDown(first.close);
       final system = await first.initializeSystem(dbFilepath: filepath);
-      final identity = LocalActorIdentity(publicKey: PublicKey.staticValue(45));
-      await system.identities.setLocal(identity);
-      await system.identities.addPeer(
-        PeerActorIdentity(publicKey: PublicKey.staticValue(46)),
+      final identity = system.identity;
+      await system.peering.selfRegister('Laptop');
+      await system.peering.acceptPeer(PublicKey.staticValue(46));
+      await system.peering.updateProxyTransport(
+        ProxyTransportConfig(url: 'ws://localhost:7000', group: 'notes'),
       );
-      await system.kv.setString(NoteSystem.serverUrlKey, 'ws://localhost:7000');
-      final application = await first.initialize(
-        system: system,
-        actor: identity.publicKey.toString(),
-      );
+      final application = await first.initialize(system: system);
       await application.command.createNote('note');
       await first.close();
       await support.delete();
@@ -226,9 +200,8 @@ void main() {
       addTearDown(second.close);
       await support.getDirectory();
       final reopened = await second.initializeSystem(dbFilepath: filepath);
-      expect(await reopened.identities.getLocal(), isNull);
-      expect(await reopened.identities.allPeers(), isEmpty);
-      expect(await reopened.kv.listKeys(''), isEmpty);
+      expect(reopened.identity.publicKey, isNot(identity.publicKey));
+      expect(reopened.peering.needsSetup, isTrue);
       expect(
         await reopened.eventStore.getLogPosition(const LogFilter.all()),
         -1,

@@ -86,9 +86,7 @@ class PeeringState implements State<PeeringEvent> {
   TransportQuery transportQuery() {
     final url = _proxy.url.value;
     return TransportQuery._(
-      url.isEmpty
-          ? null
-          : ProxyTransportConfig(url: url, group: _proxy.group.value),
+      ProxyTransportConfig(url: url, group: _proxy.group.value),
     );
   }
 }
@@ -133,12 +131,12 @@ class PeeringStateFactory implements StateFactory<PeeringEvent, PeeringState> {
 
 /// A snapshot of the shared transport configuration.
 class TransportQuery {
-  final ProxyTransportConfig? _proxyConfig;
+  final ProxyTransportConfig _proxyConfig;
 
   new _(this._proxyConfig);
 
-  /// Returns the proxy configuration, or null when the URL is empty.
-  ProxyTransportConfig? proxyConfig() {
+  /// Returns the proxy configuration, including an undefined configuration.
+  ProxyTransportConfig proxyConfig() {
     return _proxyConfig;
   }
 }

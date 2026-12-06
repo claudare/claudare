@@ -1,21 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:kv/kv.dart';
-import 'package:notes/application/note_system.dart';
+import 'package:peering/peering.dart';
 import 'package:notes/screens/server_url_presets.dart';
 
 /// Enables or skips server configuration without opening a connection.
 class SyncSetup extends StatefulWidget {
-  final Kv kv;
-  final void Function(String serverUrl, String group) onSaved;
-  final VoidCallback onSkipped;
+  final Peering peering;
+  final VoidCallback onSaved;
   final String initialServerUrl;
   final String initialGroup;
 
   const SyncSetup({
     super.key,
-    required this.kv,
+    required this.peering,
     required this.onSaved,
-    required this.onSkipped,
     this.initialServerUrl = 'ws://localhost:7000',
     this.initialGroup = '0',
   });
@@ -28,6 +25,7 @@ class _SyncSetupState extends State<SyncSetup> {
   late final _url = TextEditingController(text: widget.initialServerUrl);
   late final _group = TextEditingController(text: widget.initialGroup);
   String? _inputError;
+  String? _groupError;
   String? _saveError;
   bool _saving = false;
 
@@ -49,34 +47,29 @@ class _SyncSetupState extends State<SyncSetup> {
       setState(() => _inputError = 'Enter a ws or wss URL with a host');
       return;
     }
-    await _persist(
-      () => widget.kv.setAll({
-        NoteSystem.syncEnabledKey: true,
-        NoteSystem.serverUrlKey: value,
-        NoteSystem.groupKey: group,
-      }),
-      () => widget.onSaved(value, group),
-    );
+    if (group.trim().isEmpty) {
+      setState(() {
+        _inputError = null;
+        _groupError = 'Enter a group';
+      });
+      return;
+    }
+    await _persist(ProxyTransportConfig(url: value, group: group));
   }
 
-  Future<void> _skip() => _persist(
-    () => widget.kv.setBool(NoteSystem.syncEnabledKey, false),
-    widget.onSkipped,
-  );
+  Future<void> _skip() => _persist(ProxyTransportConfig.undefined());
 
-  Future<void> _persist(
-    Future<void> Function() save,
-    VoidCallback onSaved,
-  ) async {
+  Future<void> _persist(ProxyTransportConfig config) async {
     if (_saving) return;
     setState(() {
       _inputError = null;
       _saveError = null;
+      _groupError = null;
       _saving = true;
     });
     try {
-      await save();
-      if (mounted) onSaved();
+      await widget.peering.updateProxyTransport(config);
+      if (mounted) widget.onSaved();
     } on Exception {
       if (mounted) {
         setState(() {
@@ -112,7 +105,10 @@ class _SyncSetupState extends State<SyncSetup> {
         TextField(
           controller: _group,
           enabled: !_saving,
-          decoration: const InputDecoration(labelText: 'Group'),
+          decoration: InputDecoration(
+            labelText: 'Group',
+            errorText: _groupError,
+          ),
         ),
         if (_saveError != null) Text(_saveError!),
         const SizedBox(height: 16),

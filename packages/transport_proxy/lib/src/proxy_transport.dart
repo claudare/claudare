@@ -209,7 +209,7 @@ class ProxyTransport implements Transport {
       }
       var session = _sessions[actor];
       if (session?.id != message.sessionId) {
-        if (session != null) _end(session);
+        if (session != null) _end(session, 'replacement handshake');
         session = _create(actor, message.sessionId);
       }
       _send(actor, TransportMessageHandshakeAck(message.sessionId));
@@ -231,7 +231,7 @@ class ProxyTransport implements Transport {
       case TransportMessageKeepalive(:final sessionId):
         if (session.id == sessionId && session.established) _refresh(session);
       case TransportMessageClose(:final sessionId):
-        if (session.id == sessionId) _end(session);
+        if (session.id == sessionId) _end(session, 'remote peer closed');
       case TransportMessageDiscovery() || TransportMessageHandshake():
         break;
     }
@@ -245,7 +245,7 @@ class ProxyTransport implements Transport {
       lastReceived: _timeProvider.now(),
       send: (data) =>
           _send(actor, TransportMessageData(sessionId: id, data: data)),
-      onClose: () => _end(session, notify: true),
+      onClose: () => _end(session, 'local consumer closed', notify: true),
     );
     _sessions[actor] = session;
     _refresh(session);
@@ -285,23 +285,26 @@ class ProxyTransport implements Transport {
     if (remaining > Duration.zero) {
       session.expiryTimer = _timerFactory(remaining, () => _expire(session));
     } else {
-      _logger.debug('Peer session timed out');
-      _end(session, notify: true);
+      _end(session, 'no peer activity for $_sessionTimeout', notify: true);
     }
   }
 
-  void _end(WebSocketPeerSession session, {bool notify = false}) {
+  void _end(
+    WebSocketPeerSession session,
+    String reason, {
+    bool notify = false,
+  }) {
     if (session.closed) return;
     _sessions.remove(session.actor);
     session.close();
     if (notify) _send(session.actor, TransportMessageClose(session.id));
-    _logger.debug('Peer session closed');
+    _logger.debug('Proxy peer session closed: $reason');
   }
 
   void _fail(Object error, StackTrace stack) {
     if (error is Error) Error.throwWithStackTrace(error, stack);
     if (_closed) return;
-    _logger.error('Proxy transport failed');
+    _logger.error('Proxy transport failed (${error.runtimeType})', null, stack);
     _peers.addError(error, stack);
     unawaited(close());
   }
@@ -315,7 +318,7 @@ class ProxyTransport implements Transport {
     _closing = Future<void>.microtask(() async {
       _discovery?.cancel();
       for (final session in _sessions.values.toList()) {
-        _end(session);
+        _end(session, 'transport shutdown');
       }
       // Stream completion must not wait for a consumer to attach or resume.
       unawaited(_peers.close());
