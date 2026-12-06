@@ -1,5 +1,6 @@
 import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
+import 'package:peering/src/peering/transport.dart';
 
 import 'events.dart';
 
@@ -42,40 +43,58 @@ class _PeerState {
   bool accepted = false;
 }
 
+class _ProxyState {
+  final url = _LwwString();
+  final group = _LwwString();
+}
+
 class PeeringState implements State<PeeringEvent> {
   final _peers = <PublicKey, _PeerState>{};
+  final _proxy = _ProxyState();
 
   @override
   void apply(EventEnvelope<PeeringEvent> envelope) {
-    final actor = envelope.event.actor;
-    final peer = _peers[actor];
     switch (envelope.event) {
-      case PeerSelfRegistered(:final name):
+      case PeerSelfRegistered(:final actor, :final name):
         final entry = _peers.putIfAbsent(actor, _PeerState.new);
         entry.name.assign(name, envelope.dep, envelope.id);
-      case PeerRenamed(:final newName):
+      case PeerRenamed(:final actor, :final newName):
+        final peer = _peers[actor];
         if (peer == null) throw Exception('peer missing');
         peer.name.assign(newName, envelope.dep, envelope.id);
-      case PeerRemoved():
+      case PeerRemoved(:final actor):
+        final peer = _peers[actor];
         if (peer == null) throw Exception('peer missing');
         peer.removed = true;
-      case PeerAccepted():
+      case PeerAccepted(:final actor):
         final entry = _peers.putIfAbsent(actor, _PeerState.new);
         entry.accepted = true;
+      case ProxyUpdated(:final config):
+        _proxy.url.assign(config.url, envelope.dep, envelope.id);
+        _proxy.group.assign(config.group, envelope.dep, envelope.id);
     }
   }
 
-  PeeringQuery query(PublicKey ownActor) => PeeringQuery._(
+  MembershipQuery membershipQuery(PublicKey ownActor) => MembershipQuery._(
     Map.unmodifiable({
       for (final entry in _peers.entries)
         entry.key: PeerData._fromState(entry.key, entry.value),
     }),
     ownActor,
   );
+
+  TransportQuery transportQuery() {
+    final url = _proxy.url.value;
+    return TransportQuery._(
+      url.isEmpty
+          ? null
+          : ProxyTransportConfig(url: url, group: _proxy.group.value),
+    );
+  }
 }
 
 /// A snapshot of peer membership from the local actor's perspective.
-class PeeringQuery {
+class MembershipQuery {
   final Map<PublicKey, PeerData> _peers;
   final PublicKey _ownActor;
 
@@ -85,9 +104,8 @@ class PeeringQuery {
     return _peers[actor];
   }
 
-  PeerData ownPeer() {
+  PeerData? ownPeer() {
     final peer = getPeer(_ownActor);
-    if (peer == null) throw StateError('Own peer not found');
     return peer;
   }
 
@@ -110,5 +128,17 @@ class PeeringStateFactory implements StateFactory<PeeringEvent, PeeringState> {
   @override
   PeeringState create() {
     return PeeringState();
+  }
+}
+
+/// A snapshot of the shared transport configuration.
+class TransportQuery {
+  final ProxyTransportConfig? _proxyConfig;
+
+  new _(this._proxyConfig);
+
+  /// Returns the proxy configuration, or null when the URL is empty.
+  ProxyTransportConfig? proxyConfig() {
+    return _proxyConfig;
   }
 }

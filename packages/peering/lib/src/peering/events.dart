@@ -3,11 +3,20 @@ import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
+import 'package:peering/src/peering/transport.dart';
 
 class PeeringEventCodec implements EventCodec<PeeringEvent> {
   @override
   PeeringEvent decode(Uint8List bytes) {
     final json = jsonDecode(utf8.decode(bytes));
+    if (json case {'type': ProxyUpdated.type}) {
+      if (json case {'url': final String url, 'group': final String group}) {
+        return ProxyUpdated(
+          config: ProxyTransportConfig(url: url, group: group),
+        );
+      }
+      throw const FormatException('Invalid proxy configuration');
+    }
     if (json case {'actor': final String key}) {
       final PublicKey actor;
       try {
@@ -34,7 +43,8 @@ class PeeringEventCodec implements EventCodec<PeeringEvent> {
   Uint8List encode(PeeringEvent event) {
     return utf8.encode(
       jsonEncode({
-        'actor': event.actor.toString(),
+        if (event case PeerMembershipEvent(:final actor))
+          'actor': actor.toString(),
         ...switch (event) {
           PeerSelfRegistered(:final name) => {
             'type': PeerSelfRegistered.type,
@@ -46,20 +56,28 @@ class PeeringEventCodec implements EventCodec<PeeringEvent> {
           },
           PeerRemoved() => {'type': PeerRemoved.type},
           PeerAccepted() => {'type': PeerAccepted.type},
+          ProxyUpdated(:final config) => {
+            'type': ProxyUpdated.type,
+            'url': config.url,
+            'group': config.group,
+          },
         },
       }),
     );
   }
 }
 
-sealed class PeeringEvent {
+sealed class PeeringEvent {}
+
+/// A [PeeringEvent] concerning a specific peer.
+sealed class PeerMembershipEvent extends PeeringEvent {
   final PublicKey actor;
 
   new({required this.actor});
 }
 
 /// Records a peer's self-registration and initial name.
-class PeerSelfRegistered extends PeeringEvent {
+class PeerSelfRegistered extends PeerMembershipEvent {
   static const type = 'self.registered';
 
   final String name;
@@ -67,13 +85,13 @@ class PeerSelfRegistered extends PeeringEvent {
   new({required super.actor, required this.name});
 }
 
-class PeerRemoved extends PeeringEvent {
+class PeerRemoved extends PeerMembershipEvent {
   static const type = 'removed';
 
   new({required super.actor});
 }
 
-class PeerRenamed extends PeeringEvent {
+class PeerRenamed extends PeerMembershipEvent {
   static const type = 'renamed';
 
   final String newName;
@@ -82,8 +100,17 @@ class PeerRenamed extends PeeringEvent {
 }
 
 /// Grants trust to a peer, including on replicas that have never seen it.
-class PeerAccepted extends PeeringEvent {
+class PeerAccepted extends PeerMembershipEvent {
   static const type = 'accepted';
 
   new({required super.actor});
+}
+
+/// Replaces the proxy configuration for the peering group.
+class ProxyUpdated extends PeeringEvent {
+  static const type = 'proxy.updated';
+
+  final ProxyTransportConfig config;
+
+  new({required this.config});
 }

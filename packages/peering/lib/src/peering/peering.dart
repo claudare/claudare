@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
 import 'package:peering/src/identity_store/identity_store.dart';
+import 'package:peering/src/peering/transport.dart';
 
 import 'events.dart';
 import 'state.dart';
@@ -27,7 +28,7 @@ class Peering {
       codec: PeeringEventCodec(),
       factory: PeeringStateFactory(),
     );
-    _needsSetup = (await ess.latest()).query(actor).getPeer(actor) == null;
+    _needsSetup = (await ess.latest()).membershipQuery(actor).ownPeer() == null;
     _ess = ess;
   }
 
@@ -49,6 +50,10 @@ class Peering {
     _needsSetup = false;
   }
 
+  Future<void> updateProxyTransport(ProxyTransportConfig config) async {
+    await _readyEss.add(ProxyUpdated(config: config));
+  }
+
   Future<void> acceptPeer(PublicKey actor) async {
     await _readyEss.add(PeerAccepted(actor: actor));
   }
@@ -61,9 +66,13 @@ class Peering {
     await _readyEss.add(PeerRemoved(actor: actor));
   }
 
-  Future<PeeringQuery> get query async {
+  Future<MembershipQuery> get membership async {
     final ess = _readyEss;
-    return (await ess.latest()).query(ess.actor);
+    return (await ess.latest()).membershipQuery(ess.actor);
+  }
+
+  Future<TransportQuery> get transport async {
+    return (await _readyEss.latest()).transportQuery();
   }
 
   /// Expose the replication for syncing.

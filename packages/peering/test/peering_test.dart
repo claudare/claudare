@@ -46,10 +46,15 @@ void main() {
     PeerRenamed(actor: key, newName: 'bob'),
     PeerRemoved(actor: key),
     PeerAccepted(actor: key),
+    ProxyUpdated(
+      config: ProxyTransportConfig(url: 'https://proxy.example', group: 'home'),
+    ),
   ]) {
     test('${event.runtimeType} survives a codec round trip', () {
       final decoded = codec.decode(codec.encode(event));
-      expect(decoded.actor, key);
+      if (event is PeerMembershipEvent) {
+        expect((decoded as PeerMembershipEvent).actor, key);
+      }
       switch (event) {
         case PeerSelfRegistered(:final name):
           expect((decoded as PeerSelfRegistered).name, name);
@@ -59,6 +64,10 @@ void main() {
           expect(decoded, isA<PeerRemoved>());
         case PeerAccepted():
           expect(decoded, isA<PeerAccepted>());
+        case ProxyUpdated(:final config):
+          final decodedConfig = (decoded as ProxyUpdated).config;
+          expect(decodedConfig.url, config.url);
+          expect(decodedConfig.group, config.group);
       }
     });
   }
@@ -74,7 +83,7 @@ void main() {
 
   test('replicated creation includes the initial name', () async {
     await replicate(a, b);
-    final peer = (await b.query).otherPeers().single;
+    final peer = (await b.membership).otherPeers().single;
     expect(peer.name, 'phone');
     expect(peer.accepted, isFalse);
   });
@@ -83,20 +92,20 @@ void main() {
     await a.acceptPeer(first);
     await a.acceptPeer(second);
     await replicate(b, a);
-    expect((await a.query).activePeers(), [second]);
+    expect((await a.membership).activePeers(), [second]);
   });
 
   test('acceptPeer activates an unknown peer locally', () async {
-    expect((await a.query).getPeer(key), isNull);
+    expect((await a.membership).getPeer(key), isNull);
     await a.acceptPeer(key);
-    expect((await a.query).activePeers(), [key]);
+    expect((await a.membership).activePeers(), [key]);
   });
 
   test('acceptPeer activates a registered peer locally', () async {
     await replicate(b, a);
-    expect((await a.query).activePeers(), isEmpty);
+    expect((await a.membership).activePeers(), isEmpty);
     await a.acceptPeer(second);
-    expect((await a.query).activePeers(), [second]);
+    expect((await a.membership).activePeers(), [second]);
   });
 
   test('acceptPeer requires local setup', () async {
@@ -107,13 +116,13 @@ void main() {
   test('replicated acceptance activates an unknown peer', () async {
     await a.acceptPeer(key);
     await replicate(a, b);
-    expect((await b.query).activePeers(), [key]);
+    expect((await b.membership).activePeers(), [key]);
   });
 
   test('reopening restores accepted peers', () async {
     await a.acceptPeer(second);
     final reopened = await openPeering(log, first);
-    expect((await reopened.query).activePeers(), [second]);
+    expect((await reopened.membership).activePeers(), [second]);
   });
 
   test('reopening restores renamed and removed peers', () async {
@@ -122,17 +131,17 @@ void main() {
     await a.renamePeer(second, 'tablet');
     await a.removePeer(second);
     final reopened = await openPeering(log, first);
-    final query = await reopened.query;
+    final query = await reopened.membership;
     expect(query.activePeers(), isEmpty);
     expect(query.otherPeers().single.name, 'tablet');
     expect(query.otherPeers().single.removed, isTrue);
   });
 
   test('a query retains the local name from when it was read', () async {
-    final snapshot = await a.query;
+    final snapshot = await a.membership;
     await a.selfRegister('other');
-    expect(snapshot.ownPeer().name, 'phone');
-    expect((await a.query).ownPeer().name, 'other');
+    expect(snapshot.ownPeer()?.name, 'phone');
+    expect((await a.membership).ownPeer()?.name, 'other');
   });
 
   test('creating a removed peer preserves its removal', () async {
@@ -141,7 +150,7 @@ void main() {
     await replicate(a, b);
     await b.selfRegister('other');
     await replicate(b, a);
-    final stored = (await a.query).otherPeers().single;
+    final stored = (await a.membership).otherPeers().single;
     expect(stored.name, 'other');
     expect(stored.removed, isTrue);
   });
@@ -149,8 +158,8 @@ void main() {
   test('concurrent registrations converge on both peers', () async {
     await replicate(b, a);
     await replicate(a, b);
-    expect((await a.query).otherPeers().single.actor, second);
-    expect((await b.query).otherPeers().single.actor, first);
+    expect((await a.membership).otherPeers().single.actor, second);
+    expect((await b.membership).otherPeers().single.actor, first);
   });
 
   test('concurrent renames converge on the same name', () async {
@@ -160,8 +169,8 @@ void main() {
     await b.renamePeer(first, 'second');
     await replicate(a, b);
     await replicate(b, a);
-    expect((await a.query).ownPeer().name, 'first');
-    expect((await b.query).otherPeers().single.name, 'first');
+    expect((await a.membership).ownPeer()?.name, 'first');
+    expect((await b.membership).otherPeers().single.name, 'first');
   });
 
   test('replicated removal of a missing peer is rejected', () async {
@@ -174,6 +183,6 @@ void main() {
       a.replication().addReplicatedEvent(removal),
       throwsException,
     );
-    expect((await a.query).otherPeers(), isEmpty);
+    expect((await a.membership).otherPeers(), isEmpty);
   });
 }

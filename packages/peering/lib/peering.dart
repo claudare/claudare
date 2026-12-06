@@ -10,3 +10,4 @@ export 'src/pairing/pairing_message.dart';
 export 'src/peering/events.dart';
 export 'src/peering/peering.dart';
 export 'src/peering/state.dart';
+export 'src/peering/transport.dart';
