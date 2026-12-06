@@ -52,11 +52,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Active Note Count'), findsOneWidget);
+    await tester.tap(find.text('Devices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Test device'), findsOneWidget);
+    expect(find.text('this device'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('System'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Device public key'), findsOneWidget);
-    expect(find.text('test-actor'), findsOneWidget);
     expect(find.text('Transport'), findsOneWidget);
     expect(find.text('ws://localhost:7000 @ 0'), findsOneWidget);
     await tester.tap(find.text('ws://localhost:7000 @ 0'));

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:notes/application/notes_app_provider.dart';
+import 'package:notes/application/note_system_provider.dart';
+import 'package:notes/screens/settings/peers_screen.dart';
 import 'package:notes/screens/settings/system_settings_screen.dart';
 import 'package:notes_app/notes_app.dart';
 
-/// Displays note statistics and opens system settings.
+/// Displays note statistics and settings menus.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -29,6 +31,18 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: Text(count),
               );
             },
+          ),
+          ListTile(
+            leading: const Icon(Icons.devices),
+            title: const Text('Devices'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (context) => DevicesScreen(
+                  peering: NoteSystemProvider.of(context).peering,
+                ),
+              ),
+            ),
           ),
           ListTile(
             leading: const Icon(Icons.build),

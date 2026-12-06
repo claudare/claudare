@@ -73,7 +73,7 @@ void main() {
     expect((tiles[directoryIndex + 1].title as Text).data, 'Reset database');
   });
 
-  testWidgets('Settings contains active notes and the wrench System submenu', (
+  testWidgets('Settings contains notes, Devices and System submenus', (
     tester,
   ) async {
     final system = await testSystem(syncEnabled: false);
@@ -85,11 +85,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_value(tester, 'Active Note Count'), '1');
-    expect(find.byType(ListTile), findsNWidgets(2));
+    expect(find.byType(ListTile), findsNWidgets(3));
+    expect(find.text('Devices'), findsOneWidget);
     expect(find.byIcon(Icons.build), findsOneWidget);
+    await tester.tap(find.text('Devices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pair another device'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
     for (final label in [
-      'Device public key',
-      'Peers',
       'Transport',
       'Event Count',
       'Command Count',
@@ -103,15 +107,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Active Note Count'), findsNothing);
     expect(find.text('System'), findsOneWidget);
-    for (final label in [
-      'Device public key',
-      'Peers',
-      'Transport',
-      'Event Count',
-      'Command Count',
-    ]) {
+    for (final label in ['Transport', 'Event Count', 'Command Count']) {
       expect(find.text(label), findsOneWidget);
     }
+    expect(find.text('Device public key'), findsNothing);
+    expect(find.text('Peers'), findsNothing);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Settings'), findsOneWidget);
@@ -142,12 +142,10 @@ void main() {
       ProxyTransportConfig(url: 'wss://example.test/notes', group: '001-notes'),
     );
     final system = _system(peering);
-    final actor = PublicKey.staticValue(42).toString();
-    final application = _application(system, actor: actor);
+    final application = _application(system);
     await tester.pumpWidget(_screen(system, application));
     await tester.pumpAndSettle();
 
-    expect(_value(tester, 'Device public key'), actor);
     expect(_value(tester, 'Transport'), 'wss://example.test/notes @ 001-notes');
     expect(find.byType(TextField), findsNothing);
   });
@@ -173,16 +171,10 @@ void main() {
     await tester.pumpWidget(_screen(system, application));
     await tester.pumpAndSettle();
 
-    expect(_value(tester, 'Device public key'), 'Loading…');
     expect(_value(tester, 'Transport'), 'Loading…');
-    expect(_value(tester, 'Peers'), 'Loading…');
     expect(_value(tester, 'Event Count'), 'Loading…');
     expect(_value(tester, 'Command Count'), 'Loading…');
-    expect(find.widgetWithText(ListTile, 'Loading…'), findsNWidgets(6));
-    expect(
-      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Peers')).onTap,
-      isNull,
-    );
+    expect(find.widgetWithText(ListTile, 'Loading…'), findsNWidgets(3));
     expect(
       tester.widget<ListTile>(find.widgetWithText(ListTile, 'Transport')).onTap,
       isNull,
@@ -203,19 +195,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     pending.complete();
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Device public key'),
-      -200,
-      scrollable: find
-          .descendant(
-            of: find.byType(ListView),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-
     expect(_value(tester, 'Transport'), 'Disabled');
-    expect(_value(tester, 'Device public key'), application.actor);
     expect(_value(tester, 'Event Count'), '1');
     expect(_value(tester, 'Command Count'), '1');
   });
@@ -235,7 +215,7 @@ void main() {
     expect(find.textContaining('private settings data'), findsNothing);
     expect(
       find.widgetWithText(ListTile, 'Could not load settings'),
-      findsNWidgets(6),
+      findsNWidgets(3),
     );
     await tester.scrollUntilVisible(
       find.text('Reset database'),
@@ -301,26 +281,6 @@ void main() {
     expect(newKv.reads, 1);
   });
 
-  testWidgets('replacement application updates the displayed actor', (
-    tester,
-  ) async {
-    final system = await testSystem(syncEnabled: false);
-    final firstActor = PublicKey.staticValue(1).toString();
-    final secondActor = PublicKey.staticValue(2).toString();
-    await tester.pumpWidget(
-      _screen(system, _application(system, actor: firstActor)),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.pumpWidget(
-      _screen(system, _application(system, actor: secondActor)),
-    );
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Device public key'), secondActor);
-    expect(find.text(firstActor), findsNothing);
-  });
-
   testWidgets('long device and server values wrap on a narrow screen', (
     tester,
   ) async {
@@ -340,7 +300,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(_value(tester, 'Device public key'), actor);
     expect(_value(tester, 'Transport'), '$url @ notes');
     expect(tester.takeException(), isNull);
   });
@@ -370,74 +329,6 @@ void main() {
     expect(_value(tester, 'Transport'), 'ws://saved.test @ notes');
     expect((await peering.transport).proxyConfig().url, 'ws://saved.test');
     expect((await peering.transport).proxyConfig().group, 'notes');
-  });
-
-  testWidgets('Peers appears below the device key with its saved count', (
-    tester,
-  ) async {
-    final system = await testSystem(syncEnabled: false);
-    for (final value in [1, 2]) {
-      await system.peering.acceptPeer(PublicKey.staticValue(value));
-    }
-    await tester.pumpWidget(_screen(system, _application(system)));
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Peers'), '2');
-    final tiles = tester.widgetList<ListTile>(find.byType(ListTile)).toList();
-    expect((tiles[1].title as Text).data, 'Device public key');
-    expect((tiles[2].title as Text).data, 'Peers');
-    expect(tiles[2].subtitle, isA<Text>());
-  });
-
-  for (final remove in [false, true]) {
-    testWidgets('returning from Peers refreshes count after remove=$remove', (
-      tester,
-    ) async {
-      final system = await testSystem(syncEnabled: false);
-      final key = PublicKey.staticValue(42);
-      if (remove) {
-        await system.peering.acceptPeer(key);
-      }
-      await tester.pumpWidget(_screen(system, _application(system)));
-      await tester.pumpAndSettle();
-      final subtitle = find.descendant(
-        of: find.widgetWithText(ListTile, 'Peers'),
-        matching: find.text(remove ? '1' : '0'),
-      );
-      await tester.tap(subtitle);
-      await tester.pumpAndSettle();
-      expect(find.text('Peers'), findsOneWidget);
-      if (remove) {
-        await tester.tap(find.text('Remove'));
-      } else {
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Public key'),
-          key.toString(),
-        );
-        await tester.tap(find.text('Add'));
-      }
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Back'));
-      await tester.pumpAndSettle();
-
-      expect(_value(tester, 'Peers'), remove ? '0' : '1');
-    });
-  }
-
-  testWidgets('peer read failure leaves Peers unavailable with generic error', (
-    tester,
-  ) async {
-    final identities = _FailingIdentities();
-    final system = await testSystem(syncEnabled: false, peering: identities);
-    await tester.pumpWidget(_screen(system, _application(system)));
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Peers'), 'Could not load settings');
-    expect(
-      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Peers')).onTap,
-      isNull,
-    );
-    expect(find.textContaining('private data'), findsNothing);
   });
 
   for (final (eventPosition, commandPosition, events, commands) in [
@@ -565,12 +456,6 @@ class _ControlledPeering extends TestPeering {
     await read?.call();
     return super.transport;
   }
-}
-
-class _FailingIdentities extends TestPeering {
-  @override
-  Future<MembershipQuery> get membership async =>
-      throw Exception('private data');
 }
 
 class _ControlledEventStore extends MemoryEventStore {

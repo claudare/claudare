@@ -1,348 +1,258 @@
-import 'setup/setup_test_helpers.dart';
-
 import 'dart:async';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/peers_screen.dart';
 import 'package:peering/peering.dart';
+import 'package:sync/sync.dart';
+
+import 'setup/setup_test_helpers.dart';
 
 void main() {
-  testWidgets('adding a peer offers only a public key field', (
-    tester,
-  ) async {
-    await _show(tester, await TestPeering().ready());
+  testWidgets('shows device cards and pairing actions', (tester) async {
+    final peering = await TestPeering().ready();
+    final peer = PublicKey.staticValue(42);
+    await peering.acceptPeer(peer);
+    await _show(tester, peering);
 
-    expect(find.text('No peers'), findsOneWidget);
-    expect(_field(tester, 'Public key').controller!.text, '');
-    expect(find.byType(TextField), findsOneWidget);
-    expect(find.text('Save'), findsNothing);
-    expect(find.text('Edit'), findsNothing);
+    expect(find.text('Pair another device'), findsOneWidget);
+    expect(find.text('Pair to another device'), findsOneWidget);
+    expect(find.text('Test device'), findsOneWidget);
+    expect(find.text('this device'), findsOneWidget);
+    expect(find.text('disconnected'), findsOneWidget);
+    expect(find.text(peer.toString()), findsOneWidget);
   });
 
-  testWidgets('stored peers display read-only keys in store order', (
-    tester,
-  ) async {
-    final identities = await TestPeering().ready();
-    for (final value in [256, 2, 1]) {
-      await identities.acceptPeer(PublicKey.staticValue(value));
-    }
-    await _show(tester, identities);
-
-    final keys = tester
-        .widgetList<SelectableText>(find.byType(SelectableText))
-        .map((widget) => widget.data)
-        .toList();
-    expect(keys, [
-      for (final value in [256, 2, 1]) PublicKey.staticValue(value).toString(),
-    ]);
-    expect(find.text('Remove'), findsNWidgets(3));
-  });
-
-  testWidgets('adding a trimmed key persists immediately and clears input', (
-    tester,
-  ) async {
-    final identities = await TestPeering().ready();
-    final key = PublicKey.staticValue(42);
-    await _show(tester, identities);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Public key'),
-      ' ${key.toString()} ',
+  testWidgets('copies this device public key', (tester) async {
+    final peering = await TestPeering().ready();
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = call.arguments['text'] as String;
+        }
+        return null;
+      },
     );
-    await _tap(tester, 'Add');
-
-    expect(((await identities.membership).activePeers()), [key]);
-    expect(find.text(key.toString()), findsOneWidget);
-    expect(_field(tester, 'Public key').controller!.text, '');
-    expect(find.text('Peers'), findsOneWidget);
-    expect(find.text('No peers'), findsNothing);
-  });
-
-  for (final value in ['', '0-invalid', '1', '1' * 33]) {
-    testWidgets('invalid public key "$value" is rejected', (tester) async {
-      final identities = await TestPeering().ready();
-      await _show(tester, identities);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Public key'),
-        value,
-      );
-      await _tap(tester, 'Add');
-
-      expect(find.text('Enter a valid public key'), findsOneWidget);
-      expect((await identities.membership).activePeers(), isEmpty);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  testWidgets('duplicate peer is rejected without adding another identity', (
-    tester,
-  ) async {
-    final identities = await TestPeering().ready();
-    final key = PublicKey.staticValue(42);
-    await identities.acceptPeer(key);
-    await _show(tester, identities);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Public key'),
-      key.toString(),
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
     );
-    await _tap(tester, 'Add');
-
-    expect(find.text('Peer already exists'), findsOneWidget);
-    expect((await identities.membership).activePeers(), hasLength(1));
+    await _show(tester, peering);
+    await _tap(tester, 'Pair another device');
+    expect(find.text(peering.key.toString()), findsOneWidget);
+    await _tap(tester, 'Copy');
+    expect(copied, peering.key.toString());
   });
 
-  testWidgets('Remove immediately deletes only the selected peer', (
-    tester,
-  ) async {
-    final identities = await TestPeering().ready();
-    final key = PublicKey.staticValue(42);
-    final other = PublicKey.staticValue(43);
-    for (final peer in [key, other]) {
-      await identities.acceptPeer(peer);
-    }
-    await _show(tester, identities);
-    await tester.tap(_remove(key));
+  testWidgets('updates peer status as sessions change', (tester) async {
+    final peering = await TestPeering().ready();
+    final peer = PublicKey.staticValue(42);
+    await peering.acceptPeer(peer);
+    final coordinator = _FakeCoordinator();
+    addTearDown(coordinator.updates.close);
+    await tester.pumpWidget(
+      NoteSyncProvider(
+        coordinator: coordinator,
+        restartSync: () async {},
+        child: MaterialApp(home: DevicesScreen(peering: peering)),
+      ),
+    );
     await tester.pumpAndSettle();
-
-    expect(((await identities.membership).activePeers()), [other]);
-    expect((await identities.membership).ownPeer()!.actor, identities.key);
-    expect(find.text(key.toString()), findsNothing);
-    expect(find.text(other.toString()), findsOneWidget);
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('Peers'), findsOneWidget);
+    expect(find.text('disconnected'), findsOneWidget);
+    coordinator.updates.add(
+      SyncSnapshot(
+        connection: SyncConnectionState.connected,
+        activePeers: [peer.toString()],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('connected'), findsOneWidget);
+    coordinator.updates.add(
+      SyncSnapshot(connection: SyncConnectionState.connected),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('disconnected'), findsOneWidget);
   });
 
-  testWidgets('adding a peer preserves the local identity', (tester) async {
-    final identities = await TestPeering().ready();
-    await _show(tester, identities);
+  testWidgets('validates and adds a public key', (tester) async {
+    final peering = await TestPeering().ready();
+    final peer = PublicKey.staticValue(42);
+    await _show(tester, peering);
+    await _tap(tester, 'Pair to another device');
+    await _tap(tester, 'Add');
+    expect(find.text('Enter a valid public key'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Public key'),
-      PublicKey.staticValue(43).toString(),
+      ' $peer ',
     );
     await _tap(tester, 'Add');
-
-    expect((await identities.membership).ownPeer()!.actor, identities.key);
+    expect((await peering.membership).activePeers(), [peer]);
+    expect(find.text(peer.toString()), findsOneWidget);
+    await _tap(tester, 'Pair to another device');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Public key'),
+      peer.toString(),
+    );
+    await _tap(tester, 'Add');
+    expect(find.text('Peer already exists'), findsOneWidget);
   });
 
-  for (final removed in [false, true]) {
-    testWidgets('rejects adding a ${removed ? "removed" : "local"} device', (
+  for (final remote in [false, true]) {
+    testWidgets('renames ${remote ? 'remote' : 'local'} device', (
       tester,
     ) async {
       final peering = await TestPeering().ready();
-      final key = removed ? PublicKey.staticValue(22) : peering.key;
-      if (removed) {
-        await peering.acceptPeer(key);
-        await peering.removePeer(key);
-      }
+      final peer = PublicKey.staticValue(42);
+      if (remote) await peering.acceptPeer(peer);
       await _show(tester, peering);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Public key'),
-        key.toString(),
-      );
-      await _tap(tester, 'Add');
-      expect(find.text('Peer already exists'), findsOneWidget);
-      expect((await peering.membership).activePeers(), isEmpty);
-    });
-  }
-
-  testWidgets('removing the last peer displays empty state', (tester) async {
-    final identities = await TestPeering().ready();
-    final key = PublicKey.staticValue(42);
-    await identities.acceptPeer(key);
-    await _show(tester, identities);
-    await tester.tap(_remove(key));
-    await tester.pumpAndSettle();
-
-    expect(find.text('No peers'), findsOneWidget);
-    expect((await identities.membership).activePeers(), isEmpty);
-  });
-
-  testWidgets('pending reads disable mutation controls', (tester) async {
-    final pending = Completer<void>();
-    final identities = (await _controlled())..beforeRead = () => pending.future;
-    await _show(tester, identities);
-
-    expect(find.text('Loading…'), findsOneWidget);
-    expect(_field(tester, 'Public key').enabled, isFalse);
-    expect(
-      tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Add'))
-          .onPressed,
-      isNull,
-    );
-    pending.complete();
-    await tester.pumpAndSettle();
-    expect(find.text('No peers'), findsOneWidget);
-    expect(_field(tester, 'Public key').enabled, isTrue);
-  });
-
-  testWidgets('load failure shows generic error and permits retry', (
-    tester,
-  ) async {
-    final identities = (await _controlled())
-      ..beforeRead = () async => throw Exception('private data');
-    await _show(tester, identities);
-
-    expect(find.text('Could not load peers. Try again.'), findsOneWidget);
-    expect(find.textContaining('private data'), findsNothing);
-    expect(_field(tester, 'Public key').enabled, isFalse);
-    identities.beforeRead = null;
-    await _tap(tester, 'Retry');
-    expect(find.text('No peers'), findsOneWidget);
-    expect(_field(tester, 'Public key').enabled, isTrue);
-  });
-
-  for (final remove in [false, true]) {
-    testWidgets('pending mutation blocks repeated actions for remove=$remove', (
-      tester,
-    ) async {
-      final identities = (await _controlled());
-      final key = PublicKey.staticValue(42);
-      if (remove) await identities.acceptPeer(key);
-      final pending = Completer<void>();
-      identities.beforeWrite = () => pending.future;
-      await _show(tester, identities);
-      if (remove) {
-        await tester.tap(_remove(key));
-      } else {
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Public key'),
-          key.toString(),
-        );
-        await tester.tap(find.text('Add'));
-      }
-      await tester.pump();
-
-      expect(_field(tester, 'Public key').enabled, isFalse);
+      await tester.tap(find.byKey(ValueKey(remote ? peer : peering.key)));
+      await tester.pumpAndSettle();
+      expect(find.text('Actor ID'), findsOneWidget);
       expect(
         tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Add'))
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Save'))
             .onPressed,
         isNull,
       );
-      if (remove) {
-        expect(tester.widget<TextButton>(_remove(key)).onPressed, isNull);
-      }
-      pending.complete();
-      await tester.pumpAndSettle();
-      expect(
-        (await identities.membership).activePeers(),
-        hasLength(remove ? 0 : 1),
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Device name'),
+        '  ',
       );
-      expect(_field(tester, 'Public key').enabled, isTrue);
+      await _tap(tester, 'Save');
+      expect(find.text('Enter a device name'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Device name'),
+        'Renamed',
+      );
+      await _tap(tester, 'Save');
+      expect(find.text('Renamed'), findsOneWidget);
+      expect(
+        (await peering.membership).getPeer(remote ? peer : peering.key)!.name,
+        'Renamed',
+      );
     });
-
-    testWidgets(
-      'failed mutation preserves data and permits retry for remove=$remove',
-      (tester) async {
-        final identities = (await _controlled());
-        final key = PublicKey.staticValue(42);
-        if (remove) await identities.acceptPeer(key);
-        identities.beforeWrite = () async => throw Exception('private data');
-        await _show(tester, identities);
-        if (remove) {
-          await tester.tap(_remove(key));
-          await tester.pumpAndSettle();
-        } else {
-          await tester.enterText(
-            find.widgetWithText(TextField, 'Public key'),
-            key.toString(),
-          );
-          await _tap(tester, 'Add');
-        }
-
-        expect(
-          find.text(
-            remove
-                ? 'Could not remove peer. Try again.'
-                : 'Could not add peer. Try again.',
-          ),
-          findsOneWidget,
-        );
-        expect(find.textContaining('private data'), findsNothing);
-        expect(
-          (await identities.membership).activePeers(),
-          hasLength(remove ? 1 : 0),
-        );
-        if (!remove) {
-          expect(_field(tester, 'Public key').controller!.text, key.toString());
-        }
-        identities.beforeWrite = null;
-        if (remove) {
-          await tester.tap(_remove(key));
-          await tester.pumpAndSettle();
-        } else {
-          await _tap(tester, 'Add');
-        }
-        expect(
-          (await identities.membership).activePeers(),
-          hasLength(remove ? 0 : 1),
-        );
-      },
-    );
   }
+
+  testWidgets('removal requires confirmation and refreshes devices', (
+    tester,
+  ) async {
+    final peering = await TestPeering().ready();
+    final peer = PublicKey.staticValue(42);
+    await peering.acceptPeer(peer);
+    await _show(tester, peering);
+    await tester.tap(find.byKey(ValueKey(peer)));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Remove device');
+    expect(find.textContaining('irreversible'), findsOneWidget);
+    expect(find.textContaining('existing connection'), findsOneWidget);
+    await _tap(tester, 'Cancel');
+    expect((await peering.membership).activePeers(), [peer]);
+    await _tap(tester, 'Remove device');
+    await _tap(tester, 'Remove');
+    expect((await peering.membership).activePeers(), isEmpty);
+    expect(find.text(peer.toString()), findsNothing);
+  });
+
+  testWidgets('membership failure permits retry', (tester) async {
+    final peering = _ControlledPeering();
+    await peering.ready();
+    peering.failRead = true;
+    await _show(tester, peering);
+    expect(find.text('Could not load devices. Try again.'), findsOneWidget);
+    peering.failRead = false;
+    await _tap(tester, 'Retry');
+    expect(find.text('Test device'), findsOneWidget);
+  });
+
+  testWidgets('save failure preserves edited name and permits retry', (
+    tester,
+  ) async {
+    final peering = _ControlledPeering();
+    await peering.ready();
+    await _show(tester, peering);
+    await _tap(tester, 'Test device');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Device name'),
+      'New name',
+    );
+    peering.failWrite = true;
+    await _tap(tester, 'Save');
+    expect(find.text('Could not save device. Try again.'), findsOneWidget);
+    expect(find.text('New name'), findsOneWidget);
+    peering.failWrite = false;
+    await _tap(tester, 'Save');
+    expect((await peering.membership).ownPeer()!.name, 'New name');
+  });
+
+  testWidgets('removal failure keeps device and permits retry', (tester) async {
+    final peering = _ControlledPeering();
+    await peering.ready();
+    final peer = PublicKey.staticValue(42);
+    await peering.acceptPeer(peer);
+    await _show(tester, peering);
+    await tester.tap(find.byKey(ValueKey(peer)));
+    await tester.pumpAndSettle();
+    peering.failWrite = true;
+    await _tap(tester, 'Remove device');
+    await _tap(tester, 'Remove');
+    expect(find.text('Could not remove device. Try again.'), findsOneWidget);
+    expect((await peering.membership).activePeers(), [peer]);
+    peering.failWrite = false;
+    await _tap(tester, 'Remove device');
+    await _tap(tester, 'Remove');
+    expect((await peering.membership).activePeers(), isEmpty);
+  });
 }
 
-Future<void> _show(WidgetTester tester, Peering identities) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: TextButton(
-            onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => PeersScreen(peering: identities),
-              ),
-            ),
-            child: const Text('Open'),
-          ),
-        ),
-      ),
-    ),
-  );
-  await _tap(tester, 'Open');
+Future<void> _show(WidgetTester tester, Peering peering) async {
+  await tester.pumpWidget(MaterialApp(home: DevicesScreen(peering: peering)));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _tap(WidgetTester tester, String label) async {
+  await tester.pump();
   await tester.ensureVisible(find.text(label));
   await tester.tap(find.text(label));
   await tester.pumpAndSettle();
 }
 
-TextField _field(WidgetTester tester, String label) =>
-    tester.widget<TextField>(find.widgetWithText(TextField, label));
-
-Finder _remove(PublicKey key) => find.descendant(
-  of: find.byKey(ValueKey(key)),
-  matching: find.widgetWithText(TextButton, 'Remove'),
-);
-
-Future<_ControlledIdentities> _controlled() async {
-  final peering = _ControlledIdentities();
-  await peering.ready();
-  return peering;
-}
-
-class _ControlledIdentities extends TestPeering {
-  Future<void> Function()? beforeRead;
-  Future<void> Function()? beforeWrite;
+class _ControlledPeering extends TestPeering {
+  bool failRead = false;
+  bool failWrite = false;
 
   @override
   Future<MembershipQuery> get membership async {
-    await beforeRead?.call();
+    if (failRead) throw Exception('private data');
     return super.membership;
   }
 
   @override
-  Future<void> acceptPeer(PublicKey identity) async {
-    await beforeWrite?.call();
-    await super.acceptPeer(identity);
+  Future<void> renamePeer(PublicKey actor, String name) async {
+    if (failWrite) throw Exception('private data');
+    await super.renamePeer(actor, name);
   }
 
   @override
-  Future<void> removePeer(PublicKey key) async {
-    await beforeWrite?.call();
-    await super.removePeer(key);
+  Future<void> removePeer(PublicKey actor) async {
+    if (failWrite) throw Exception('private data');
+    await super.removePeer(actor);
   }
+}
+
+class _FakeCoordinator extends Fake implements SyncCoordinator {
+  final updates = StreamController<SyncSnapshot>.broadcast();
+
+  @override
+  SyncSnapshot get snapshot =>
+      SyncSnapshot(connection: SyncConnectionState.idle);
+
+  @override
+  Stream<SyncSnapshot> get changes => updates.stream;
 }

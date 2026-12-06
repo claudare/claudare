@@ -4,29 +4,24 @@ import 'package:flutter/material.dart';
 import 'package:peering/peering.dart';
 import 'package:notes/application/app_version.dart';
 import 'package:notes/application/note_bootstrap_provider.dart';
-import 'package:notes_app/notes_app.dart';
-import 'package:notes/application/notes_app_provider.dart';
 import 'package:notes/application/note_system.dart';
 import 'package:notes/application/note_system_provider.dart';
 import 'package:notes/screens/confirm_database_reset.dart';
-import 'package:notes/screens/settings/peers_screen.dart';
 import 'package:notes/screens/settings/replication_screen.dart';
 import 'package:notes/screens/settings/transport_settings_screen.dart';
 import 'package:support_directory/support_directory.dart';
 
-/// Displays device identity, sync settings, diagnostics, and database controls.
+/// Displays sync settings, diagnostics, and database controls.
 class SystemSettingsScreen extends StatelessWidget {
   const SystemSettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final application = NotesAppProvider.of(context);
     final system = NoteSystemProvider.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('System')),
       body: _SettingsBody(
-        key: ValueKey((system, application)),
-        application: application,
+        key: ValueKey(system),
         system: system,
         supportDirectory: NoteBootstrapProvider.of(context).supportDirectory,
       ),
@@ -35,13 +30,11 @@ class SystemSettingsScreen extends StatelessWidget {
 }
 
 class _SettingsBody extends StatefulWidget {
-  final NotesApp application;
   final NoteSystem system;
   final SupportDirectory supportDirectory;
 
   const _SettingsBody({
     super.key,
-    required this.application,
     required this.system,
     required this.supportDirectory,
   });
@@ -57,8 +50,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
   Future<String> _loadSupportPath() async =>
       (await widget.supportDirectory.getDirectory()).path;
 
-  Future<_SettingsData> _load() =>
-      _SettingsData.load(widget.application, widget.system);
+  Future<_SettingsData> _load() => _SettingsData.load(widget.system);
 
   @override
   void didUpdateWidget(_SettingsBody oldWidget) {
@@ -85,19 +77,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
     }
   }
 
-  Future<void> _openPeers() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (context) => PeersScreen(peering: widget.system.peering),
-      ),
-    );
-    if (mounted) {
-      setState(() {
-        _data = _load();
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) => FutureBuilder<_SettingsData>(
     future: _data,
@@ -113,26 +92,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
       final data = snapshot.data;
       return ListView(
         children: [
-          ListTile(
-            title: const Text('Device name'),
-            subtitle: Text(display(data?.name)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.key),
-            title: const Text('Device public key'),
-            subtitle: SelectableText(display(data?.actor)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.group),
-            title: const Text('Peers'),
-            subtitle: Text(display(data?.peerCount.toString())),
-            onTap:
-                snapshot.connectionState == ConnectionState.done &&
-                    !snapshot.hasError &&
-                    data != null
-                ? _openPeers
-                : null,
-          ),
           ListTile(
             leading: const Icon(Icons.dns),
             title: const Text('Transport'),
@@ -203,36 +162,23 @@ class _SettingsBodyState extends State<_SettingsBody> {
 }
 
 class _SettingsData {
-  final String name;
-  final String actor;
-  final int peerCount;
   final int eventCount;
   final int commandCount;
   final ProxyTransportConfig config;
 
   const _SettingsData({
-    required this.name,
-    required this.actor,
-    required this.peerCount,
     required this.eventCount,
     required this.commandCount,
     required this.config,
   });
 
-  static Future<_SettingsData> load(
-    NotesApp application,
-    NoteSystem system,
-  ) async {
-    final (transport, members, storeState) = await (
+  static Future<_SettingsData> load(NoteSystem system) async {
+    final (transport, storeState) = await (
       system.peering.transport,
-      system.peering.membership,
       system.eventStore.getState(),
     ).wait;
     final config = transport.proxyConfig();
     return _SettingsData(
-      actor: application.actor,
-      name: members.ownPeer()!.name,
-      peerCount: members.activePeers().length,
       eventCount: storeState.lastEventLogPosition + 1,
       commandCount: storeState.lastCommandLogPosition + 1,
       config: config,
