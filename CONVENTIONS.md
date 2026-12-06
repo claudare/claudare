@@ -18,8 +18,8 @@ defines the architecture or APIs of shared packages.
 - Treat in-memory implementations as behavioral references. Database backed
   implementations must match them. Use table-driven tests with multiple
   backends.
-- Prefer one class per file. Related interfaces or cohesive domain types may
-  share a file. Use nested implementation folders only when they clarify
+- Prefer one class per file. But related interfaces or cohesive domain types
+  should share a file. Use nested implementation folders only when they clarify
   ownership.
 - Put invariant enforcement and exception translation in the public owner of the
   operation. Keep raw persistence adapters free of ID and clock allocation.
