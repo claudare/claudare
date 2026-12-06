@@ -9,6 +9,7 @@ import 'package:isolate_sqlite/isolate_sqlite.dart';
 import 'package:kv/kv.dart';
 import 'package:notes/application/note_bootstrap.dart';
 import 'package:notes/application/note_system.dart';
+import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
 import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';

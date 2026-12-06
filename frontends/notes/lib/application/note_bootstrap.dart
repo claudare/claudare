@@ -7,6 +7,7 @@ import 'package:isolate_sqlite/isolate_sqlite.dart';
 import 'package:kv/kv.dart';
 import 'package:fts/fts.dart';
 import 'package:notes_app/notes_app.dart';
+import 'package:peering/peering.dart';
 import 'package:notes/application/note_system.dart';
 import 'package:sync/sync.dart';
 import 'package:time_provider/time_provider.dart';

@@ -2,9 +2,7 @@ import 'dart:convert';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
-import 'package:sync/src/peering/events.dart';
-import 'package:sync/src/peering/peering.dart';
-import 'package:sync/src/peering/state.dart';
+import 'package:peering/peering.dart';
 import 'package:test/test.dart';
 
 void main() {

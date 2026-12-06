@@ -1,10 +1,12 @@
 import 'package:claudare_crypto/crypto.dart';
-import 'package:sync/sync.dart';
+import 'package:peering/peering.dart';
 import 'package:test/test.dart';
+
+import 'identity_store_test_helper.dart';
 
 void main() {
   test('memory helper returns a migrated store', () async {
-    final store = await SyncTestHelper.createMemoryActorIdentityStore();
+    final store = await ActorIdentityStoreTestHelper.createMemoryStore();
     addTearDown(store.close);
 
     expect(await store.getLocal(), isNull);
@@ -12,9 +14,9 @@ void main() {
   });
 
   test('memory helper creates independent databases', () async {
-    final first = await SyncTestHelper.createMemoryActorIdentityStore();
+    final first = await ActorIdentityStoreTestHelper.createMemoryStore();
     addTearDown(first.close);
-    final second = await SyncTestHelper.createMemoryActorIdentityStore();
+    final second = await ActorIdentityStoreTestHelper.createMemoryStore();
     addTearDown(second.close);
     await first.setLocal(
       LocalActorIdentity(publicKey: PublicKey.staticValue(1)),
@@ -24,7 +26,7 @@ void main() {
   });
 
   test('closing a helper store closes its database', () async {
-    final store = await SyncTestHelper.createMemoryActorIdentityStore();
+    final store = await ActorIdentityStoreTestHelper.createMemoryStore();
 
     await store.close();
 

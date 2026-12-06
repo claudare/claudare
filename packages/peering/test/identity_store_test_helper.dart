@@ -1,11 +1,10 @@
 import 'package:isolate_sqlite/isolate_sqlite.dart';
-import 'package:sync/src/actor/sqlite_actor_identity_store.dart';
+import 'package:peering/peering.dart';
 
-/// Creates SQLite stores for tests.
-abstract final class SyncTestHelper {
+/// Creates SQLite identity stores for tests.
+abstract final class ActorIdentityStoreTestHelper {
   /// Opens and migrates an in-memory store. The caller must close the store.
-  static Future<SqliteActorIdentityStore>
-  createMemoryActorIdentityStore() async {
+  static Future<SqliteActorIdentityStore> createMemoryStore() async {
     final database = IsolateSqlite();
     await database.openInMemory();
     try {

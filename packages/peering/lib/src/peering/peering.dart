@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
-import 'package:sync/src/peering/events.dart';
-import 'package:sync/src/peering/state.dart';
+
+import 'events.dart';
+import 'state.dart';
 
 class Peering {
   late final Ess<PeeringEvent, PeeringState> _ess;

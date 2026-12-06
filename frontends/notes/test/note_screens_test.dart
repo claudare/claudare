@@ -15,7 +15,7 @@ import 'package:notes/screens/note/note_screen.dart';
 import 'package:notes/screens/settings/settings_screen.dart';
 
 import 'package:kv/kv.dart';
-import 'package:sync/sync.dart';
+import 'package:peering/peering.dart';
 import 'package:time_provider/time_provider.dart';
 
 import 'setup/setup_test_helpers.dart';

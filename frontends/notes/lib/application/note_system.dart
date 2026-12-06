@@ -1,6 +1,6 @@
 import 'package:cqrs/cqrs.dart';
 import 'package:kv/kv.dart';
-import 'package:sync/sync.dart';
+import 'package:peering/peering.dart';
 
 /// Notes, settings, and actor identities stored in one database.
 class NoteSystem {

@@ -8,16 +8,17 @@ consumes that core. Neither defines shared package APIs.
 
 Important workspace packages are listed below.
 
-| Package            | Ownership                                                    |
-| ------------------ | ------------------------------------------------------------ |
-| `cqrs`             | Commands, events, blob storage, projections, and runtime     |
-| `crdt`             | Text CRDT, editor binding, and timestamp-based value helpers |
-| `sync`             | Actor identities, command replication, and blob replication  |
-| `transport`        | Peer discovery, channels, and protocol multiplexing          |
-| `id_generator`     | ID generation                                                |
-| `time_provider`    | System and deterministic clocks                              |
-| `claudare_logging` | Explicit logging contracts and implementations               |
-| `isolate_sqlite`   | SQLite library                                               |
+| Package | Ownership |
+| --- | --- |
+| `cqrs` | Commands, events, blobs, projections, and runtime |
+| `crdt` | Text CRDT, editor binding, and timestamp helpers |
+| `peering` | Actor identities, pairing, and peer membership |
+| `sync` | Command and blob replication |
+| `transport` | Peer discovery, channels, and protocol multiplexing |
+| `id_generator` | ID generation |
+| `time_provider` | System and deterministic clocks |
+| `claudare_logging` | Explicit logging contracts and implementations |
+| `isolate_sqlite` | SQLite library |
 
 Shared packages do not depend on applications. Consumers use public package
 entrypoints. Coding rules are in [CONVENTIONS.md](../CONVENTIONS.md).

@@ -13,7 +13,7 @@ dependencies:
   cqrs: ^1.0.0
   ess: ^1.0.0
   id_generator: ^1.0.0
-  isolate_sqlite: ^0.3.1
+  peering: ^1.0.0
   stream_channel: ^2.1.4
   time_provider: ^1.0.0
   transport: ^1.0.0

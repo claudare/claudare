@@ -21,7 +21,7 @@ import 'package:notes/screens/settings/settings_screen.dart';
 import 'package:notes/screens/settings/system_settings_screen.dart';
 import 'package:time_provider/time_provider.dart';
 
-import 'package:sync/sync.dart';
+import 'package:peering/peering.dart';
 
 import 'setup/setup_test_helpers.dart';
 

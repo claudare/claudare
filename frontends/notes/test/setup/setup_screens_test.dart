@@ -4,7 +4,7 @@ import 'package:claudare_crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kv/kv.dart';
-import 'package:sync/sync.dart';
+import 'package:peering/peering.dart';
 import 'package:notes/application/note_system.dart';
 import 'package:notes/screens/setup/actor_setup.dart';
 import 'package:notes/screens/setup/sync_setup.dart';

@@ -17,7 +17,7 @@ import 'package:notes/screens/setup/actor_setup.dart';
 import 'package:notes/screens/setup/sync_setup.dart';
 import 'package:support_directory/support_directory.dart';
 import 'package:time_provider/time_provider.dart';
-import 'package:sync/sync.dart';
+import 'package:peering/peering.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
