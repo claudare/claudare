@@ -26,14 +26,16 @@ class PeerData {
 /// Keeps the string written by the greatest full event version.
 class _LwwString {
   Dvv _version = Dvv.zero();
-  String? value;
+  String? _value;
 
-  _LwwString(this.value);
+  _LwwString(this._value);
+
+  String? get value => _value;
 
   void assign(String? candidate, Dvv dep, EventId id) {
     final version = dep.clone()..setSequence(id.actor, id.sequence);
     if (version.compareTo(_version) > 0) {
-      value = candidate;
+      _value = candidate;
       _version = version;
     }
   }
