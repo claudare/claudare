@@ -4,7 +4,7 @@ import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
 import 'package:test/test.dart';
 
-class _Codec implements Codec<String> {
+class _Codec implements EventCodec<String> {
   @override
   String decode(Uint8List bytes) => String.fromCharCodes(bytes);
 

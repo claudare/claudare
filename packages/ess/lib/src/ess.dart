@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
+
 import 'package:claudare_crypto/crypto.dart';
 import 'package:mutex/mutex.dart';
+
 import 'dvv.dart';
 import 'event.dart';
 import 'event_id.dart';
@@ -41,7 +43,7 @@ abstract interface class ReplicationEss {
 
 class Ess<T> implements LocalEss<T>, ReplicationEss {
   final EventLog _store;
-  final Codec<T> _codec;
+  final EventCodec<T> _codec;
   final StateFactory<T> _factory;
   final PublicKey _actor;
   final ReadWriteMutex _mutex = ReadWriteMutex();

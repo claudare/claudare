@@ -1,8 +1,9 @@
 import 'dart:typed_data';
+
 import 'dvv.dart';
 import 'event_id.dart';
 
-abstract interface class Codec<T> {
+abstract interface class EventCodec<T> {
   T decode(Uint8List bytes);
   Uint8List encode(T event);
 }
