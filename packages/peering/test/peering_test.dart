@@ -17,7 +17,7 @@ void main() {
   Future<Peering> openPeering(EventLog eventLog, PublicKey actor) async {
     final peering = Peering(
       eventLog: eventLog,
-      identityStore: MemoryIdentityStore(LocalIdentity(publicKey: actor)),
+      identityStore: MemoryIdentityStore(StaticKeyPair(publicKey: actor)),
     );
     await peering.init();
     return peering;
