@@ -83,25 +83,39 @@ void main() {
     expect(query.allPeers().single.removed, isTrue);
   });
 
-  test('a known duplicate leaves the log position unchanged', () async {
+  test('a causally later add updates the name', () async {
     await a.addPeer(peer('phone'));
-    await expectLater(a.addPeer(peer('other')), throwsException);
-    expect(a.replication().currentDvv, Dvv({first: 1}));
+    await a.addPeer(peer('other'));
+    expect((await a.query).allPeers().single.name, 'other');
   });
 
-  test('a removed peer cannot be added again', () async {
+  test('adding a removed peer preserves its removal', () async {
     await a.addPeer(peer('phone'));
     await a.removePeer(key);
-    await expectLater(a.addPeer(peer('other')), throwsException);
-    expect(a.replication().currentDvv, Dvv({first: 2}));
+    await a.addPeer(peer('other'));
+    final stored = (await a.query).allPeers().single;
+    expect(stored.name, 'other');
+    expect(stored.removed, isTrue);
   });
 
-  test('a second creation from another writer is rejected', () async {
+  test('concurrent adds converge on the same name', () async {
     await a.addPeer(peer('first'));
     await b.addPeer(peer('second'));
-    await expectLater(replicate(b, a), throwsException);
+    await replicate(b, a);
+    await replicate(a, b);
     expect((await a.query).allPeers().single.name, 'first');
-    expect(a.replication().currentDvv, Dvv({first: 1}));
+    expect((await b.query).allPeers().single.name, 'first');
+  });
+
+  test('concurrent renames converge on the same name', () async {
+    await a.addPeer(peer('phone'));
+    await replicate(a, b);
+    await a.renamePeer(key, 'first');
+    await b.renamePeer(key, 'second');
+    await replicate(a, b);
+    await replicate(b, a);
+    expect((await a.query).allPeers().single.name, 'first');
+    expect((await b.query).allPeers().single.name, 'first');
   });
 
   test('replicated removal of a missing peer is rejected', () async {

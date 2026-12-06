@@ -11,8 +11,27 @@ class PeerData {
   new({required this.actor, this.name = '', this.removed = false});
 }
 
+/// Keeps the string written by the greatest full event version.
+class _LwwString {
+  Dvv _version = Dvv.zero();
+  String value = '';
+
+  void assign(String candidate, Dvv dep, EventId id) {
+    final version = dep.clone()..setSequence(id.actor, id.sequence);
+    if (version.compareTo(_version) > 0) {
+      value = candidate;
+      _version = version;
+    }
+  }
+}
+
+class _PeerState {
+  final name = _LwwString();
+  bool removed = false;
+}
+
 class PeeringState implements State<PeeringEvent> {
-  final _peers = <PublicKey, PeerData>{};
+  final _peers = <PublicKey, _PeerState>{};
 
   @override
   void apply(EventEnvelope<PeeringEvent> envelope) {
@@ -20,30 +39,34 @@ class PeeringState implements State<PeeringEvent> {
     final peer = _peers[actor];
     switch (envelope.event) {
       case PeerAdded(:final name):
-        // TODO: Resolve concurrent creations of the same peer.
-        if (peer != null) throw Exception('peer already added');
-        _peers[actor] = PeerData(actor: actor, name: name);
+        final entry = _peers.putIfAbsent(actor, _PeerState.new);
+        entry.name.assign(name, envelope.dep, envelope.id);
       case PeerRenamed(:final newName):
         if (peer == null) throw Exception('peer missing');
-        // TODO: Apply only the latest rename.
-        _peers[actor] = PeerData(
-          actor: actor,
-          name: newName,
-          removed: peer.removed,
-        );
+        peer.name.assign(newName, envelope.dep, envelope.id);
       case PeerRemoved():
         if (peer == null) throw Exception('peer missing');
-        _peers[actor] = PeerData(actor: actor, name: peer.name, removed: true);
+        peer.removed = true;
     }
   }
 
-  PeeringQuery get query => PeeringQuery._(List.unmodifiable(_peers.values));
+  PeeringQuery get query => PeeringQuery._(
+    List.unmodifiable([
+      for (final entry in _peers.entries)
+        PeerData(
+          actor: entry.key,
+          name: entry.value.name.value,
+          removed: entry.value.removed,
+        ),
+    ]),
+  );
 }
 
 class PeeringQuery {
   final List<PeerData> _peers;
 
   new _(this._peers);
+
   List<PeerData> allPeers() {
     return _peers;
   }
