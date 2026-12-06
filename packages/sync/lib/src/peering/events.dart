@@ -9,9 +9,6 @@ class PeeringEventCodec implements EventCodec<PeeringEvent> {
   PeeringEvent decode(Uint8List bytes) {
     final json = jsonDecode(utf8.decode(bytes));
     if (json case {'actor': final String key}) {
-      if (key.length > 44) {
-        throw const FormatException('Invalid peer key');
-      }
       final PublicKey actor;
       try {
         actor = PublicKey.fromString(key);
