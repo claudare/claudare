@@ -1,14 +1,54 @@
+import 'dart:typed_data';
+
 import 'package:claudare_crypto/crypto.dart';
+import 'package:common/common.dart';
 
 import 'event_id.dart';
 
 /// Dotted Version Vector
-class Dvv {
+class Dvv implements Comparable<Dvv> {
   final Map<PublicKey, int> value;
 
   const new(this.value);
 
   new zero() : this({});
+
+  /// Decodes a vector from the UTF-8 JSON produced by [toBytes].
+  factory Dvv.fromBytes(Uint8List bytes) {
+    final sequences = JsonConverter.decode<Map<String, dynamic>>(bytes);
+    return Dvv({
+      for (final entry in sequences.entries)
+        PublicKey.fromString(entry.key): entry.value as int,
+    });
+  }
+
+  /// Encodes actor keys and their sequences as a UTF-8 JSON object.
+  Uint8List toBytes() => JsonConverter.encode({
+    for (final entry in value.entries) entry.key.toString(): entry.value,
+  });
+
+  /// Compares sequences in actor-key order, treating absent actors as zero.
+  /// Use [doesDominate] to check causal dominance.
+  @override
+  int compareTo(Dvv other) {
+    final actors = {...value.keys, ...other.value.keys}.toList()..sort();
+    for (final actor in actors) {
+      final order = getSequence(actor).compareTo(other.getSequence(actor));
+      if (order != 0) return order;
+    }
+    return 0;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) || other is Dvv && compareTo(other) == 0;
+
+  @override
+  int get hashCode => Object.hashAllUnordered(
+    value.entries
+        .where((e) => e.value != 0)
+        .map((e) => Object.hash(e.key, e.value)),
+  );
 
   bool doesDominate(Dvv other) {
     return other.value.entries.every(

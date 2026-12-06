@@ -18,6 +18,7 @@ class ChangeNotification {
 /// Persists ESS events in position order.
 abstract interface class EventLog {
   /// Appends at the next position, starting at zero.
+  /// Each sequence must be positive and unique for its actor.
   Future<void> save(StoredEvent event);
 
   /// Reads events in ascending position order, strictly after [cursor].
