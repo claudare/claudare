@@ -23,6 +23,10 @@ class Dvv {
     return value[actor]!;
   }
 
+  void setSequence(PublicKey actor, int newValue) {
+    value[actor] = newValue;
+  }
+
   bool canApply(EventId id, Dvv other) {
     final sequence = getSequence(id.actor);
     if (id.sequence != sequence + 1) {

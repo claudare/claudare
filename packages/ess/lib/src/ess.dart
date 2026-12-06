@@ -133,7 +133,7 @@ class Ess<T> implements LocalEss<T>, ReplicationEss {
 
   void _advance(StoredEvent event) {
     _position = event.position;
-    _dvv.value[event.id.actor] = event.id.sequence;
+    _dvv.setSequence(event.id.actor, event.id.sequence);
   }
 
   @override
@@ -148,7 +148,7 @@ class Ess<T> implements LocalEss<T>, ReplicationEss {
         for (final candidate in candidates) {
           if (peerDvv.canApply(candidate.id, candidate.dep)) {
             batch.add(candidate);
-            peerDvv.value[candidate.id.actor] = candidate.id.sequence;
+            peerDvv.setSequence(candidate.id.actor, candidate.id.sequence);
           }
         }
         return batch;
