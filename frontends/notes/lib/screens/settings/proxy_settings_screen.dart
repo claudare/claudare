@@ -26,8 +26,11 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
   late final _url = TextEditingController(text: widget.config.url);
   late final _group = TextEditingController(text: widget.config.group);
   late bool _enabled = widget.config.isDefined;
+  late String _savedUrl = widget.config.url;
+  late String _savedGroup = widget.config.group;
   bool _saving = false;
   bool _testing = false;
+  bool _restartFailed = false;
   bool _validate = false;
   bool? _testResult;
   String? _saveError;
@@ -45,12 +48,14 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
 
   bool get _groupSet => _group.text.trim().isNotEmpty;
   bool get _configured => _serverUri != null && _groupSet;
+  bool get _changed =>
+      _url.text.trim() != _savedUrl || _group.text != _savedGroup;
 
   void _inputChanged(String _) {
     setState(() {
       _revision++;
       _testResult = null;
-      _saveError = null;
+      if (!_restartFailed) _saveError = null;
     });
   }
 
@@ -73,6 +78,8 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
       if (!mounted) return;
       setState(() {
         _enabled = config.isDefined;
+        _savedUrl = config.url;
+        _savedGroup = config.group;
         if (disable) {
           _url.clear();
           _group.clear();
@@ -89,12 +96,26 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
       }
       return;
     }
+    await _restart(sync);
+  }
+
+  Future<void> _retryRestart() async {
+    if (_saving || _testing) return;
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    await _restart(NoteSyncProvider.of(context));
+  }
+
+  Future<void> _restart(NoteSyncProvider sync) async {
     try {
       await sync.restartSync();
     } on Exception {
       if (mounted) {
         setState(() {
           _saving = false;
+          _restartFailed = true;
           _saveError =
               'Settings saved, but replication could not be restarted. '
               'Try again.';
@@ -103,7 +124,11 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
       return;
     }
     if (!mounted) return;
-    setState(() => _saving = false);
+    setState(() {
+      _saving = false;
+      _restartFailed = false;
+      _saveError = null;
+    });
   }
 
   Future<void> _testConnection() async {
@@ -133,6 +158,29 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
     });
   }
 
+  Future<void> _confirmDisable() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Disable proxy transport?'),
+        content: const Text(
+          'Disabling the transport may disable it on other devices.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Disable'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _save(disable: true);
+  }
+
   @override
   void dispose() {
     _url.dispose();
@@ -144,17 +192,18 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: Scaffold(
-      appBar: AppBar(title: const Text('Proxy Settings')),
+      appBar: AppBar(
+        title: const Text('Proxy Settings'),
+        actions: [
+          TextButton(
+            onPressed: _saving || _testing || !_changed ? null : _save,
+            child: Text(_saving ? 'Saving…' : 'Save'),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          if (_enabled)
-            TextButton(
-              onPressed: _saving || _testing
-                  ? null
-                  : () => _save(disable: true),
-              child: const Text('Disable proxy transport'),
-            ),
           TextField(
             controller: _url,
             enabled: !_saving,
@@ -184,28 +233,38 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
             ),
           ),
           if (_saveError != null) Text(_saveError!),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _saving || _testing ? null : _save,
-            child: Text(_saving ? 'Saving…' : 'Save'),
-          ),
+          if (_restartFailed)
+            TextButton(
+              onPressed: _saving || _testing ? null : _retryRestart,
+              child: const Text('Retry restart'),
+            ),
           const SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: !_saving && !_testing && _configured
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.network_check),
+            title: Text(_testing ? 'Testing…' : 'Test connection'),
+            subtitle: _testResult == null
+                ? null
+                : Text(
+                    _testResult!
+                        ? 'Connection successful'
+                        : 'Connection failed',
+                  ),
+            onTap: !_saving && !_testing && _configured
                 ? _testConnection
                 : null,
-            style: _testResult == null
-                ? null
-                : OutlinedButton.styleFrom(
-                    foregroundColor: _testResult! ? Colors.green : Colors.red,
-                    side: BorderSide(
-                      color: _testResult! ? Colors.green : Colors.red,
-                    ),
-                  ),
-            child: Text(_testing ? 'Testing…' : 'Test connection'),
           ),
-          if (_testResult != null)
-            Text(_testResult! ? 'Connection successful' : 'Connection failed'),
+          if (_enabled) ...[
+            const SizedBox(height: 24),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              textColor: Theme.of(context).colorScheme.error,
+              iconColor: Theme.of(context).colorScheme.error,
+              leading: const Icon(Icons.link_off),
+              title: const Text('Disable proxy transport'),
+              onTap: _saving || _testing ? null : _confirmDisable,
+            ),
+          ],
           const SizedBox(height: 24),
           Builder(
             builder: (context) {

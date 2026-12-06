@@ -46,6 +46,7 @@ void main() {
         find.widgetWithText(TextField, 'Group'),
         'changed',
       );
+      await tester.pump();
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(previous.snapshot.connection, SyncConnectionState.closed);
@@ -85,7 +86,10 @@ void main() {
       await tester.tap(find.text('Proxy'));
       await tester.pumpAndSettle();
       if (initiallyEnabled) {
+        await tester.ensureVisible(find.text('Disable proxy transport'));
         await tester.tap(find.text('Disable proxy transport'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Disable'));
       } else {
         await tester.enterText(
           find.widgetWithText(TextField, 'Server URL'),
@@ -95,6 +99,7 @@ void main() {
           find.widgetWithText(TextField, 'Group'),
           'notes',
         );
+        await tester.pump();
         await tester.tap(find.text('Save'));
       }
       await tester.pumpAndSettle();

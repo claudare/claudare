@@ -156,7 +156,10 @@ void main() {
     expect(find.text('Disconnected'), findsOneWidget);
     await tester.tap(find.text('Proxy'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Disable proxy transport'));
     await tester.tap(find.text('Disable proxy transport'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disable'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();

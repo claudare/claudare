@@ -63,7 +63,7 @@ void main() {
         await tester.tap(find.text(preset));
         await tester.pump();
         expect(find.textContaining('Connection '), findsNothing);
-        expect(_button(tester, 'Test connection').style, isNull);
+        expect(_testTile(tester).subtitle, isNull);
       });
     }
 
@@ -84,13 +84,14 @@ void main() {
       pending.complete(true);
       await tester.pumpAndSettle();
       expect(find.textContaining('Connection '), findsNothing);
-      expect(_button(tester, 'Test connection').style, isNull);
+      expect(_testTile(tester).subtitle, isNull);
     });
 
     testWidgets('$preset clears settings save error', (tester) async {
       final peering = (await _controlled())
         ..beforeWrite = () async => throw Exception('save failed');
       await _show(tester, peering);
+      await _edit(tester, url: 'ws://changed.test', group: 'notes');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(
@@ -123,6 +124,11 @@ void main() {
         restarts++;
       },
     );
+    expect(_button(tester, 'Save').onPressed, isNull);
+    await _edit(tester, url: 'ws://changed.test', group: 'old');
+    expect(_button(tester, 'Save').onPressed, isNotNull);
+    await _edit(tester, url: 'ws://before.test', group: 'old');
+    expect(_button(tester, 'Save').onPressed, isNull);
     await _edit(tester, url: 'ws://after.test', group: 'new');
     expect(find.text('Restart required'), findsNothing);
     await tester.tap(find.text('Save'));
@@ -131,7 +137,7 @@ void main() {
     expect((await peering.transport).proxyConfig().group, 'new');
     expect(restarts, 1);
     expect(find.text('Proxy Settings'), findsOneWidget);
-    expect(_button(tester, 'Save').onPressed, isNotNull);
+    expect(_button(tester, 'Save').onPressed, isNull);
     expect(_field(tester, 'Server URL').enabled, isTrue);
   });
 
@@ -150,6 +156,7 @@ void main() {
         restarts++;
       },
     );
+    await _edit(tester, url: 'ws://changed.test', group: 'notes');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Restart required'), findsNothing);
@@ -172,6 +179,7 @@ void main() {
         if (++attempts == 1) throw Exception('private failure');
       },
     );
+    await _edit(tester, url: 'ws://changed.test', group: 'notes');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect((await peering.transport).proxyConfig().isDefined, isTrue);
@@ -183,7 +191,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('private failure'), findsNothing);
-    await tester.tap(find.text('Save'));
+    expect(_button(tester, 'Save').onPressed, isNull);
+    await tester.tap(find.text('Retry restart'));
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(find.text('Proxy Settings'), findsOneWidget);
@@ -198,6 +207,7 @@ void main() {
         await TestPeering().ready(),
         restartSync: () => pending.future,
       );
+      await _edit(tester, url: 'ws://changed.test', group: 'notes');
       await tester.tap(find.text('Save'));
       await tester.pump();
       expect(_field(tester, 'Server URL').enabled, isFalse);
@@ -218,6 +228,11 @@ void main() {
     expect(_field(tester, 'Group').controller!.text, '');
     expect(_field(tester, 'Server URL').enabled, isTrue);
     expect(_field(tester, 'Group').enabled, isTrue);
+    expect(_button(tester, 'Save').onPressed, isNull);
+    await _edit(tester, url: 'ws://server.test', group: 'notes');
+    expect(_button(tester, 'Save').onPressed, isNotNull);
+    await _edit(tester, url: '', group: '');
+    expect(_button(tester, 'Save').onPressed, isNull);
   });
 
   for (final (url, group, configured) in [
@@ -237,7 +252,7 @@ void main() {
       await _show(tester, peering);
       await _edit(tester, url: url, group: group);
 
-      expect(_button(tester, 'Test connection').onPressed != null, configured);
+      expect(_testTile(tester).onTap != null, configured);
       expect((await peering.transport).proxyConfig().isDefined, isFalse);
     });
   }
@@ -248,9 +263,22 @@ void main() {
       ProxyTransportConfig(url: 'ws://example.test', group: 'notes'),
     );
     await _show(tester, peering, url: 'ws://example.test', group: 'notes');
+    await tester.ensureVisible(find.text('Disable proxy transport'));
     await tester.tap(find.text('Disable proxy transport'));
     await tester.pumpAndSettle();
+    expect(
+      find.text('Disabling the transport may disable it on other devices.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect((await peering.transport).proxyConfig().isDefined, isTrue);
+    await tester.tap(find.text('Disable proxy transport'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disable'));
+    await tester.pumpAndSettle();
     expect((await peering.transport).proxyConfig().isDefined, isFalse);
+    expect(_button(tester, 'Save').onPressed, isNull);
   });
 
   testWidgets('Save trims URL and preserves entered group', (tester) async {
@@ -297,6 +325,7 @@ void main() {
     final pending = Completer<void>();
     final peering = (await _controlled())..beforeWrite = () => pending.future;
     await _show(tester, peering);
+    await _edit(tester, url: 'ws://changed.test', group: 'notes');
     await tester.tap(find.text('Save'));
     await tester.pump();
 
@@ -321,6 +350,7 @@ void main() {
     final peering = (await _controlled())
       ..beforeWrite = () async => throw Exception('private data');
     await _show(tester, peering);
+    await _edit(tester, url: 'ws://changed.test', group: 'notes');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
@@ -366,7 +396,7 @@ void main() {
   }
 
   for (final success in [true, false]) {
-    testWidgets('connection result $success changes button color', (
+    testWidgets('connection result $success appears in the tile', (
       tester,
     ) async {
       await _show(
@@ -380,10 +410,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        _button(tester, 'Test connection').style!.foregroundColor!.resolve({}),
-        success ? Colors.green : Colors.red,
-      );
-      expect(
         find.text(success ? 'Connection successful' : 'Connection failed'),
         findsOneWidget,
       );
@@ -392,7 +418,7 @@ void main() {
         'changed',
       );
       await tester.pump();
-      expect(_button(tester, 'Test connection').style, isNull);
+      expect(_testTile(tester).subtitle, isNull);
       expect(find.textContaining('Connection '), findsNothing);
     });
   }
@@ -425,15 +451,15 @@ void main() {
       await tester.tap(find.text('Test connection'));
       await tester.pump();
 
-      expect(_button(tester, 'Testing…').onPressed, isNull);
+      expect(_testTile(tester, label: 'Testing…').onTap, isNull);
       expect(_button(tester, 'Save').onPressed, isNull);
       await tester.enterText(find.widgetWithText(TextField, field), '');
       pending.complete(true);
       await tester.pumpAndSettle();
 
       expect(find.text('Connection successful'), findsNothing);
-      expect(_button(tester, 'Test connection').style, isNull);
-      expect(_button(tester, 'Test connection').onPressed, isNull);
+      expect(_testTile(tester).subtitle, isNull);
+      expect(_testTile(tester).onTap, isNull);
       expect(_button(tester, 'Save').onPressed, isNotNull);
     });
   }
@@ -509,6 +535,9 @@ Future<void> _edit(
 
 TextField _field(WidgetTester tester, String label) =>
     tester.widget<TextField>(find.widgetWithText(TextField, label));
+
+ListTile _testTile(WidgetTester tester, {String label = 'Test connection'}) =>
+    tester.widget<ListTile>(find.widgetWithText(ListTile, label));
 
 ButtonStyleButton _button(WidgetTester tester, String label) =>
     tester.widget<ButtonStyleButton>(
