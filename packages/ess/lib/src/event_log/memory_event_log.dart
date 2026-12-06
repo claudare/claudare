@@ -12,27 +12,30 @@ class MemoryEventLog implements EventLog {
   final _ids = <(PublicKey, int)>{};
 
   @override
-  Future<void> save(StoredEvent event) async {
-    if (event.position != _events.length) {
-      throw Exception(
-        'Expected position ${_events.length}, got ${event.position}',
-      );
+  Future<int> save(ReplicatedEvent event) async {
+    final id = (event.id.actor, event.id.sequence);
+    if (event.id.sequence < 1 || !_ids.add(id)) {
+      throw Exception('Invalid event sequence');
     }
-    final id = event.id;
-    if (id.sequence < 1) {
-      throw Exception('Expected a positive event sequence, got ${id.sequence}');
-    }
-    if (!_ids.add((id.actor, id.sequence))) {
-      throw Exception(
-        'Duplicate event sequence ${id.sequence} for actor ${id.actor}',
-      );
-    }
-    _events.add(_copy(event));
+    final position = _events.length + 1;
+    _events.add(
+      StoredEvent(
+        position: position,
+        id: event.id,
+        dep: event.dep.clone(),
+        bytes: Uint8List.fromList(event.bytes),
+      ),
+    );
+    return position;
   }
 
   @override
   Future<ReadResult<StoredEvent>> readPage(int cursor, int pageSize) async {
-    final page = _events.skip(cursor + 1).take(pageSize).map(_copy).toList();
+    final page = _events
+        .where((event) => event.position > cursor)
+        .take(pageSize)
+        .map(_copy)
+        .toList();
     return ReadResult(page, page.isEmpty ? cursor : page.last.position);
   }
 

@@ -40,8 +40,9 @@ void main() {
     addTearDown(reopened.close);
     await reopened.migrate();
     expect((await reopened.readPage(-1, 1)).data.single.id.actor, actor);
+    final cursor = (await reopened.readPage(-1, 1)).cursor;
     await reopened.save(event(1, actor, 2));
-    expect((await reopened.readPage(0, 1)).data.single.id.sequence, 2);
+    expect((await reopened.readPage(cursor, 1)).data.single.id.sequence, 2);
   });
 }
 
@@ -49,17 +50,12 @@ void _eventLogTests(Future<EventLog> Function() create) {
   final a = PublicKey.staticValue(1);
   final b = PublicKey.staticValue(2);
   late EventLog log;
-  setUp(() async => log = await create());
-
-  test('conflicting appends preserve the original event', () async {
-    await log.save(event(0, a, 1));
-    await expectLater(log.save(event(0, b, 1)), throwsException);
-    await expectLater(log.save(event(2, b, 1)), throwsException);
-    expect((await log.readPage(-1, 10)).data.single.id.actor, a);
+  setUp(() async {
+    log = await create();
   });
 
   for (final sequence in [0, -1]) {
-    test('rejects sequence $sequence without consuming a position', () async {
+    test('rejects sequence $sequence without appending an event', () async {
       await expectLater(log.save(event(0, a, sequence)), throwsException);
       await log.save(event(0, a, 1));
       expect((await log.readPage(-1, 1)).data.single.id.sequence, 1);
@@ -80,11 +76,11 @@ void _eventLogTests(Future<EventLog> Function() create) {
     await log.save(event(0, a, 1));
     await log.save(event(1, b, 1));
     final first = await log.readPage(-1, 1);
-    expect(first.data.single.position, 0);
-    expect(first.cursor, 0);
+    expect(first.data.single.position, first.cursor);
+    expect(first.cursor, greaterThan(-1));
     final second = await log.readPage(first.cursor, 1);
-    expect(second.data.single.position, 1);
-    expect(second.cursor, 1);
+    expect(second.data.single.position, second.cursor);
+    expect(second.cursor, greaterThan(first.cursor));
     final end = await log.readPage(second.cursor, 1);
     expect(end.data, isEmpty);
     expect(end.cursor, second.cursor);
@@ -130,9 +126,9 @@ void _eventLogTests(Future<EventLog> Function() create) {
   });
 }
 
-StoredEvent event(int position, PublicKey actor, int sequence) => StoredEvent(
-  position: position,
-  id: EventId(actor, sequence),
-  dep: Dvv.zero(),
-  bytes: Uint8List.fromList([position]),
-);
+ReplicatedEvent event(int payload, PublicKey actor, int sequence) =>
+    ReplicatedEvent(
+      id: EventId(actor, sequence),
+      dep: Dvv.zero(),
+      bytes: Uint8List.fromList([payload]),
+    );

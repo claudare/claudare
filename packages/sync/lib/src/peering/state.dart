@@ -5,58 +5,52 @@ import 'events.dart';
 
 class PeerData {
   final PublicKey actor;
-  String name;
-  bool removed;
+  final String name;
+  final bool removed;
 
-  new({required this.actor, required this.name, this.removed = false});
+  new({required this.actor, this.name = '', this.removed = false});
 }
 
 class PeeringState implements State<PeeringEvent> {
-  final Map<PublicKey, PeerData> _peers = {};
-  final _creationIds = <PublicKey, EventId>{};
+  final _peers = <PublicKey, PeerData>{};
 
   @override
   void apply(EventEnvelope<PeeringEvent> envelope) {
     final actor = envelope.event.actor;
+    final peer = _peers[actor];
     switch (envelope.event) {
       case PeerAdded(:final name):
         // TODO: Resolve concurrent creations of the same peer.
-        if (_peers.containsKey(actor)) throw Exception('peer already added');
+        if (peer != null) throw Exception('peer already added');
         _peers[actor] = PeerData(actor: actor, name: name);
-        _creationIds[actor] = envelope.id;
       case PeerRenamed(:final newName):
-        final peer = _peers[actor];
         if (peer == null) throw Exception('peer missing');
-        // the renames still happen on removed peers
-        // TODO: apply only the latest change...
-        peer.name = newName;
+        // TODO: Apply only the latest rename.
+        _peers[actor] = PeerData(
+          actor: actor,
+          name: newName,
+          removed: peer.removed,
+        );
       case PeerRemoved():
-        final creation = _creationIds[actor];
-        if (creation == null ||
-            envelope.dep.getSequence(creation.actor) < creation.sequence) {
-          throw Exception('removal requires peer creation');
-        }
-        // the removals still happen on removed peers
-        _peers[actor]!.removed = true;
+        if (peer == null) throw Exception('peer missing');
+        _peers[actor] = PeerData(actor: actor, name: peer.name, removed: true);
     }
   }
 
-  PeeringQuery get query {
-    return PeeringQuery._(this);
-  }
+  PeeringQuery get query => PeeringQuery._(List.unmodifiable(_peers.values));
 }
 
 class PeeringQuery {
-  final PeeringState _state;
+  final List<PeerData> _peers;
 
-  new _(this._state);
+  new _(this._peers);
   List<PeerData> allPeers() {
-    return List.unmodifiable(_state._peers.values);
+    return _peers;
   }
 
   List<PublicKey> activePeers() {
     return List.unmodifiable(
-      _state._peers.values.where((p) => !p.removed).map((p) => p.actor),
+      _peers.where((p) => !p.removed).map((p) => p.actor),
     );
   }
 }

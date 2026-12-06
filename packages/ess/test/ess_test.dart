@@ -16,7 +16,7 @@ class _Factory implements StateFactory<String, _State> {
   String? rejected;
 
   @override
-  _State create() => _State(this);
+  Future<_State> create() async => _State(this);
 }
 
 class _State implements State<String> {
@@ -25,8 +25,11 @@ class _State implements State<String> {
   _State(this.factory);
 
   @override
-  void apply(EventEnvelope<String> event) {
-    if (event.event == factory.rejected) throw Exception('Rejected');
+  Future<void> apply(EventEnvelope<String> event) async {
+    await Future<void>.delayed(Duration.zero);
+    if (event.event == factory.rejected) {
+      throw Exception('Rejected');
+    }
     events.add(event);
   }
 }
@@ -35,9 +38,9 @@ class _FailingLog extends MemoryEventLog {
   bool rejectSave = false;
 
   @override
-  Future<void> save(StoredEvent event) async {
+  Future<int> save(ReplicatedEvent event) async {
     if (rejectSave) throw Exception('Save failed');
-    await super.save(event);
+    return super.save(event);
   }
 }
 
@@ -102,7 +105,6 @@ void main() {
     final reopened = open();
     final LocalEss<String, _State> localEss = reopened;
     final state = await localEss.latest();
-    expect(localEss.immediateValue().events, state.events);
     final event = state.events.last;
     expect(event.event, 'peer');
     expect(event.id.actor, remote);
@@ -114,8 +116,10 @@ void main() {
   test('concurrent latest calls replay each event once', () async {
     await ess.add('one');
     ess = open();
-    await Future.wait([ess.latest(), ess.latest()]);
-    expect(ess.immediateValue().events, hasLength(1));
+    final states = await Future.wait([ess.latest(), ess.latest()]);
+    for (final state in states) {
+      expect(state.events, hasLength(1));
+    }
   });
 
   test('replay resumes at the first rejected event', () async {
@@ -147,6 +151,14 @@ void main() {
     expect(ess.currentDvv, Dvv.zero());
   });
 
+  test('a rejected local event leaves the log unchanged', () async {
+    factory.rejected = 'two';
+    await expectLater(ess.add('two'), throwsException);
+    expect((await ess.latest()).events, isEmpty);
+    expect(ess.currentDvv, Dvv.zero());
+    expect((await store.readPage(-1, 10)).data, isEmpty);
+  });
+
   test('a failed peer save recovers the committed state', () async {
     final failing = _FailingLog();
     store = failing;
@@ -156,6 +168,26 @@ void main() {
     await expectLater(ess.addReplicatedEvent(peer(1)), throwsException);
     expect((await ess.latest()).events.single.event, 'one');
     expect(ess.currentDvv, Dvv({local: 1}));
+  });
+
+  test('a failed local save leaves committed state visible', () async {
+    final failing = _FailingLog();
+    store = failing;
+    ess = open();
+    await ess.add('one');
+    final published = await ess.latest();
+    final notifications = <void>[];
+    final subscription = ess.changes.listen(notifications.add);
+    failing.rejectSave = true;
+    await expectLater(ess.add('two'), throwsException);
+    await Future<void>.delayed(Duration.zero);
+    expect(notifications, isEmpty);
+    await subscription.cancel();
+    final recovered = await ess.latest();
+    expect(recovered, isNot(same(published)));
+    expect(recovered.events.map((e) => e.event), ['one']);
+    expect(ess.currentDvv, Dvv({local: 1}));
+    expect((await store.readPage(-1, 10)).data, hasLength(1));
   });
 
   test('an empty candidate page produces an empty batch', () async {

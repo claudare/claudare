@@ -12,7 +12,7 @@ final _migrations = SqliteMigrations(migrationTable: 'migrations_ess')
   ..add(
     SqliteMigration(0, (tx) {
       tx.execute('''CREATE TABLE ess_events(
-      position INTEGER PRIMARY KEY,
+      position INTEGER PRIMARY KEY AUTOINCREMENT,
       actor TEXT NOT NULL,
       sequence INTEGER NOT NULL CHECK(sequence >= 1),
       dependency BLOB NOT NULL,
@@ -36,24 +36,18 @@ class SqliteEventLog implements EventLog {
   Future<void> close() => _database.close();
 
   @override
-  Future<void> save(StoredEvent event) => _database.transaction((tx) {
-    final next = tx.queryValue<int>(
-      'SELECT COALESCE(MAX(position), -1) + 1 FROM ess_events',
-    );
-    if (event.position != next) {
-      throw Exception('Expected position $next, got ${event.position}');
-    }
-    tx.execute(
-      '''INSERT INTO ess_events(position, actor, sequence, dependency, payload)
-      VALUES (?, ?, ?, ?, ?)''',
+  Future<int> save(ReplicatedEvent event) => _database.transaction((tx) {
+    final result = tx.execute(
+      '''INSERT INTO ess_events(actor, sequence, dependency, payload)
+         VALUES (?, ?, ?, ?)''',
       [
-        event.position,
         event.id.actor.toString(),
         event.id.sequence,
         event.dep.toBytes(),
         event.bytes,
       ],
     );
+    return result.rowId;
   });
 
   @override

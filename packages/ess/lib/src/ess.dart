@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:mutex/mutex.dart';
@@ -17,14 +16,9 @@ abstract interface class LocalEss<TEvent, TState extends State<TEvent>> {
   /// Adds event to the stream.
   Future<void> add(TEvent event);
 
-  /// Returns the latest value of the state. It will be upto-date.
+  /// Returns the state after replaying outstanding events.
+  /// Take a snapshot of any data that must outlive the read.
   Future<TState> latest();
-
-  /// Returns the value at the state as it is now.
-  /// Be careful when using this. The state could have been reset due to an
-  /// error.
-  /// Maybe this could be removed.
-  TState immediateValue();
 }
 
 abstract interface class ReplicationEss {
@@ -51,12 +45,12 @@ class Ess<TEvent, TState extends State<TEvent>>
   final int _readPageSize;
   final int _replicatePageSize;
 
-  /// Stream of changes. Emits current position of the state.
-  final _changes = StreamController<ChangeNotification>.broadcast();
+  /// Emits true for local commits and false for replicated commits.
+  final _changes = StreamController<bool>.broadcast();
 
-  late TState _state;
-  late int _position;
-  late Dvv _dvv;
+  TState? _state;
+  int _position = -1;
+  Dvv _dvv = Dvv.zero();
 
   new({
     required this._store,
@@ -65,16 +59,14 @@ class Ess<TEvent, TState extends State<TEvent>>
     required this._factory,
     this._readPageSize = 20,
     this._replicatePageSize = 20,
-  }) {
-    _reset();
-  }
+  });
 
   @override
   Stream<void> get changes => _changes.stream;
 
   @override
   Stream<void> get replicationChanges =>
-      _changes.stream.where((n) => n.isLocal);
+      _changes.stream.where((isLocal) => isLocal);
 
   @override
   Dvv get currentDvv {
@@ -83,53 +75,49 @@ class Ess<TEvent, TState extends State<TEvent>>
 
   @override
   Future<void> add(TEvent event) => _mutex.protectWrite(() async {
-    await _catchup();
-    final id = EventId(_actor, _dvv.getSequence(_actor) + 1);
-    await _append(
-      EventEnvelope(id: id, dep: _dvv.clone(), event: event),
-      _codec.encode(event),
-      isLocal: true,
+    final state = await _catchup();
+    final pending = ReplicatedEvent(
+      id: EventId(_actor, _dvv.getSequence(_actor) + 1),
+      dep: _dvv.clone(),
+      bytes: _codec.encode(event),
     );
+    await _append(state, pending, event, isLocal: true);
   });
 
   @override
   Future<void> addReplicatedEvent(ReplicatedEvent incoming) =>
       _mutex.protectWrite(() async {
-        await _catchup();
+        final state = await _catchup();
         if (!_dvv.canApply(incoming.id, incoming.dep)) {
           throw Exception('Cannot apply peer event');
         }
         await _append(
-          EventEnvelope(
-            id: incoming.id,
-            dep: incoming.dep.clone(),
-            event: _codec.decode(incoming.bytes),
-          ),
-          incoming.bytes,
+          state,
+          incoming,
+          _codec.decode(incoming.bytes),
           isLocal: false,
         );
       });
 
   Future<void> _append(
-    EventEnvelope<TEvent> event,
-    Uint8List bytes, {
+    TState state,
+    ReplicatedEvent pending,
+    TEvent event, {
     required bool isLocal,
   }) async {
-    final stored = StoredEvent(
-      position: _position + 1,
-      id: event.id,
-      dep: event.dep.clone(),
-      bytes: bytes,
+    await state.apply(
+      EventEnvelope(id: pending.id, dep: pending.dep.clone(), event: event),
     );
-    _state.apply(event);
     try {
-      await _store.save(stored);
+      _position = await _store.save(pending);
     } catch (_) {
-      _reset();
+      _state = null;
+      _position = -1;
+      _dvv = Dvv.zero();
       rethrow;
     }
-    _advance(stored);
-    _changes.add(ChangeNotification(isLocal: isLocal, position: _position));
+    _dvv.setSequence(pending.id.actor, pending.id.sequence);
+    _changes.add(isLocal);
   }
 
   void _advance(StoredEvent event) {
@@ -155,30 +143,16 @@ class Ess<TEvent, TState extends State<TEvent>>
         return batch;
       });
 
-  void _reset() {
-    _position = -1;
-    _dvv = Dvv.zero();
-    _state = _factory.create();
-  }
-
   @override
-  Future<TState> latest() => _mutex.protectWrite(() async {
-    await _catchup();
-    return _state;
-  });
+  Future<TState> latest() => _mutex.protectWrite(_catchup);
 
-  @override
-  TState immediateValue() {
-    return _state;
-  }
-
-  Future<void> _catchup() async {
-    // read and apply all
+  Future<TState> _catchup() async {
+    final state = _state ??= await _factory.create();
     while (true) {
       final page = await _store.readPage(_position, _readPageSize);
-      if (page.data.isEmpty) break;
+      if (page.data.isEmpty) return state;
       for (final stored in page.data) {
-        _state.apply(
+        await state.apply(
           EventEnvelope(
             id: stored.id,
             dep: stored.dep.clone(),

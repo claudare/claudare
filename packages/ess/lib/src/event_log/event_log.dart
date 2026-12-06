@@ -8,18 +8,10 @@ class ReadResult<T> {
   new(this.data, this.cursor);
 }
 
-class ChangeNotification {
-  final bool isLocal;
-  final int position;
-
-  new({required this.isLocal, required this.position});
-}
-
-/// Persists ESS events in position order.
+/// Persists ESS events in position order for a single writer.
 abstract interface class EventLog {
-  /// Appends at the next position, starting at zero.
-  /// Each sequence must be positive and unique for its actor.
-  Future<void> save(StoredEvent event);
+  /// Appends [event] and returns its storage-assigned position.
+  Future<int> save(ReplicatedEvent event);
 
   /// Reads events in ascending position order, strictly after [cursor].
   Future<ReadResult<StoredEvent>> readPage(int cursor, int pageSize);

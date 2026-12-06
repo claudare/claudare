@@ -52,7 +52,7 @@ void main() {
     });
   }
 
-  for (final type in ['unknown', 'add']) {
+  for (final type in ['unknown', 'add', 'rename']) {
     test('rejects invalid $type payload', () {
       final bytes = utf8.encode(
         jsonEncode({'actor': key.toString(), 'type': type}),
@@ -60,6 +60,13 @@ void main() {
       expect(() => codec.decode(bytes), throwsFormatException);
     });
   }
+
+  test('replicated creation includes the initial name', () async {
+    await a.addPeer(peer('phone'));
+    final events = await a.replication().getEventsToReplicate(Dvv.zero());
+    await b.replication().addReplicatedEvent(events.single);
+    expect((await b.query).allPeers().single.name, 'phone');
+  });
 
   test('active peers contains the added key', () async {
     await a.addPeer(peer('phone'));
@@ -97,8 +104,7 @@ void main() {
     expect(a.replication().currentDvv, Dvv({first: 1}));
   });
 
-  test('removal requires the writer to have observed creation', () async {
-    await a.addPeer(peer('phone'));
+  test('replicated removal of a missing peer is rejected', () async {
     final removal = ReplicatedEvent(
       id: EventId(second, 1),
       dep: Dvv.zero(),
@@ -108,6 +114,6 @@ void main() {
       a.replication().addReplicatedEvent(removal),
       throwsException,
     );
-    expect((await a.query).activePeers(), [key]);
+    expect((await a.query).allPeers(), isEmpty);
   });
 }
