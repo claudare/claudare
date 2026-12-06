@@ -18,6 +18,8 @@ import 'package:notes/application/note_system.dart';
 import 'package:notes/application/note_system_provider.dart';
 import 'package:notes/screens/settings/settings_screen.dart';
 import 'package:notes/screens/settings/system_settings_screen.dart';
+import 'package:notes/screens/settings/transports_screen.dart';
+import 'package:sync/sync.dart';
 import 'package:time_provider/time_provider.dart';
 
 import 'package:peering/peering.dart';
@@ -85,7 +87,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_value(tester, 'Active Note Count'), '1');
-    expect(find.byType(ListTile), findsNWidgets(3));
+    expect(find.byType(ListTile), findsNWidgets(4));
     expect(find.text('Devices'), findsOneWidget);
     expect(find.byIcon(Icons.build), findsOneWidget);
     await tester.tap(find.text('Devices'));
@@ -107,9 +109,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Active Note Count'), findsNothing);
     expect(find.text('System'), findsOneWidget);
-    for (final label in ['Transport', 'Event Count', 'Command Count']) {
+    for (final label in ['Event Count', 'Command Count']) {
       expect(find.text(label), findsOneWidget);
     }
+    expect(find.text('Transport'), findsNothing);
+    expect(find.text('Replication'), findsNothing);
     expect(find.text('Device public key'), findsNothing);
     expect(find.text('Peers'), findsNothing);
     await tester.tap(find.byTooltip('Back'));
@@ -118,201 +122,26 @@ void main() {
     expect(_value(tester, 'Active Note Count'), '1');
   });
 
-  testWidgets('system read failures leave the main app statistic available', (
+  testWidgets('Transports displays saved proxy and refreshes after saving', (
     tester,
   ) async {
-    final peering = (await _controlled())
-      ..read = () async => throw Exception('private data');
+    final peering = await TestPeering().ready();
     final system = _system(peering);
     await tester.pumpWidget(
       _screen(system, _application(system), systemSettings: false),
     );
     await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Active Note Count'), '0');
-    expect(peering.reads, 0);
-    await tester.tap(find.text('System'));
+    final tiles = tester.widgetList<ListTile>(find.byType(ListTile)).toList();
+    expect((tiles[1].title as Text).data, 'Devices');
+    expect((tiles[2].title as Text).data, 'Transports');
+    expect((tiles[3].title as Text).data, 'System');
+    await tester.tap(find.text('Transports'));
     await tester.pumpAndSettle();
-    expect(_value(tester, 'Transport'), 'Could not load settings');
-  });
-
-  testWidgets('enabled transport displays URL at group', (tester) async {
-    final peering = (await _controlled());
-    await peering.updateProxyTransport(
-      ProxyTransportConfig(url: 'wss://example.test/notes', group: '001-notes'),
-    );
-    final system = _system(peering);
-    final application = _application(system);
-    await tester.pumpWidget(_screen(system, application));
+    expect(_value(tester, 'Proxy'), 'Not configured');
+    expect(find.text('Disabled'), findsOneWidget);
+    await tester.tap(find.text('Proxy'));
     await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Transport'), 'wss://example.test/notes @ 001-notes');
-    expect(find.byType(TextField), findsNothing);
-  });
-
-  testWidgets('missing enabled flag displays disabled transport', (
-    tester,
-  ) async {
-    final system = await testSystem(syncEnabled: false);
-    await tester.pumpWidget(_screen(system, _application(system)));
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Transport'), 'Disabled');
-  });
-
-  testWidgets('pending reads keep all data loading and reset available', (
-    tester,
-  ) async {
-    final pending = Completer<void>();
-    final peering = (await _controlled())..read = () => pending.future;
-    final system = _system(peering);
-    final application = _application(system);
-    await application.command.createNote(application.generateNoteId());
-    await tester.pumpWidget(_screen(system, application));
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Transport'), 'Loading…');
-    expect(_value(tester, 'Event Count'), 'Loading…');
-    expect(_value(tester, 'Command Count'), 'Loading…');
-    expect(find.widgetWithText(ListTile, 'Loading…'), findsNWidgets(3));
-    expect(
-      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Transport')).onTap,
-      isNull,
-    );
-    await tester.scrollUntilVisible(
-      find.text('Reset database'),
-      160,
-      scrollable: find
-          .descendant(
-            of: find.byType(ListView),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.tap(find.text('Reset database'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    pending.complete();
-    await tester.pumpAndSettle();
-    expect(_value(tester, 'Transport'), 'Disabled');
-    expect(_value(tester, 'Event Count'), '1');
-    expect(_value(tester, 'Command Count'), '1');
-  });
-
-  testWidgets('read failures show one error state and leave reset available', (
-    tester,
-  ) async {
-    final peering = (await _controlled())
-      ..read = () async => throw Exception('private settings data');
-    final system = _system(peering);
-    final application = _application(system);
-    await application.command.createNote(application.generateNoteId());
-    await tester.pumpWidget(_screen(system, application));
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Transport'), 'Could not load settings');
-    expect(find.textContaining('private settings data'), findsNothing);
-    expect(
-      find.widgetWithText(ListTile, 'Could not load settings'),
-      findsNWidgets(3),
-    );
-    await tester.scrollUntilVisible(
-      find.text('Reset database'),
-      160,
-      scrollable: find
-          .descendant(
-            of: find.byType(ListView),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.tap(find.text('Reset database'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-  });
-
-  testWidgets('widget rebuilds reload the saved settings', (tester) async {
-    final peering = (await _controlled());
-    await peering.updateProxyTransport(
-      ProxyTransportConfig(url: 'wss://saved.test', group: 'before'),
-    );
-    final system = _system(peering);
-    final application = _application(system);
-    await tester.pumpWidget(_screen(system, application));
-    await tester.pumpAndSettle();
-    expect(peering.reads, 1);
-    expect(_value(tester, 'Transport'), 'wss://saved.test @ before');
-
-    await peering.updateProxyTransport(
-      ProxyTransportConfig(url: 'wss://saved.test', group: 'after'),
-    );
-    await tester.pumpWidget(_screen(system, application));
-    await tester.pumpAndSettle();
-
-    expect(peering.reads, 2);
-    expect(_value(tester, 'Transport'), 'wss://saved.test @ after');
-  });
-
-  testWidgets('a replacement system discards late results from old reads', (
-    tester,
-  ) async {
-    final pending = Completer<void>();
-    final oldKv = (await _controlled())..read = () => pending.future;
-    final oldSystem = _system(oldKv);
-    final application = _application(oldSystem);
-    await tester.pumpWidget(_screen(oldSystem, application));
-    await tester.pumpAndSettle();
-
-    final newKv = (await _controlled());
-    await newKv.updateProxyTransport(
-      ProxyTransportConfig(url: 'wss://new.test', group: 'new group'),
-    );
-    final newSystem = _system(newKv);
-    await tester.pumpWidget(_screen(newSystem, application));
-    await tester.pumpAndSettle();
-    expect(_value(tester, 'Transport'), 'wss://new.test @ new group');
-
-    pending.complete();
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Transport'), 'wss://new.test @ new group');
-    expect(find.text('old value'), findsNothing);
-    expect(newKv.reads, 1);
-  });
-
-  testWidgets('long device and server values wrap on a narrow screen', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final url = 'wss://example.test/${'long-path/' * 12}';
-    final peering = await TestPeering().ready();
-    await peering.updateProxyTransport(
-      ProxyTransportConfig(url: url, group: 'notes'),
-    );
-    final system = _system(peering);
-    final actor = PublicKey.staticValue(42).toString();
-    await tester.pumpWidget(
-      _screen(system, _application(system, actor: actor)),
-    );
-    await tester.pumpAndSettle();
-
-    expect(_value(tester, 'Transport'), '$url @ notes');
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('returning after saving transport refreshes System settings', (
-    tester,
-  ) async {
-    final peering = await TestPeering().ready();
-    final system = _system(peering);
-    await tester.pumpWidget(_screen(system, _application(system)));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Transport'));
-    await tester.pumpAndSettle();
+    expect(find.text('Proxy Settings'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Server URL'),
       'ws://saved.test',
@@ -321,14 +150,86 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-
-    expect(find.text('Transport settings'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.text('System'), findsOneWidget);
-    expect(_value(tester, 'Transport'), 'ws://saved.test @ notes');
-    expect((await peering.transport).proxyConfig().url, 'ws://saved.test');
-    expect((await peering.transport).proxyConfig().group, 'notes');
+    expect(_value(tester, 'Proxy'), 'ws://saved.test@notes');
+    expect(find.text('Disconnected'), findsOneWidget);
+    await tester.tap(find.text('Proxy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disable proxy transport'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(_value(tester, 'Proxy'), 'Not configured');
+    expect(find.text('Disabled'), findsOneWidget);
+  });
+
+  testWidgets('transport read failure permits retry', (tester) async {
+    final peering = (await _controlled())
+      ..read = () async => throw Exception('private data');
+    final system = _system(peering);
+    await tester.pumpWidget(
+      _screen(system, _application(system), transports: true),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load transport settings.'), findsOneWidget);
+    expect(find.textContaining('private data'), findsNothing);
+    peering.read = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Not configured'), findsOneWidget);
+  });
+
+  testWidgets('proxy status follows live connection states', (tester) async {
+    final peering = await TestPeering().ready();
+    await peering.updateProxyTransport(
+      ProxyTransportConfig(url: 'ws://server.test', group: 'notes'),
+    );
+    final coordinator = _FakeCoordinator();
+    addTearDown(coordinator.updates.close);
+    await tester.pumpWidget(
+      NoteSyncProvider(
+        coordinator: coordinator,
+        restartSync: () async {},
+        child: MaterialApp(home: TransportsScreen(peering: peering)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final (state, expected) in [
+      (SyncConnectionState.idle, 'Disconnected'),
+      (SyncConnectionState.connecting, 'Connecting'),
+      (SyncConnectionState.reconnecting, 'Error'),
+      (SyncConnectionState.connected, 'Connected'),
+      (SyncConnectionState.closed, 'Disconnected'),
+    ]) {
+      coordinator.updates.add(SyncSnapshot(connection: state));
+      await tester.pumpAndSettle();
+      expect(find.text(expected), findsOneWidget);
+    }
+    coordinator.updates.add(
+      SyncSnapshot(
+        connection: SyncConnectionState.connected,
+        lastFailure: 'Sync command replication failed',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Connected'), findsOneWidget);
+    expect(find.text('Error'), findsNothing);
+    await tester.tap(find.text('Proxy'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Latest failure'));
+    await tester.pumpAndSettle();
+    expect(find.text('None'), findsOneWidget);
+    coordinator.updates.add(
+      SyncSnapshot(
+        connection: SyncConnectionState.reconnecting,
+        lastFailure: 'Sync transport failed',
+        lastFailureAt: DateTime(2026, 10, 8, 12, 34, 56),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Sync transport failed'), findsOneWidget);
+    expect(find.text('2026-10-08 12:34:56'), findsOneWidget);
   });
 
   for (final (eventPosition, commandPosition, events, commands) in [
@@ -412,6 +313,7 @@ Widget _screen(
   NoteSystem system,
   NotesApp application, {
   bool systemSettings = true,
+  bool transports = false,
 }) => NoteBootstrapProvider(
   bootstrap: NoteBootstrap(
     logger: const NoopLogger(),
@@ -425,7 +327,9 @@ Widget _screen(
       child: NoteSyncProvider(
         restartSync: () async {},
         child: MaterialApp(
-          home: systemSettings
+          home: transports
+              ? TransportsScreen(peering: system.peering)
+              : systemSettings
               ? SystemSettingsScreen(key: ValueKey(systemSettings))
               : const SettingsScreen(),
         ),
@@ -464,4 +368,15 @@ class _ControlledEventStore extends MemoryEventStore {
   @override
   Future<EventDatabaseState> getState() =>
       readState?.call() ?? super.getState();
+}
+
+class _FakeCoordinator extends Fake implements SyncCoordinator {
+  final updates = StreamController<SyncSnapshot>.broadcast();
+
+  @override
+  SyncSnapshot get snapshot =>
+      SyncSnapshot(connection: SyncConnectionState.idle);
+
+  @override
+  Stream<SyncSnapshot> get changes => updates.stream;
 }

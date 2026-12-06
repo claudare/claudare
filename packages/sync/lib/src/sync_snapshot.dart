@@ -1,4 +1,5 @@
 /// Connection state of a coordinator's transport, not replication progress.
+/// Reconnecting includes retry attempts after a transport failure.
 enum SyncConnectionState { idle, connecting, connected, reconnecting, closed }
 
 /// Current transport state and admitted replication sessions.

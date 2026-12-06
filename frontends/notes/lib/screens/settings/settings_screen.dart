@@ -3,6 +3,7 @@ import 'package:notes/application/notes_app_provider.dart';
 import 'package:notes/application/note_system_provider.dart';
 import 'package:notes/screens/settings/devices_screen.dart';
 import 'package:notes/screens/settings/system_settings_screen.dart';
+import 'package:notes/screens/settings/transports_screen.dart';
 import 'package:notes_app/notes_app.dart';
 
 /// Displays note statistics and settings menus.
@@ -39,6 +40,18 @@ class SettingsScreen extends StatelessWidget {
             onTap: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
                 builder: (context) => DevicesScreen(
+                  peering: NoteSystemProvider.of(context).peering,
+                ),
+              ),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.dns),
+            title: const Text('Transports'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (context) => TransportsScreen(
                   peering: NoteSystemProvider.of(context).peering,
                 ),
               ),

@@ -38,9 +38,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.settings));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('System'));
+      await tester.tap(find.text('Transports'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Transport'));
+      await tester.tap(find.text('Proxy'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextField, 'Group'),
@@ -50,8 +50,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(previous.snapshot.connection, SyncConnectionState.closed);
       expect(bootstrap.syncCoordinator, isNot(same(previous)));
-      expect(find.text('Transport settings'), findsOneWidget);
-      final context = tester.element(find.text('Transport settings'));
+      expect(find.text('Proxy Settings'), findsOneWidget);
+      final context = tester.element(find.text('Proxy Settings'));
       expect(
         NoteSyncProvider.of(context).coordinator,
         same(bootstrap.syncCoordinator),
@@ -60,8 +60,6 @@ void main() {
       expect(await readWidgetNoteList(tester, application), hasLength(1));
       expect((await system.peering.transport).proxyConfig().group, 'changed');
       await tester.tap(find.byTooltip('Back'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Replication'));
       await tester.pumpAndSettle();
       expect(find.text('Connected'), findsOneWidget);
     },
@@ -82,9 +80,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.settings));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('System'));
+      await tester.tap(find.text('Transports'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Transport'));
+      await tester.tap(find.text('Proxy'));
       await tester.pumpAndSettle();
       if (initiallyEnabled) {
         await tester.tap(find.text('Disable proxy transport'));
@@ -110,10 +108,8 @@ void main() {
       } else {
         expect(bootstrap.syncCoordinator, isNotNull);
       }
-      expect(find.text('Transport settings'), findsOneWidget);
+      expect(find.text('Proxy Settings'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Replication'));
       await tester.pumpAndSettle();
       expect(
         find.text(initiallyEnabled ? 'Disabled' : 'Connected'),

@@ -108,6 +108,7 @@ void main() {
         return attempt.future;
       };
       h.coordinator.start();
+      expect(h.coordinator.snapshot.connection, SyncConnectionState.connecting);
       await flushMessages();
       expect(h.attempts, 1);
       for (final attempts in [2, 3]) {
@@ -115,6 +116,10 @@ void main() {
         expect(h.attempts, attempts - 1);
         await h.clock.elapse(const Duration(seconds: 1));
         expect(h.attempts, attempts);
+        expect(
+          h.coordinator.snapshot.connection,
+          SyncConnectionState.reconnecting,
+        );
         expect(h.transports[attempts - 2].closes, greaterThanOrEqualTo(1));
       }
       if (hangs) {
@@ -182,7 +187,7 @@ void main() {
         SyncConnectionState.connecting,
         SyncConnectionState.connected,
         SyncConnectionState.reconnecting,
-        SyncConnectionState.connecting,
+        SyncConnectionState.reconnecting,
         SyncConnectionState.connected,
         SyncConnectionState.closed,
       ]);

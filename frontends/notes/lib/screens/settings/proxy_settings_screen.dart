@@ -3,14 +3,15 @@ import 'package:peering/peering.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/server_url_presets.dart';
 import 'package:notes/screens/settings/transport_health_check.dart';
+import 'package:sync/sync.dart';
 
 /// Edits saved transport settings and checks server availability.
-class TransportSettingsScreen extends StatefulWidget {
+class ProxySettingsScreen extends StatefulWidget {
   final Peering peering;
   final ProxyTransportConfig config;
   final Future<bool> Function(Uri) testConnection;
 
-  TransportSettingsScreen({
+  ProxySettingsScreen({
     super.key,
     required this.peering,
     required this.config,
@@ -18,11 +19,10 @@ class TransportSettingsScreen extends StatefulWidget {
   }) : testConnection = testConnection ?? TransportHealthCheck().call;
 
   @override
-  State<TransportSettingsScreen> createState() =>
-      _TransportSettingsScreenState();
+  State<ProxySettingsScreen> createState() => _ProxySettingsScreenState();
 }
 
-class _TransportSettingsScreenState extends State<TransportSettingsScreen> {
+class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
   late final _url = TextEditingController(text: widget.config.url);
   late final _group = TextEditingController(text: widget.config.group);
   late bool _enabled = widget.config.isDefined;
@@ -144,7 +144,7 @@ class _TransportSettingsScreenState extends State<TransportSettingsScreen> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: Scaffold(
-      appBar: AppBar(title: const Text('Transport settings')),
+      appBar: AppBar(title: const Text('Proxy Settings')),
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -206,6 +206,39 @@ class _TransportSettingsScreenState extends State<TransportSettingsScreen> {
           ),
           if (_testResult != null)
             Text(_testResult! ? 'Connection successful' : 'Connection failed'),
+          const SizedBox(height: 24),
+          Builder(
+            builder: (context) {
+              final coordinator = NoteSyncProvider.maybeOf(context)
+                  ?.coordinator;
+              return StreamBuilder<SyncSnapshot>(
+                key: ObjectKey(coordinator),
+                stream: coordinator?.changes,
+                initialData: coordinator?.snapshot,
+                builder: (context, snapshot) {
+                  final failure = snapshot.data;
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Latest failure'),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(failure?.lastFailure ?? 'None'),
+                        if (failure?.lastFailureAt != null)
+                          Text(
+                            failure!.lastFailureAt!
+                                .toLocal()
+                                .toString()
+                                .split('.')
+                                .first,
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            },
+          ),
         ],
       ),
     ),

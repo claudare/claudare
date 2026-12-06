@@ -58,23 +58,20 @@ void main() {
     expect(find.text('This device'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('System'));
+    await tester.tap(find.text('Transports'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Transport'), findsOneWidget);
-    expect(find.text('ws://localhost:7000 @ 0'), findsOneWidget);
-    await tester.tap(find.text('ws://localhost:7000 @ 0'));
+    expect(find.text('Proxy'), findsOneWidget);
+    expect(find.text('ws://localhost:7000@0'), findsOneWidget);
+    await tester.tap(find.text('ws://localhost:7000@0'));
     await tester.pumpAndSettle();
-    expect(find.text('Transport settings'), findsOneWidget);
+    expect(find.text('Proxy Settings'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'Group'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'Server URL'), findsOneWidget);
     expect(find.text('ws://localhost:7000'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Replication'));
-    await tester.pumpAndSettle();
-    expect(find.text('Replication'), findsOneWidget);
-    expect(find.text('Disabled'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
   });
 
   testWidgets('shows a startup error inline and initializes only once', (

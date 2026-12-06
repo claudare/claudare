@@ -7,7 +7,7 @@ import 'setup/setup_test_helpers.dart';
 
 import 'package:peering/peering.dart';
 import 'package:notes/application/note_sync_provider.dart';
-import 'package:notes/screens/settings/transport_settings_screen.dart';
+import 'package:notes/screens/settings/proxy_settings_screen.dart';
 
 void main() {
   for (final (preset, url) in [
@@ -31,7 +31,7 @@ void main() {
       expect((await peering.transport).proxyConfig().url, url);
       expect((await peering.transport).proxyConfig().group, 'notes');
       expect((await peering.transport).proxyConfig().isDefined, isTrue);
-      expect(find.text('Transport settings'), findsOneWidget);
+      expect(find.text('Proxy Settings'), findsOneWidget);
     });
 
     testWidgets('$preset allows custom settings URL edits', (tester) async {
@@ -130,7 +130,7 @@ void main() {
     expect((await peering.transport).proxyConfig().url, 'ws://after.test');
     expect((await peering.transport).proxyConfig().group, 'new');
     expect(restarts, 1);
-    expect(find.text('Transport settings'), findsOneWidget);
+    expect(find.text('Proxy Settings'), findsOneWidget);
     expect(_button(tester, 'Save').onPressed, isNotNull);
     expect(_field(tester, 'Server URL').enabled, isTrue);
   });
@@ -186,7 +186,7 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(attempts, 2);
-    expect(find.text('Transport settings'), findsOneWidget);
+    expect(find.text('Proxy Settings'), findsOneWidget);
   });
 
   testWidgets(
@@ -204,10 +204,10 @@ void main() {
       expect(_button(tester, 'Saving…').onPressed, isNull);
       await tester.tap(find.byTooltip('Back'));
       await tester.pump();
-      expect(find.text('Transport settings'), findsOneWidget);
+      expect(find.text('Proxy Settings'), findsOneWidget);
       pending.complete();
       await tester.pumpAndSettle();
-      expect(find.text('Transport settings'), findsOneWidget);
+      expect(find.text('Proxy Settings'), findsOneWidget);
     },
   );
 
@@ -262,7 +262,7 @@ void main() {
 
     expect(peering.writes.single.url, 'ws://saved.test');
     expect(peering.writes.single.group, ' notes ');
-    expect(find.text('Transport settings'), findsOneWidget);
+    expect(find.text('Proxy Settings'), findsOneWidget);
   });
 
   for (final (url, group, error) in [
@@ -308,11 +308,11 @@ void main() {
     }
     await tester.tap(find.byTooltip('Back'));
     await tester.pump();
-    expect(find.text('Transport settings'), findsOneWidget);
+    expect(find.text('Proxy Settings'), findsOneWidget);
     pending.complete();
     await tester.pumpAndSettle();
     expect(peering.writes, hasLength(1));
-    expect(find.text('Transport settings'), findsOneWidget);
+    expect(find.text('Proxy Settings'), findsOneWidget);
   });
 
   testWidgets('save failure shows generic error and permits retry', (
@@ -454,7 +454,7 @@ void main() {
     pending.complete(true);
     await tester.pumpAndSettle();
 
-    expect(find.text('Transport settings'), findsNothing);
+    expect(find.text('Proxy Settings'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
@@ -476,7 +476,7 @@ Future<void> _show(
             body: TextButton(
               onPressed: () => Navigator.of(context).push<bool>(
                 MaterialPageRoute(
-                  builder: (_) => TransportSettingsScreen(
+                  builder: (_) => ProxySettingsScreen(
                     peering: peering,
                     config: ProxyTransportConfig(
                       url: url ?? '',

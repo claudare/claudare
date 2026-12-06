@@ -122,7 +122,11 @@ class SyncCoordinator {
 
   Future<void> _connect() async {
     final generation = ++_generation;
-    _publish(connection: SyncConnectionState.connecting);
+    _publish(
+      connection: _snapshot.connection == SyncConnectionState.reconnecting
+          ? SyncConnectionState.reconnecting
+          : SyncConnectionState.connecting,
+    );
     _scheduleRetry(attemptGeneration: generation);
     try {
       final transport = createTransport();

@@ -1,17 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:peering/peering.dart';
 import 'package:notes/application/app_version.dart';
 import 'package:notes/application/note_bootstrap_provider.dart';
 import 'package:notes/application/note_system.dart';
 import 'package:notes/application/note_system_provider.dart';
 import 'package:notes/screens/confirm_database_reset.dart';
-import 'package:notes/screens/settings/replication_screen.dart';
-import 'package:notes/screens/settings/transport_settings_screen.dart';
 import 'package:support_directory/support_directory.dart';
 
-/// Displays sync settings, diagnostics, and database controls.
+/// Displays diagnostics and database controls.
 class SystemSettingsScreen extends StatelessWidget {
   const SystemSettingsScreen({super.key});
 
@@ -61,22 +58,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
     }
   }
 
-  Future<void> _openTransport(_SettingsData data) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (context) => TransportSettingsScreen(
-          peering: widget.system.peering,
-          config: data.config,
-        ),
-      ),
-    );
-    if (mounted) {
-      setState(() {
-        _data = _load();
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) => FutureBuilder<_SettingsData>(
     future: _data,
@@ -92,35 +73,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
       final data = snapshot.data;
       return ListView(
         children: [
-          ListTile(
-            leading: const Icon(Icons.dns),
-            title: const Text('Transport'),
-            subtitle: Text(
-              display(
-                data == null
-                    ? null
-                    : data.config.isDefined
-                    ? '${data.config.url} @ ${data.config.group}'
-                    : 'Disabled',
-              ),
-            ),
-            onTap:
-                snapshot.connectionState == ConnectionState.done &&
-                    !snapshot.hasError &&
-                    data != null
-                ? () => _openTransport(data)
-                : null,
-          ),
-          ListTile(
-            leading: const Icon(Icons.sync),
-            title: const Text('Replication'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (context) => const ReplicationScreen(),
-              ),
-            ),
-          ),
           ListTile(
             leading: const Icon(Icons.event),
             title: const Text('Event Count'),
@@ -164,24 +116,14 @@ class _SettingsBodyState extends State<_SettingsBody> {
 class _SettingsData {
   final int eventCount;
   final int commandCount;
-  final ProxyTransportConfig config;
 
-  const _SettingsData({
-    required this.eventCount,
-    required this.commandCount,
-    required this.config,
-  });
+  const _SettingsData({required this.eventCount, required this.commandCount});
 
   static Future<_SettingsData> load(NoteSystem system) async {
-    final (transport, storeState) = await (
-      system.peering.transport,
-      system.eventStore.getState(),
-    ).wait;
-    final config = transport.proxyConfig();
+    final storeState = await system.eventStore.getState();
     return _SettingsData(
       eventCount: storeState.lastEventLogPosition + 1,
       commandCount: storeState.lastCommandLogPosition + 1,
-      config: config,
     );
   }
 }
