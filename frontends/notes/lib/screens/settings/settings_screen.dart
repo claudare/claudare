@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:notes/application/notes_app_provider.dart';
 import 'package:notes/application/note_system_provider.dart';
-import 'package:notes/screens/settings/peers_screen.dart';
+import 'package:notes/screens/settings/devices_screen.dart';
 import 'package:notes/screens/settings/system_settings_screen.dart';
 import 'package:notes_app/notes_app.dart';
 

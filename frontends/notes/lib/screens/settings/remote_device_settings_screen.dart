@@ -1,27 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:peering/peering.dart';
 
-/// Edits the identity of this device.
-class LocalDeviceSettingsScreen extends StatelessWidget {
-  final Peering peering;
-  final PeerData device;
-
-  const LocalDeviceSettingsScreen({
-    super.key,
-    required this.peering,
-    required this.device,
-  });
-
-  @override
-  Widget build(BuildContext context) =>
-      _DeviceEditor(peering: peering, device: device);
-}
-
 /// Edits a remote device. Its settings will differ from local device settings.
-class RemoteDeviceSettingsScreen extends StatelessWidget {
+class RemoteDeviceSettingsScreen extends StatefulWidget {
   final Peering peering;
   final PeerData device;
-
   const RemoteDeviceSettingsScreen({
     super.key,
     required this.peering,
@@ -29,25 +12,12 @@ class RemoteDeviceSettingsScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) =>
-      _DeviceEditor(peering: peering, device: device, remote: true);
+  State<RemoteDeviceSettingsScreen> createState() =>
+      _RemoteDeviceSettingsScreenState();
 }
 
-class _DeviceEditor extends StatefulWidget {
-  final Peering peering;
-  final PeerData device;
-  final bool remote;
-  const _DeviceEditor({
-    required this.peering,
-    required this.device,
-    this.remote = false,
-  });
-
-  @override
-  State<_DeviceEditor> createState() => _DeviceEditorState();
-}
-
-class _DeviceEditorState extends State<_DeviceEditor> {
+class _RemoteDeviceSettingsScreenState
+    extends State<RemoteDeviceSettingsScreen> {
   late final _name = TextEditingController(text: widget.device.name);
   bool _saving = false;
   String? _inputError;
@@ -125,7 +95,7 @@ class _DeviceEditorState extends State<_DeviceEditor> {
     canPop: !_saving,
     child: Scaffold(
       appBar: AppBar(
-        title: Text(widget.remote ? 'Device' : 'This device'),
+        title: const Text('Device'),
         actions: [
           TextButton(
             onPressed: !_saving && _name.text != widget.device.name
@@ -154,17 +124,15 @@ class _DeviceEditorState extends State<_DeviceEditor> {
             ),
           ),
           if (_error != null) Text(_error!),
-          if (widget.remote) ...[
-            const SizedBox(height: 24),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              textColor: Theme.of(context).colorScheme.error,
-              iconColor: Theme.of(context).colorScheme.error,
-              leading: const Icon(Icons.delete_outline),
-              title: const Text('Remove device'),
-              onTap: _saving ? null : _remove,
-            ),
-          ],
+          const SizedBox(height: 24),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            textColor: Theme.of(context).colorScheme.error,
+            iconColor: Theme.of(context).colorScheme.error,
+            leading: const Icon(Icons.delete_outline),
+            title: const Text('Remove device'),
+            onTap: _saving ? null : _remove,
+          ),
         ],
       ),
     ),

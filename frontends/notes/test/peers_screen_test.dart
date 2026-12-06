@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notes/application/note_sync_provider.dart';
-import 'package:notes/screens/settings/peers_screen.dart';
+import 'package:notes/screens/settings/devices_screen.dart';
 import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
 

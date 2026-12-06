@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:claudare_crypto/crypto.dart';
 import 'package:notes/application/note_sync_provider.dart';
-import 'package:notes/screens/settings/device_settings_screen.dart';
+import 'package:notes/screens/settings/add_device_screen.dart';
+import 'package:notes/screens/settings/share_key_screen.dart';
+import 'package:notes/screens/settings/local_device_settings_screen.dart';
+import 'package:notes/screens/settings/remote_device_settings_screen.dart';
 import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
 
@@ -49,7 +50,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: own == null
                     ? null
-                    : () => _open(_ShareKeyScreen(actor: own.actor)),
+                    : () => _open(ShareKeyScreen(actor: own.actor)),
               ),
               ListTile(
                 leading: const Icon(Icons.add_link),
@@ -57,7 +58,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: membership == null
                     ? null
-                    : () => _open(_AddDeviceScreen(peering: widget.peering)),
+                    : () => _open(AddDeviceScreen(peering: widget.peering)),
               ),
               if (snapshot.connectionState != ConnectionState.done)
                 const ListTile(title: Text('Loading…'))
@@ -125,128 +126,4 @@ class _DevicesScreenState extends State<DevicesScreen> {
           onTap: onTap,
         ),
       );
-}
-
-class _ShareKeyScreen extends StatelessWidget {
-  final PublicKey actor;
-  const _ShareKeyScreen({required this.actor});
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Pair another device')),
-    body: ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        const Text('Public key'),
-        SelectableText(actor.toString()),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: () async {
-            try {
-              await Clipboard.setData(ClipboardData(text: actor.toString()));
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Public key copied')),
-              );
-            } on Exception {
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Could not copy public key. Try again.'),
-                ),
-              );
-            }
-          },
-          icon: const Icon(Icons.copy),
-          label: const Text('Copy'),
-        ),
-      ],
-    ),
-  );
-}
-
-class _AddDeviceScreen extends StatefulWidget {
-  final Peering peering;
-  const _AddDeviceScreen({required this.peering});
-
-  @override
-  State<_AddDeviceScreen> createState() => _AddDeviceScreenState();
-}
-
-class _AddDeviceScreenState extends State<_AddDeviceScreen> {
-  final _key = TextEditingController();
-  bool _saving = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _key.dispose();
-    super.dispose();
-  }
-
-  Future<void> _add() async {
-    if (_saving) return;
-    late PublicKey actor;
-    try {
-      actor = PublicKey.fromString(_key.text.trim());
-    } on FormatException {
-      setState(() => _error = 'Enter a valid public key');
-      return;
-    } on ArgumentError {
-      setState(() => _error = 'Enter a valid public key');
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final membership = await widget.peering.membership;
-      if (membership.getPeer(actor) != null) {
-        if (mounted) {
-          setState(() {
-            _saving = false;
-            _error = 'Peer already exists';
-          });
-        }
-        return;
-      }
-      await widget.peering.acceptPeer(actor);
-      if (mounted) Navigator.of(context).pop();
-    } on Exception {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _error = 'Could not add device. Try again.';
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
-    child: Scaffold(
-      appBar: AppBar(title: const Text('Pair to another device')),
-      body: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          TextField(
-            controller: _key,
-            enabled: !_saving,
-            onChanged: (_) => setState(() => _error = null),
-            decoration: InputDecoration(
-              labelText: 'Public key',
-              errorText: _error,
-            ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _saving ? null : _add,
-            child: const Text('Add'),
-          ),
-        ],
-      ),
-    ),
-  );
 }
