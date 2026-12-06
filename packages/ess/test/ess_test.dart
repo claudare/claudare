@@ -46,11 +46,18 @@ class _CountingLog extends MemoryEventLog {
 
 class _FailingLog extends MemoryEventLog {
   bool rejectSave = false;
+  bool rejectReset = false;
 
   @override
   Future<int> save(ReplicatedEvent event) async {
     if (rejectSave) throw Exception('Save failed');
     return super.save(event);
+  }
+
+  @override
+  Future<void> reset() async {
+    if (rejectReset) throw Exception('Reset failed');
+    await super.reset();
   }
 }
 
@@ -210,6 +217,50 @@ void main() {
     expect(recovered.events.map((e) => e.event), ['one']);
     expect(ess.currentDvv, Dvv({local: 1}));
     expect((await store.readPage(-1, 10)).data, hasLength(1));
+  });
+
+  test('reset clears state and history after pending writes', () async {
+    await ess.addReplicatedEvent(peer(1));
+    final pending = ess.add('before reset');
+    final reset = ess.reset();
+    final latest = ess.latest();
+    await pending;
+    await reset;
+
+    expect((await latest).events, isEmpty);
+    expect(ess.currentDvv, Dvv.zero());
+    expect(await ess.getEventsToReplicate(Dvv.zero()), isEmpty);
+    await ess.add('after reset');
+    final event = (await ess.latest()).events.single;
+    expect(event.id.sequence, 1);
+    expect(event.dep, Dvv.zero());
+  });
+
+  test('reset emits a state change without triggering replication', () async {
+    await ess.add('one');
+    final changes = <void>[];
+    final replicationChanges = <void>[];
+    addTearDown(ess.changes.listen(changes.add).cancel);
+    addTearDown(ess.replicationChanges.listen(replicationChanges.add).cancel);
+
+    await ess.reset();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(changes, hasLength(1));
+    expect(replicationChanges, isEmpty);
+  });
+
+  test('a failed reset leaves committed state visible', () async {
+    final log = _FailingLog();
+    store = log;
+    ess = open();
+    await ess.add('one');
+    log.rejectReset = true;
+
+    await expectLater(ess.reset(), throwsException);
+
+    expect((await ess.latest()).events.single.event, 'one');
+    expect(ess.currentDvv, Dvv({local: 1}));
   });
 
   test('an empty candidate page produces an empty batch', () async {

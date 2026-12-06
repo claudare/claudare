@@ -86,6 +86,18 @@ void _eventLogTests(Future<EventLog> Function() create) {
     expect(end.cursor, second.cursor);
   });
 
+  test('reset clears the log and permits reusing event IDs', () async {
+    final firstPosition = await log.save(event(0, a, 1));
+    await log.save(event(1, b, 1));
+
+    await log.reset();
+
+    expect((await log.readPage(-1, 2)).data, isEmpty);
+    expect(await log.getReplicationEvents(Dvv.zero(), 2), isEmpty);
+    expect(await log.save(event(2, a, 1)), firstPosition);
+    expect((await log.readPage(-1, 2)).data.single.bytes, [2]);
+  });
+
   test(
     'replication limits the page after filtering by actor sequence',
     () async {

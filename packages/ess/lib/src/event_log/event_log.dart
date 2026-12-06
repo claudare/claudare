@@ -19,4 +19,7 @@ abstract interface class EventLog {
   /// Returns up to [pageSize] events ahead of [fromDvv] for their actor,
   /// in ascending position order.
   Future<List<ReplicatedEvent>> getReplicationEvents(Dvv fromDvv, int pageSize);
+
+  /// Clears the [EventLog].
+  Future<void> reset();
 }

@@ -30,6 +30,12 @@ class MemoryEventLog implements EventLog {
   }
 
   @override
+  Future<void> reset() async {
+    _events.clear();
+    _ids.clear();
+  }
+
+  @override
   Future<ReadResult<StoredEvent>> readPage(int cursor, int pageSize) async {
     final page = _events
         .where((event) => event.position > cursor)

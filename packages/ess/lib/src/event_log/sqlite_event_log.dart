@@ -51,6 +51,12 @@ class SqliteEventLog implements EventLog {
   });
 
   @override
+  Future<void> reset() => _database.transaction((tx) {
+    tx.execute('DELETE FROM ess_events');
+    tx.execute("DELETE FROM sqlite_sequence WHERE name = 'ess_events'");
+  });
+
+  @override
   Future<ReadResult<StoredEvent>> readPage(int cursor, int pageSize) async {
     RangeError.checkNotNegative(cursor + 1, 'cursor + 1');
     RangeError.checkNotNegative(pageSize, 'pageSize');

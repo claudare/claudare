@@ -19,6 +19,9 @@ abstract interface class LocalEss<TEvent, TState extends State<TEvent>> {
   /// Returns the state after replaying outstanding events.
   /// Take a snapshot of any data that must outlive the read.
   Future<TState> latest();
+
+  /// Clears the event log, state, and version vector, then emits [changes].
+  Future<void> reset();
 }
 
 abstract interface class ReplicationEss {
@@ -45,7 +48,7 @@ class Ess<TEvent, TState extends State<TEvent>>
   final int _readPageSize;
   final int _replicatePageSize;
 
-  /// Emits true for local commits and false for replicated commits.
+  /// Emits true for local commits and false for replicated commits and resets.
   final _changes = StreamController<bool>.broadcast();
 
   TState? _state;
@@ -137,6 +140,14 @@ class Ess<TEvent, TState extends State<TEvent>>
 
   @override
   Future<TState> latest() => _mutex.protect(_catchup);
+
+  @override
+  Future<void> reset() => _mutex.protect(() async {
+    await _store.reset();
+    _state = null;
+    _dvv = Dvv.zero();
+    _changes.add(false);
+  });
 
   Future<TState> _catchup() async {
     final current = _state;
