@@ -249,6 +249,8 @@ void main() {
     ('ws://', 'notes', false),
     ('ws://server.test', '', false),
     ('ws://server.test', '   ', false),
+    ('ws://server.test', 'notes-team', false),
+    ('ws://server.test', 'é', false),
     ('ws://server.test', 'notes', true),
     ('wss://server.test', 'notes', true),
   ]) {
@@ -291,18 +293,19 @@ void main() {
   testWidgets('Save trims URL and preserves entered group', (tester) async {
     final peering = (await _controlled());
     await _show(tester, peering);
-    await _edit(tester, url: ' ws://saved.test ', group: ' notes ');
+    await _edit(tester, url: ' ws://saved.test ', group: 'Notes01');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
     expect(peering.writes.single.url, 'ws://saved.test');
-    expect(peering.writes.single.group, ' notes ');
+    expect(peering.writes.single.group, 'Notes01');
     expect(find.text('Proxy Settings'), findsOneWidget);
   });
 
   for (final (url, group, error) in [
     ('invalid', 'notes', 'Enter a ws or wss URL with a host'),
-    ('ws://server.test', '', 'Enter a group'),
+    ('ws://server.test', '', 'Use ASCII letters and digits only'),
+    ('ws://server.test', 'notes-team', 'Use ASCII letters and digits only'),
   ]) {
     testWidgets('enabled transport rejects $error', (tester) async {
       final peering = await TestPeering().ready();
@@ -516,10 +519,9 @@ Future<void> _show(
                 MaterialPageRoute(
                   builder: (_) => ProxySettingsScreen(
                     peering: peering,
-                    config: ProxyTransportConfig(
-                      url: url ?? '',
-                      group: group ?? '',
-                    ),
+                    config: url == null && group == null
+                        ? ProxyTransportConfig.undefined()
+                        : ProxyTransportConfig(url: url!, group: group!),
                     testConnection: check ?? (_) async => true,
                   ),
                 ),

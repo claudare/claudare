@@ -182,7 +182,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         child: NoteSyncProvider(
           restartSync: _restartSync,
           coordinator: widget.bootstrap.syncCoordinator,
-          unavailableReason: widget.bootstrap.syncUnavailableReason,
           child: app,
         ),
       ),

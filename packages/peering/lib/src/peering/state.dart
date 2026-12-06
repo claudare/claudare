@@ -84,9 +84,8 @@ class PeeringState implements State<PeeringEvent> {
   );
 
   TransportQuery transportQuery() {
-    final url = _proxy.url.value;
     return TransportQuery._(
-      ProxyTransportConfig(url: url, group: _proxy.group.value),
+      ProxyTransportConfig(url: _proxy.url.value, group: _proxy.group.value),
     );
   }
 }

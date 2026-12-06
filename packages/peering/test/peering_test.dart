@@ -57,8 +57,9 @@ void main() {
     PeerRemoved(actor: key),
     PeerAccepted(actor: key),
     ProxyUpdated(
-      config: ProxyTransportConfig(url: 'https://proxy.example', group: 'home'),
+      config: ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
     ),
+    ProxyUpdated(config: ProxyTransportConfig.undefined()),
   ]) {
     test('${event.runtimeType} survives a codec round trip', () {
       final decoded = codec.decode(codec.encode(event));
@@ -81,6 +82,71 @@ void main() {
       }
     });
   }
+
+  for (final (url, group) in [
+    ('', 'notes'),
+    ('ws://example.test', ''),
+    ('ws://example.test', ' '),
+    ('ws://example.test', 'notes-team'),
+    ('ws://example.test', 'notes\n'),
+    ('ws://example.test', 'é'),
+    ('invalid', 'notes'),
+    ('https://example.test', 'notes'),
+    ('ws://', 'notes'),
+  ]) {
+    test('rejects invalid proxy configuration $url / $group', () {
+      expect(
+        () => ProxyTransportConfig(url: url, group: group),
+        throwsFormatException,
+      );
+      if (url.isNotEmpty || group.isNotEmpty) {
+        final bytes = utf8.encode(
+          jsonEncode({'type': ProxyUpdated.type, 'url': url, 'group': group}),
+        );
+        expect(() => codec.decode(bytes), throwsFormatException);
+      }
+    });
+  }
+
+  test('concurrent proxy updates preserve a whole configuration', () async {
+    await a.updateProxyTransport(
+      ProxyTransportConfig(url: 'ws://first.test', group: 'aA09'),
+    );
+    await b.updateProxyTransport(
+      ProxyTransportConfig(url: 'ws://second.test', group: 'second'),
+    );
+    await replicate(a, b);
+    await replicate(b, a);
+    final firstConfig = (await a.transport).proxyConfig();
+    final secondConfig = (await b.transport).proxyConfig();
+    expect((
+      firstConfig.url,
+      firstConfig.group,
+    ), anyOf(('ws://first.test', 'aA09'), ('ws://second.test', 'second')));
+    expect(
+      (secondConfig.url, secondConfig.group),
+      (firstConfig.url, firstConfig.group),
+    );
+  });
+
+  test('replication rejects an invalid proxy event', () async {
+    final event = ReplicatedEvent(
+      id: EventId(second, 1),
+      dep: Dvv.zero(),
+      bytes: utf8.encode(
+        jsonEncode({
+          'type': ProxyUpdated.type,
+          'url': 'ws://example.test',
+          'group': '',
+        }),
+      ),
+    );
+    await expectLater(
+      a.replication().addReplicatedEvent(event),
+      throwsFormatException,
+    );
+    expect((await a.transport).proxyConfig().isDefined, isFalse);
+  });
 
   for (final type in ['unknown', PeerSelfRegistered.type, PeerRenamed.type]) {
     test('rejects invalid $type payload', () {

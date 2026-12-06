@@ -180,30 +180,7 @@ void main() {
       await bootstrap.initialize(system: system);
       expect(transport.starts, 0);
       expect(bootstrap.syncCoordinator, isNull);
-      expect(bootstrap.syncUnavailableReason, 'Disabled');
     });
-  }
-
-  for (final (url, group) in <(String?, String?)>[
-    ('invalid', 'notes'),
-    ('https://example.test', 'notes'),
-    ('ws://', 'notes'),
-    ('ws://example.test', null),
-    ('ws://example.test', ' '),
-  ]) {
-    test(
-      'incomplete configuration $url / $group permits local Notes',
-      () async {
-        final transport = TestTransport();
-        final bootstrap = _bootstrap(transport);
-        final system = await _system(bootstrap, url: url, group: group);
-        final application = await bootstrap.initialize(system: system);
-        await application.command.createNote('local-note');
-        expect(transport.starts, 0);
-        expect(bootstrap.syncCoordinator, isNull);
-        expect(bootstrap.syncUnavailableReason, 'Not configured');
-      },
-    );
   }
 
   test(

@@ -47,10 +47,10 @@ class _SyncSetupState extends State<SyncSetup> {
       setState(() => _inputError = 'Enter a ws or wss URL with a host');
       return;
     }
-    if (group.trim().isEmpty) {
+    if (!ProxyTransportConfig.isValidGroup(group)) {
       setState(() {
         _inputError = null;
-        _groupError = 'Enter a group';
+        _groupError = 'Use ASCII letters and digits only';
       });
       return;
     }

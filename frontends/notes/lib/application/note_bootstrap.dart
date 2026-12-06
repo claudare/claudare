@@ -29,15 +29,11 @@ class NoteBootstrap {
   final NoteTransportFactory? _createTransport;
   NotesApp? _application;
   SyncCoordinator? _syncCoordinator;
-  String _syncUnavailableReason = 'Disabled';
   NoteSystem? _syncSystem;
   int _syncGeneration = 0;
 
   /// The current coordinator, when sync is enabled and configured.
   SyncCoordinator? get syncCoordinator => _syncCoordinator;
-
-  /// Explains why there is no current coordinator.
-  String get syncUnavailableReason => _syncUnavailableReason;
 
   Future<NoteSystem>? _systemInitialization;
   Future<NotesApp>? _initialization;
@@ -142,18 +138,7 @@ class NoteBootstrap {
     _syncCoordinator = null;
     await previous?.close();
     if (_closing != null || generation != _syncGeneration) return;
-    if (!config.isDefined) {
-      _syncUnavailableReason = 'Disabled';
-      return;
-    }
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        (uri.scheme != 'ws' && uri.scheme != 'wss') ||
-        uri.host.isEmpty ||
-        group.trim().isEmpty) {
-      _syncUnavailableReason = 'Not configured';
-      return;
-    }
+    if (!config.isDefined) return;
     final ids = IdGeneratorRandom();
     final coordinator = _syncCoordinator = SyncCoordinator(
       timeProvider: timeProvider,

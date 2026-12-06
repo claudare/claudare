@@ -4,7 +4,6 @@ import 'package:sync/sync.dart';
 /// Provides the current sync runtime.
 class NoteSyncProvider extends InheritedWidget {
   final SyncCoordinator? coordinator;
-  final String unavailableReason;
 
   /// Applies saved settings and refreshes the current sync runtime.
   final Future<void> Function() restartSync;
@@ -14,7 +13,6 @@ class NoteSyncProvider extends InheritedWidget {
     required super.child,
     required this.restartSync,
     this.coordinator,
-    this.unavailableReason = 'Disabled',
   });
 
   static NoteSyncProvider? maybeOf(BuildContext context) =>
@@ -26,6 +24,5 @@ class NoteSyncProvider extends InheritedWidget {
   @override
   bool updateShouldNotify(NoteSyncProvider oldWidget) =>
       coordinator != oldWidget.coordinator ||
-      unavailableReason != oldWidget.unavailableReason ||
       restartSync != oldWidget.restartSync;
 }

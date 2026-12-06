@@ -46,7 +46,7 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
     return uri;
   }
 
-  bool get _groupSet => _group.text.trim().isNotEmpty;
+  bool get _groupSet => ProxyTransportConfig.isValidGroup(_group.text);
   bool get _configured => _serverUri != null && _groupSet;
   bool get _changed =>
       _url.text.trim() != _savedUrl || _group.text != _savedGroup;
@@ -214,14 +214,16 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
                 initialData: coordinator?.snapshot,
                 builder: (context, snapshot) {
                   final data = snapshot.data;
-                  final status = switch (data?.connection) {
-                    SyncConnectionState.idle => 'Idle',
-                    SyncConnectionState.connecting => 'Connecting',
-                    SyncConnectionState.connected => 'Connected',
-                    SyncConnectionState.reconnecting => 'Reconnecting',
-                    SyncConnectionState.closed => 'Closed',
-                    null => runtime?.unavailableReason ?? 'Disabled',
-                  };
+                  final status = !_enabled
+                      ? 'Disabled'
+                      : switch (data?.connection) {
+                          SyncConnectionState.idle => 'Idle',
+                          SyncConnectionState.connecting => 'Connecting',
+                          SyncConnectionState.connected => 'Connected',
+                          SyncConnectionState.reconnecting => 'Reconnecting',
+                          SyncConnectionState.closed => 'Closed',
+                          null => 'Disconnected',
+                        };
                   return Column(
                     children: [
                       ListTile(
@@ -279,7 +281,9 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
             onChanged: _inputChanged,
             decoration: InputDecoration(
               labelText: 'Group',
-              errorText: _validate && !_groupSet ? 'Enter a group' : null,
+              errorText: _validate && !_groupSet
+                  ? 'Use ASCII letters and digits only'
+                  : null,
             ),
           ),
           if (_saveError != null) Text(_saveError!),

@@ -153,7 +153,7 @@ void main() {
     expect((await store.transport).proxyConfig().group, '0');
   });
 
-  for (final group in ['notes-team', '001']) {
+  for (final group in ['NotesTeam', '001']) {
     testWidgets('saves group "$group" as a string', (tester) async {
       final store = await TestPeering().ready();
       String? savedGroup;
@@ -167,6 +167,18 @@ void main() {
       await tester.pumpAndSettle();
       expect((await store.transport).proxyConfig().group, group);
       expect(savedGroup, group);
+    });
+  }
+
+  for (final group in ['', ' ', 'notes-team', 'é']) {
+    testWidgets('rejects invalid group "$group"', (tester) async {
+      final store = await TestPeering().ready();
+      await showSync(tester, store);
+      await tester.enterText(find.widgetWithText(TextField, 'Group'), group);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Use ASCII letters and digits only'), findsOneWidget);
+      expect((await store.transport).proxyConfig().isDefined, isFalse);
     });
   }
 
