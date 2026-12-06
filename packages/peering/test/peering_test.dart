@@ -41,18 +41,6 @@ void main() {
     }
   }
 
-  Future<void> replicateAcceptance(Peering to, PublicKey actor) {
-    final receiver = to.replication();
-    final dep = receiver.currentDvv;
-    return receiver.addReplicatedEvent(
-      ReplicatedEvent(
-        id: EventId(key, dep.getSequence(key) + 1),
-        dep: dep,
-        bytes: codec.encode(PeerAccepted(actor: actor)),
-      ),
-    );
-  }
-
   for (final event in [
     PeerSelfRegistered(actor: key, name: 'alice'),
     PeerRenamed(actor: key, newName: 'bob'),
@@ -92,26 +80,45 @@ void main() {
   });
 
   test('active peers exclude the local actor', () async {
-    await replicateAcceptance(a, first);
-    await replicateAcceptance(a, second);
+    await a.acceptPeer(first);
+    await a.acceptPeer(second);
     await replicate(b, a);
     expect((await a.query).activePeers(), [second]);
   });
 
+  test('acceptPeer activates an unknown peer locally', () async {
+    expect((await a.query).getPeer(key), isNull);
+    await a.acceptPeer(key);
+    expect((await a.query).activePeers(), [key]);
+  });
+
+  test('acceptPeer activates a registered peer locally', () async {
+    await replicate(b, a);
+    expect((await a.query).activePeers(), isEmpty);
+    await a.acceptPeer(second);
+    expect((await a.query).activePeers(), [second]);
+  });
+
+  test('acceptPeer requires local setup', () async {
+    final peering = await openPeering(MemoryEventLog(), first);
+    await expectLater(peering.acceptPeer(second), throwsStateError);
+  });
+
   test('replicated acceptance activates an unknown peer', () async {
-    await replicateAcceptance(b, first);
-    expect((await b.query).activePeers(), [first]);
+    await a.acceptPeer(key);
+    await replicate(a, b);
+    expect((await b.query).activePeers(), [key]);
   });
 
   test('reopening restores accepted peers', () async {
-    await replicateAcceptance(a, second);
+    await a.acceptPeer(second);
     final reopened = await openPeering(log, first);
     expect((await reopened.query).activePeers(), [second]);
   });
 
   test('reopening restores renamed and removed peers', () async {
     await replicate(b, a);
-    await replicateAcceptance(a, second);
+    await a.acceptPeer(second);
     await a.renamePeer(second, 'tablet');
     await a.removePeer(second);
     final reopened = await openPeering(log, first);

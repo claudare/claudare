@@ -49,6 +49,10 @@ class Peering {
     _needsSetup = false;
   }
 
+  Future<void> acceptPeer(PublicKey actor) async {
+    await _readyEss.add(PeerAccepted(actor: actor));
+  }
+
   Future<void> renamePeer(PublicKey actor, String newName) async {
     await _readyEss.add(PeerRenamed(actor: actor, newName: newName));
   }
