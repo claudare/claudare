@@ -34,6 +34,16 @@ class _State implements State<String> {
   }
 }
 
+class _CountingLog extends MemoryEventLog {
+  int reads = 0;
+
+  @override
+  Future<ReadResult<StoredEvent>> readPage(int cursor, int pageSize) {
+    reads++;
+    return super.readPage(cursor, pageSize);
+  }
+}
+
 class _FailingLog extends MemoryEventLog {
   bool rejectSave = false;
 
@@ -122,12 +132,24 @@ void main() {
     }
   });
 
-  test('replay resumes at the first rejected event', () async {
+  test('initialized state serves reads and writes without replay', () async {
+    final log = _CountingLog();
+    store = log;
+    ess = open();
+    await ess.latest();
+    await ess.add('one');
+    await ess.addReplicatedEvent(peer(1));
+    expect((await ess.latest()).events.map((e) => e.event), ['one', 'peer']);
+    expect(log.reads, 1);
+  });
+
+  test('failed initialization retries from an empty state', () async {
     await ess.add('one');
     await ess.add('two');
     ess = open();
     factory.rejected = 'two';
     await expectLater(ess.latest(), throwsException);
+    expect(ess.currentDvv, Dvv.zero());
     factory.rejected = null;
     expect((await ess.latest()).events.map((e) => e.event), ['one', 'two']);
   });

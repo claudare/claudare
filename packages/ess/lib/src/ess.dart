@@ -41,7 +41,7 @@ class Ess<TEvent, TState extends State<TEvent>>
   final EventCodec<TEvent> _codec;
   final StateFactory<TEvent, TState> _factory;
   final PublicKey _actor;
-  final ReadWriteMutex _mutex = ReadWriteMutex();
+  final _mutex = Mutex();
   final int _readPageSize;
   final int _replicatePageSize;
 
@@ -49,7 +49,6 @@ class Ess<TEvent, TState extends State<TEvent>>
   final _changes = StreamController<bool>.broadcast();
 
   TState? _state;
-  int _position = -1;
   Dvv _dvv = Dvv.zero();
 
   new({
@@ -74,7 +73,7 @@ class Ess<TEvent, TState extends State<TEvent>>
   }
 
   @override
-  Future<void> add(TEvent event) => _mutex.protectWrite(() async {
+  Future<void> add(TEvent event) => _mutex.protect(() async {
     final state = await _catchup();
     final pending = ReplicatedEvent(
       id: EventId(_actor, _dvv.getSequence(_actor) + 1),
@@ -86,7 +85,7 @@ class Ess<TEvent, TState extends State<TEvent>>
 
   @override
   Future<void> addReplicatedEvent(ReplicatedEvent incoming) =>
-      _mutex.protectWrite(() async {
+      _mutex.protect(() async {
         final state = await _catchup();
         if (!_dvv.canApply(incoming.id, incoming.dep)) {
           throw Exception('Cannot apply peer event');
@@ -109,10 +108,9 @@ class Ess<TEvent, TState extends State<TEvent>>
       EventEnvelope(id: pending.id, dep: pending.dep.clone(), event: event),
     );
     try {
-      _position = await _store.save(pending);
+      await _store.save(pending);
     } catch (_) {
       _state = null;
-      _position = -1;
       _dvv = Dvv.zero();
       rethrow;
     }
@@ -120,37 +118,36 @@ class Ess<TEvent, TState extends State<TEvent>>
     _changes.add(isLocal);
   }
 
-  void _advance(StoredEvent event) {
-    _position = event.position;
-    _dvv.setSequence(event.id.actor, event.id.sequence);
+  @override
+  Future<List<ReplicatedEvent>> getEventsToReplicate(Dvv fromDvv) async {
+    final peerDvv = fromDvv.clone();
+    final candidates = await _store.getReplicationEvents(
+      peerDvv,
+      _replicatePageSize,
+    );
+    final batch = <ReplicatedEvent>[];
+    for (final candidate in candidates) {
+      if (peerDvv.canApply(candidate.id, candidate.dep)) {
+        batch.add(candidate);
+        peerDvv.setSequence(candidate.id.actor, candidate.id.sequence);
+      }
+    }
+    return batch;
   }
 
   @override
-  Future<List<ReplicatedEvent>> getEventsToReplicate(Dvv fromDvv) =>
-      _mutex.protectRead(() async {
-        final candidates = await _store.getReplicationEvents(
-          fromDvv,
-          _replicatePageSize,
-        );
-        final peerDvv = fromDvv.clone();
-        final batch = <ReplicatedEvent>[];
-        for (final candidate in candidates) {
-          if (peerDvv.canApply(candidate.id, candidate.dep)) {
-            batch.add(candidate);
-            peerDvv.setSequence(candidate.id.actor, candidate.id.sequence);
-          }
-        }
-        return batch;
-      });
-
-  @override
-  Future<TState> latest() => _mutex.protectWrite(_catchup);
+  Future<TState> latest() => _mutex.protect(_catchup);
 
   Future<TState> _catchup() async {
-    final state = _state ??= await _factory.create();
+    final current = _state;
+    if (current != null) return current;
+
+    final state = await _factory.create();
+    final dvv = Dvv.zero();
+    var cursor = -1;
     while (true) {
-      final page = await _store.readPage(_position, _readPageSize);
-      if (page.data.isEmpty) return state;
+      final page = await _store.readPage(cursor, _readPageSize);
+      if (page.data.isEmpty) break;
       for (final stored in page.data) {
         await state.apply(
           EventEnvelope(
@@ -159,8 +156,12 @@ class Ess<TEvent, TState extends State<TEvent>>
             event: _codec.decode(stored.bytes),
           ),
         );
-        _advance(stored);
+        dvv.setSequence(stored.id.actor, stored.id.sequence);
       }
+      cursor = page.cursor;
     }
+    _state = state;
+    _dvv = dvv;
+    return state;
   }
 }
