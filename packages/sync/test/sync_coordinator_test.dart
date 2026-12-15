@@ -196,7 +196,7 @@ void main() {
 
   test('diagnostics list admitted peers until their session closes', () async {
     final h = await _Harness.create();
-    final lookup = Completer<MembershipQuery>();
+    final lookup = Completer<PeeringQuery>();
     h.identities.lookup = () => lookup.future;
     final peer = h.discover();
     await flushMessages();
@@ -372,7 +372,7 @@ void main() {
     final h = await _Harness.create();
     final active = h.discover();
     await flushMessages();
-    final lookup = Completer<MembershipQuery>();
+    final lookup = Completer<PeeringQuery>();
     h.identities.lookup = () => lookup.future;
     final pending = h.discover(
       actor: (await h.identities.allPeers()).last.toString(),
@@ -631,7 +631,7 @@ void main() {
 
   test('superseded admission cannot replace the current session', () async {
     final h = await _Harness.create();
-    final lookup = Completer<MembershipQuery>();
+    final lookup = Completer<PeeringQuery>();
     h.identities.lookup = () => lookup.future;
     final old = h.discover();
     await flushMessages();
@@ -648,7 +648,7 @@ void main() {
 
   test('channel closure during admission prevents replication', () async {
     final h = await _Harness.create();
-    final lookup = Completer<MembershipQuery>();
+    final lookup = Completer<PeeringQuery>();
     h.identities.lookup = () => lookup.future;
     final peer = h.discover();
     await flushMessages();
@@ -662,7 +662,7 @@ void main() {
 
   test('messages received during admission are retained', () async {
     final h = await _Harness.create();
-    final lookup = Completer<MembershipQuery>();
+    final lookup = Completer<PeeringQuery>();
     h.identities.lookup = () => lookup.future;
     final peer = h.discover();
     peer.send(CommandReplicationMessageDependency(CommandDependency()));
@@ -675,7 +675,7 @@ void main() {
 
   test('channel errors during admission prevent replication', () async {
     final h = await _Harness.create();
-    final lookup = Completer<MembershipQuery>();
+    final lookup = Completer<PeeringQuery>();
     h.identities.lookup = () => lookup.future;
     final peer = h.discover();
     await flushMessages();
@@ -733,7 +733,7 @@ void main() {
   for (final fails in [false, true]) {
     test('close during identity lookup ignores late result: $fails', () async {
       final h = await _Harness.create();
-      final lookup = Completer<MembershipQuery>();
+      final lookup = Completer<PeeringQuery>();
       h.identities.lookup = () => lookup.future;
       final peer = h.discover();
       await flushMessages();
@@ -959,8 +959,8 @@ class _Transport implements Transport {
 class _Identities extends Peering {
   _Identities()
     : super(eventLog: MemoryEventLog(), actor: PublicKey.staticValue(0));
-  Future<MembershipQuery> Function()? lookup;
-  Future<MembershipQuery> get snapshot => super.membership;
+  Future<PeeringQuery> Function()? lookup;
+  Future<PeeringQuery> get snapshot => super.query;
   Future<List<PublicKey>> allPeers() async => (await snapshot).activePeers();
   Future<void> deleteAllPeers() async {
     for (final key in await allPeers()) {
@@ -969,7 +969,7 @@ class _Identities extends Peering {
   }
 
   @override
-  Future<MembershipQuery> get membership => lookup?.call() ?? snapshot;
+  Future<PeeringQuery> get query => lookup?.call() ?? snapshot;
 }
 
 class _Peer {

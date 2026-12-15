@@ -22,9 +22,6 @@ class _PairingScannerScreenState extends State<PairingScannerScreen> {
     final PairingMessage message;
     try {
       message = PairingMessage.fromBytes(capture.barcode.bytes);
-      if (message.relay case final relay?) {
-        ProxyTransportConfig(url: relay.url, group: relay.group);
-      }
     } catch (_) {
       // catching all errors for now
       setState(() => _invalid = true);

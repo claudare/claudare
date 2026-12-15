@@ -1,5 +1,6 @@
 import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
+import 'package:peering/src/pairing/pairing_message.dart';
 import 'package:peering/src/peering/transport.dart';
 
 import 'events.dart';
@@ -79,32 +80,28 @@ class PeeringState implements State<PeeringEvent> {
     }
   }
 
-  MembershipQuery membershipQuery(PublicKey ownActor) => MembershipQuery._(
+  PeeringQuery query(PublicKey ownActor) => PeeringQuery._(
     Map.unmodifiable({
       for (final entry in _peers.entries)
         entry.key: PeerData._fromState(entry.key, entry.value),
     }),
     ownActor,
+    _proxy.url.value == null
+        ? null
+        : ProxyTransportConfig(
+            url: _proxy.url.value!,
+            group: _proxy.group.value!,
+          ),
   );
-
-  TransportQuery transportQuery() {
-    return TransportQuery._(
-      _proxy.url.value == null
-          ? null
-          : ProxyTransportConfig(
-              url: _proxy.url.value!,
-              group: _proxy.group.value!,
-            ),
-    );
-  }
 }
 
-/// A snapshot of peer membership from the local actor's perspective.
-class MembershipQuery {
+/// A snapshot of peer membership and transport settings.
+class PeeringQuery {
   final Map<PublicKey, PeerData> _peers;
   final PublicKey _ownActor;
+  final ProxyTransportConfig? _proxyConfig;
 
-  new _(this._peers, this._ownActor);
+  new _(this._peers, this._ownActor, this._proxyConfig);
 
   PeerData? getPeer(PublicKey actor) {
     return _peers[actor];
@@ -128,23 +125,27 @@ class MembershipQuery {
           .map((p) => p.actor),
     );
   }
+
+  ProxyTransportConfig? proxyConfig() {
+    return _proxyConfig;
+  }
+
+  PairingMessage pairingMessage() {
+    final own = ownPeer();
+    if (own == null) {
+      throw StateError('Own peer does not exist');
+    }
+    return PairingMessage(
+      initiator: own.actor,
+      name: own.name,
+      relay: _proxyConfig,
+    );
+  }
 }
 
 class PeeringStateFactory implements StateFactory<PeeringEvent, PeeringState> {
   @override
   PeeringState create() {
     return PeeringState();
-  }
-}
-
-/// A snapshot of the shared transport configuration.
-class TransportQuery {
-  final ProxyTransportConfig? _proxyConfig;
-
-  new _(this._proxyConfig);
-
-  /// Returns the proxy configuration, or null when disabled.
-  ProxyTransportConfig? proxyConfig() {
-    return _proxyConfig;
   }
 }

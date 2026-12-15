@@ -261,7 +261,7 @@ class SyncCoordinator {
           },
         ),
       );
-      final membership = await peering.membership;
+      final membership = await peering.query;
       final peer = PublicKey.fromString(session.peer.actor);
       if (!_admitted(generation, session)) return;
       final record = membership.getPeer(peer);

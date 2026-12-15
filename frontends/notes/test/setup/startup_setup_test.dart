@@ -59,7 +59,7 @@ void main() {
       );
       expect(NotesAppProvider.of(context), same(application));
       expect(await readWidgetNoteList(tester, application), hasLength(1));
-      expect((await system.peering.transport).proxyConfig()!.group, 'changed');
+      expect((await system.peering.query).proxyConfig()!.group, 'changed');
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.text('Connected'), findsOneWidget);
@@ -104,7 +104,7 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(
-        (await system.peering.transport).proxyConfig() != null,
+        (await system.peering.query).proxyConfig() != null,
         !initiallyEnabled,
       );
       if (initiallyEnabled) {
@@ -146,12 +146,12 @@ void main() {
         );
         await tester.tap(find.text('Continue'));
         await tester.pumpAndSettle();
-        expect((await system.peering.membership).ownPeer()!.name, 'Laptop');
+        expect((await system.peering.query).ownPeer()!.name, 'Laptop');
         expect(find.byType(SyncSetup), findsOneWidget);
         await tester.tap(find.text(skip ? 'Skip' : 'Continue'));
         await tester.pumpAndSettle();
         expect(find.byType(HomeScreen), findsOneWidget);
-        expect((await system.peering.transport).proxyConfig() != null, !skip);
+        expect((await system.peering.query).proxyConfig() != null, !skip);
         await launch();
         expect(find.byType(HomeScreen), findsOneWidget);
       },

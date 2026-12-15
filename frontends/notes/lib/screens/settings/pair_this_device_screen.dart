@@ -49,41 +49,22 @@ class _PairThisDeviceScreenState extends State<PairThisDeviceScreen> {
     });
     try {
       if (!_restartPending) {
-        final membership = await widget.peering.membership;
-        final peer = membership.getPeer(message.initiator);
-        final rejection = switch (peer) {
-          _ when membership.ownPeer()?.actor == message.initiator =>
-            'This QR code belongs to this device.',
-          PeerData(removed: true) => 'This device was removed.',
-          _ => null,
-        };
-        if (rejection != null) {
-          if (mounted) {
-            setState(() {
-              _pendingPairing = null;
-              _scanError = rejection;
-            });
-          }
-          return;
-        }
-        if (peer?.accepted != true) {
-          await widget.peering.acceptPeer(message.initiator);
-        }
-        if ((peer == null || peer.name.isEmpty) && message.name.isNotEmpty) {
-          await widget.peering.renamePeer(message.initiator, message.name);
-        }
-        if (message.relay case final relay?) {
-          final config = (await widget.peering.transport).proxyConfig();
-          if (config?.url != relay.url || config?.group != relay.group) {
-            await widget.peering.updateProxyTransport(
-              ProxyTransportConfig(url: relay.url, group: relay.group),
-            );
-          }
-        }
+        await widget.peering.addPairingMessage(message);
         _restartPending = true;
       }
       await sync?.restartSync();
       if (mounted) Navigator.of(context).pop();
+    } on PairingRejection catch (rejection) {
+      if (mounted) {
+        setState(() {
+          _pendingPairing = null;
+          _scanError = switch (rejection) {
+            PairingRejection.ownDevice =>
+              'This QR code belongs to this device.',
+            PairingRejection.removedDevice => 'This device was removed.',
+          };
+        });
+      }
     } on Exception {
       if (mounted) {
         setState(() {
@@ -120,7 +101,7 @@ class _PairThisDeviceScreenState extends State<PairThisDeviceScreen> {
       _error = null;
     });
     try {
-      final membership = await widget.peering.membership;
+      final membership = await widget.peering.query;
       if (membership.getPeer(actor) != null) {
         if (mounted) {
           setState(() {

@@ -18,11 +18,11 @@ class DevicesScreen extends StatefulWidget {
 }
 
 class _DevicesScreenState extends State<DevicesScreen> {
-  late Future<MembershipQuery> _membership = widget.peering.membership;
+  late Future<PeeringQuery> _membership = widget.peering.query;
 
   void _reload() {
     setState(() {
-      _membership = widget.peering.membership;
+      _membership = widget.peering.query;
     });
   }
 
@@ -37,7 +37,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final coordinator = NoteSyncProvider.maybeOf(context)?.coordinator;
     return Scaffold(
       appBar: AppBar(title: const Text('Devices')),
-      body: FutureBuilder<MembershipQuery>(
+      body: FutureBuilder<PeeringQuery>(
         future: _membership,
         builder: (context, snapshot) {
           final membership = snapshot.data;
@@ -52,9 +52,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     ? null
                     : () => _open(
                         PairAnotherDeviceScreen(
-                          actor: own.actor,
-                          name: own.name,
-                          transport: widget.peering.transport,
+                          message: membership!.pairingMessage(),
                         ),
                       ),
               ),

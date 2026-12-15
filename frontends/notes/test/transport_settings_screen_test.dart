@@ -24,13 +24,13 @@ void main() {
       await tester.pump();
       expect(_field(tester, 'Server URL').controller!.text, url);
       expect(_field(tester, 'Group').controller!.text, 'notes');
-      expect((await peering.transport).proxyConfig()!.url, 'wss://before.test');
+      expect((await peering.query).proxyConfig()!.url, 'wss://before.test');
       expect(find.text('Restart required'), findsNothing);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect((await peering.transport).proxyConfig()!.url, url);
-      expect((await peering.transport).proxyConfig()!.group, 'notes');
-      expect((await peering.transport).proxyConfig() != null, isTrue);
+      expect((await peering.query).proxyConfig()!.url, url);
+      expect((await peering.query).proxyConfig()!.group, 'notes');
+      expect((await peering.query).proxyConfig() != null, isTrue);
       expect(find.text('Proxy Settings'), findsOneWidget);
     });
 
@@ -42,7 +42,7 @@ void main() {
       await _edit(tester, url: 'wss://custom.test', group: 'notes');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect((await peering.transport).proxyConfig()!.url, 'wss://custom.test');
+      expect((await peering.query).proxyConfig()!.url, 'wss://custom.test');
     });
 
     for (final success in [true, false]) {
@@ -106,7 +106,7 @@ void main() {
         find.text('Could not save transport settings. Try again.'),
         findsNothing,
       );
-      expect((await peering.transport).proxyConfig() != null, isFalse);
+      expect((await peering.query).proxyConfig() != null, isFalse);
     });
   }
 
@@ -121,8 +121,8 @@ void main() {
       url: 'ws://before.test',
       group: 'old',
       restartSync: () async {
-        expect((await peering.transport).proxyConfig()!.url, 'ws://after.test');
-        expect((await peering.transport).proxyConfig()!.group, 'new');
+        expect((await peering.query).proxyConfig()!.url, 'ws://after.test');
+        expect((await peering.query).proxyConfig()!.group, 'new');
         restarts++;
       },
     );
@@ -135,8 +135,8 @@ void main() {
     expect(find.text('Restart required'), findsNothing);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect((await peering.transport).proxyConfig()!.url, 'ws://after.test');
-    expect((await peering.transport).proxyConfig()!.group, 'new');
+    expect((await peering.query).proxyConfig()!.url, 'ws://after.test');
+    expect((await peering.query).proxyConfig()!.group, 'new');
     expect(restarts, 1);
     expect(find.text('Proxy Settings'), findsOneWidget);
     expect(_button(tester, 'Save').onPressed, isNull);
@@ -184,7 +184,7 @@ void main() {
     await _edit(tester, url: 'ws://changed.test', group: 'notes');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect((await peering.transport).proxyConfig() != null, isTrue);
+    expect((await peering.query).proxyConfig() != null, isTrue);
     expect(
       find.text(
         'Settings saved, but replication could not be restarted. '
@@ -262,7 +262,7 @@ void main() {
       await _edit(tester, url: url, group: group);
 
       expect(_testTile(tester).onTap != null, configured);
-      expect((await peering.transport).proxyConfig() != null, isFalse);
+      expect((await peering.query).proxyConfig() != null, isFalse);
     });
   }
 
@@ -281,12 +281,12 @@ void main() {
     );
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect((await peering.transport).proxyConfig() != null, isTrue);
+    expect((await peering.query).proxyConfig() != null, isTrue);
     await tester.tap(find.text('Disable Transport'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Disable'));
     await tester.pumpAndSettle();
-    expect((await peering.transport).proxyConfig() != null, isFalse);
+    expect((await peering.query).proxyConfig() != null, isFalse);
     expect(_button(tester, 'Save').onPressed, isNull);
   });
 
@@ -315,7 +315,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text(error), findsOneWidget);
-      expect((await peering.transport).proxyConfig() != null, isFalse);
+      expect((await peering.query).proxyConfig() != null, isFalse);
       await _edit(tester, url: 'ws://server.test', group: 'notes');
       expect(find.text(error), findsNothing);
     });
@@ -328,7 +328,7 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
-    expect((await peering.transport).proxyConfig() != null, isFalse);
+    expect((await peering.query).proxyConfig() != null, isFalse);
   });
 
   testWidgets('pending save blocks editing and repeated saves', (tester) async {
@@ -369,11 +369,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('private data'), findsNothing);
-    expect((await peering.transport).proxyConfig() != null, isFalse);
+    expect((await peering.query).proxyConfig() != null, isFalse);
     peering.beforeWrite = null;
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect((await peering.transport).proxyConfig() != null, isTrue);
+    expect((await peering.query).proxyConfig() != null, isTrue);
   });
 
   for (final (server, health) in [
@@ -402,7 +402,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(requested.toString(), health);
-      expect((await peering.transport).proxyConfig() != null, isFalse);
+      expect((await peering.query).proxyConfig() != null, isFalse);
     });
   }
 

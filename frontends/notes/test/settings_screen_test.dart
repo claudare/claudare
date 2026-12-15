@@ -391,10 +391,10 @@ class _ControlledPeering extends TestPeering {
   Future<void> Function()? read;
   int reads = 0;
   @override
-  Future<TransportQuery> get transport async {
+  Future<PeeringQuery> get query async {
     reads++;
     await read?.call();
-    return super.transport;
+    return super.query;
   }
 }
 

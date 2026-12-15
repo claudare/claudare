@@ -2,20 +2,13 @@ import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:common/common.dart';
-
-/// A relay endpoint used to complete pairing.
-class PairingRelayConfig {
-  final String url;
-  final String group;
-
-  new({required this.url, required this.group});
-}
+import 'package:peering/src/peering/transport.dart';
 
 /// The pairing payload shown or scanned through a QR code.
 class PairingMessage {
   final PublicKey initiator;
   final String name;
-  final PairingRelayConfig? relay;
+  final ProxyTransportConfig? relay;
 
   new({required this.initiator, required this.name, this.relay});
 
@@ -34,14 +27,18 @@ class PairingMessage {
       final relay = switch (json['relay']) {
         null => null,
         {'url': final String url, 'group': final String group} =>
-          PairingRelayConfig(url: url, group: group),
+          ProxyTransportConfig(url: url, group: group),
         _ => throw const FormatException('Invalid pairing relay'),
       };
-      return PairingMessage(
-        initiator: PublicKey.fromString(initiator),
-        name: name,
-        relay: relay,
-      );
+      try {
+        return PairingMessage(
+          initiator: PublicKey.fromString(initiator),
+          name: name,
+          relay: relay,
+        );
+      } on ArgumentError {
+        throw const FormatException('Invalid pairing public key');
+      }
     }
     throw const FormatException('Invalid pairing message');
   }

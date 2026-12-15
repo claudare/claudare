@@ -15,19 +15,19 @@ class TransportsScreen extends StatefulWidget {
 }
 
 class _TransportsScreenState extends State<TransportsScreen> {
-  late Future<TransportQuery> _transport = widget.peering.transport;
+  late Future<PeeringQuery> _transport = widget.peering.query;
 
   @override
   void didUpdateWidget(TransportsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.peering != widget.peering) {
-      _transport = widget.peering.transport;
+      _transport = widget.peering.query;
     }
   }
 
   void _reload() {
     setState(() {
-      _transport = widget.peering.transport;
+      _transport = widget.peering.query;
     });
   }
 
@@ -46,7 +46,7 @@ class _TransportsScreenState extends State<TransportsScreen> {
     final coordinator = NoteSyncProvider.maybeOf(context)?.coordinator;
     return Scaffold(
       appBar: AppBar(title: const Text('Transports')),
-      body: FutureBuilder<TransportQuery>(
+      body: FutureBuilder<PeeringQuery>(
         future: _transport,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {

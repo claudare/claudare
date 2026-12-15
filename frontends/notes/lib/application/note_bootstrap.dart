@@ -130,7 +130,7 @@ class NoteBootstrap {
   Future<void> _reloadSync(NoteSystem system) async {
     final actor = system.identity.publicKey.toString();
     final generation = ++_syncGeneration;
-    final config = (await system.peering.transport).proxyConfig();
+    final config = (await system.peering.query).proxyConfig();
     if (_closing != null || generation != _syncGeneration) return;
     final previous = _syncCoordinator;
     _syncCoordinator = null;

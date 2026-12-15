@@ -11,7 +11,7 @@ void main() {
   });
 
   test('pairing message survives a byte round trip', () {
-    final relay = PairingRelayConfig(
+    final relay = ProxyTransportConfig(
       url: 'wss://relay.example',
       group: 'notes',
     );

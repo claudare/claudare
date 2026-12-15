@@ -10,7 +10,7 @@ void main() {
   final second = PublicKey.staticValue(2);
   final key = PublicKey.staticValue(3);
   final codec = PeeringEventCodec();
-  late MemoryEventLog log;
+  late _FailingProxyLog log;
   late Peering a;
   late Peering b;
 
@@ -21,7 +21,7 @@ void main() {
   }
 
   setUp(() async {
-    log = MemoryEventLog();
+    log = _FailingProxyLog();
     a = await openPeering(log, first);
     b = await openPeering(MemoryEventLog(), second);
     await a.selfRegister('phone');
@@ -38,15 +38,75 @@ void main() {
     }
   }
 
-  test('disabling the proxy clears the saved configuration', () async {
-    expect((await a.transport).proxyConfig() != null, isFalse);
+  test('applies the peer and proxy from a pairing message', () async {
+    await b.updateProxyTransport(
+      ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
+    );
+    await a.addPairingMessage((await b.query).pairingMessage());
+
+    final snapshot = await (await openPeering(log, first)).query;
+    expect(snapshot.activePeers(), [second]);
+    expect(snapshot.getPeer(second)?.name, 'laptop');
+    expect(snapshot.proxyConfig()?.url, 'wss://proxy.example');
+    expect(snapshot.proxyConfig()?.group, 'home');
+  });
+
+  test('pairing without a relay preserves the configured proxy', () async {
     await a.updateProxyTransport(
       ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
     );
-    expect((await a.transport).proxyConfig() != null, isTrue);
+    await a.addPairingMessage((await b.query).pairingMessage());
+
+    final snapshot = await a.query;
+    expect(snapshot.activePeers(), [second]);
+    expect(snapshot.proxyConfig()?.url, 'wss://proxy.example');
+  });
+
+  test('rejects pairing with the local device', () async {
+    final message = (await a.query).pairingMessage();
+    await expectLater(
+      a.addPairingMessage(message),
+      throwsA(PairingRejection.ownDevice),
+    );
+  });
+
+  test('rejects pairing with a removed peer', () async {
+    await a.acceptPeer(second);
+    await a.removePeer(second);
+    await expectLater(
+      a.addPairingMessage((await b.query).pairingMessage()),
+      throwsA(PairingRejection.removedDevice),
+    );
+  });
+
+  test('retry writes only the proxy after a partial pairing save', () async {
+    await b.updateProxyTransport(
+      ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
+    );
+    final message = (await b.query).pairingMessage();
+    log.failProxy = true;
+    await expectLater(a.addPairingMessage(message), throwsException);
+    expect((await a.query).getPeer(second)?.name, 'laptop');
+    final beforeRetry = a.replication().currentDvv;
+
+    log.failProxy = false;
+    await a.addPairingMessage(message);
+    expect((await a.query).proxyConfig()?.group, 'home');
+    expect(
+      await a.replication().getEventsToReplicate(beforeRetry),
+      hasLength(1),
+    );
+  });
+
+  test('disabling the proxy clears the saved configuration', () async {
+    expect((await a.query).proxyConfig() != null, isFalse);
+    await a.updateProxyTransport(
+      ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
+    );
+    expect((await a.query).proxyConfig() != null, isTrue);
     await a.updateProxyTransport(null);
     final reopened = await openPeering(log, first);
-    final config = (await reopened.transport).proxyConfig();
+    final config = (await reopened.query).proxyConfig();
     expect(config, isNull);
   });
 
@@ -116,8 +176,8 @@ void main() {
     );
     await replicate(a, b);
     await replicate(b, a);
-    final firstConfig = (await a.transport).proxyConfig();
-    final secondConfig = (await b.transport).proxyConfig();
+    final firstConfig = (await a.query).proxyConfig();
+    final secondConfig = (await b.query).proxyConfig();
     expect((
       firstConfig!.url,
       firstConfig.group,
@@ -144,7 +204,7 @@ void main() {
       a.replication().addReplicatedEvent(event),
       throwsFormatException,
     );
-    expect((await a.transport).proxyConfig() != null, isFalse);
+    expect((await a.query).proxyConfig() != null, isFalse);
   });
 
   for (final type in ['unknown', PeerSelfRegistered.type, PeerRenamed.type]) {
@@ -158,7 +218,7 @@ void main() {
 
   test('replicated creation includes the initial name', () async {
     await replicate(a, b);
-    final peer = (await b.membership).otherPeers().single;
+    final peer = (await b.query).otherPeers().single;
     expect(peer.name, 'phone');
     expect(peer.accepted, isFalse);
   });
@@ -167,20 +227,20 @@ void main() {
     await a.acceptPeer(first);
     await a.acceptPeer(second);
     await replicate(b, a);
-    expect((await a.membership).activePeers(), [second]);
+    expect((await a.query).activePeers(), [second]);
   });
 
   test('acceptPeer activates an unknown peer locally', () async {
-    expect((await a.membership).getPeer(key), isNull);
+    expect((await a.query).getPeer(key), isNull);
     await a.acceptPeer(key);
-    expect((await a.membership).activePeers(), [key]);
+    expect((await a.query).activePeers(), [key]);
   });
 
   test('acceptPeer activates a registered peer locally', () async {
     await replicate(b, a);
-    expect((await a.membership).activePeers(), isEmpty);
+    expect((await a.query).activePeers(), isEmpty);
     await a.acceptPeer(second);
-    expect((await a.membership).activePeers(), [second]);
+    expect((await a.query).activePeers(), [second]);
   });
 
   test('acceptPeer requires local setup', () async {
@@ -191,13 +251,13 @@ void main() {
   test('replicated acceptance activates an unknown peer', () async {
     await a.acceptPeer(key);
     await replicate(a, b);
-    expect((await b.membership).activePeers(), [key]);
+    expect((await b.query).activePeers(), [key]);
   });
 
   test('reopening restores accepted peers', () async {
     await a.acceptPeer(second);
     final reopened = await openPeering(log, first);
-    expect((await reopened.membership).activePeers(), [second]);
+    expect((await reopened.query).activePeers(), [second]);
   });
 
   test('reopening restores renamed and removed peers', () async {
@@ -206,17 +266,17 @@ void main() {
     await a.renamePeer(second, 'tablet');
     await a.removePeer(second);
     final reopened = await openPeering(log, first);
-    final query = await reopened.membership;
+    final query = await reopened.query;
     expect(query.activePeers(), isEmpty);
     expect(query.otherPeers().single.name, 'tablet');
     expect(query.otherPeers().single.removed, isTrue);
   });
 
   test('a query retains the local name from when it was read', () async {
-    final snapshot = await a.membership;
+    final snapshot = await a.query;
     await a.selfRegister('other');
     expect(snapshot.ownPeer()?.name, 'phone');
-    expect((await a.membership).ownPeer()?.name, 'other');
+    expect((await a.query).ownPeer()?.name, 'other');
   });
 
   test('creating a removed peer preserves its removal', () async {
@@ -225,7 +285,7 @@ void main() {
     await replicate(a, b);
     await b.selfRegister('other');
     await replicate(b, a);
-    final stored = (await a.membership).otherPeers().single;
+    final stored = (await a.query).otherPeers().single;
     expect(stored.name, 'other');
     expect(stored.removed, isTrue);
   });
@@ -233,8 +293,8 @@ void main() {
   test('concurrent registrations converge on both peers', () async {
     await replicate(b, a);
     await replicate(a, b);
-    expect((await a.membership).otherPeers().single.actor, second);
-    expect((await b.membership).otherPeers().single.actor, first);
+    expect((await a.query).otherPeers().single.actor, second);
+    expect((await b.query).otherPeers().single.actor, first);
   });
 
   test('concurrent renames converge on the same name', () async {
@@ -244,8 +304,8 @@ void main() {
     await b.renamePeer(first, 'second');
     await replicate(a, b);
     await replicate(b, a);
-    expect((await a.membership).ownPeer()?.name, 'first');
-    expect((await b.membership).otherPeers().single.name, 'first');
+    expect((await a.query).ownPeer()?.name, 'first');
+    expect((await b.query).otherPeers().single.name, 'first');
   });
 
   test('replicated removal of a missing peer is rejected', () async {
@@ -258,6 +318,18 @@ void main() {
       a.replication().addReplicatedEvent(removal),
       throwsException,
     );
-    expect((await a.membership).otherPeers(), isEmpty);
+    expect((await a.query).otherPeers(), isEmpty);
   });
+}
+
+class _FailingProxyLog extends MemoryEventLog {
+  bool failProxy = false;
+
+  @override
+  Future<int> save(ReplicatedEvent event) async {
+    if (failProxy && PeeringEventCodec().decode(event.bytes) is ProxyUpdated) {
+      throw Exception('Proxy write failed');
+    }
+    return super.save(event);
+  }
 }

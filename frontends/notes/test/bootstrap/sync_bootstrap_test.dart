@@ -434,11 +434,11 @@ class _DelayedPeering extends TestPeering {
   final readStarted = Completer<void>();
 
   @override
-  Future<TransportQuery> get transport async {
+  Future<PeeringQuery> get query async {
     final held = gate;
     if (held != null && !readStarted.isCompleted) readStarted.complete();
     if (failReads) throw Exception('read failed');
-    final value = await super.transport;
+    final value = await super.query;
     await held?.future;
     return value;
   }

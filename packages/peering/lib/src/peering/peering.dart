@@ -2,10 +2,14 @@ import 'dart:async';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:ess/ess.dart';
+import 'package:peering/src/pairing/pairing_message.dart';
 import 'package:peering/src/peering/transport.dart';
 
 import 'events.dart';
 import 'state.dart';
+
+/// Reasons a [PairingMessage] cannot be applied.
+enum PairingRejection implements Exception { ownDevice, removedDevice }
 
 class Peering {
   final Ess<PeeringEvent, PeeringState> _ess;
@@ -25,7 +29,7 @@ class Peering {
       throw StateError('already initialized');
     }
     final state = await _ess.latest();
-    _needsSetup = state.membershipQuery(_ess.actor).ownPeer() == null;
+    _needsSetup = state.query(_ess.actor).ownPeer() == null;
     _isInitialized = true;
   }
 
@@ -47,6 +51,25 @@ class Peering {
     _needsSetup = false;
   }
 
+  /// Accepts the peer and applies any relay included in [message].
+  Future<void> addPairingMessage(PairingMessage message) async {
+    final snapshot = await query;
+    final actor = message.initiator;
+    if (actor == _ess.actor) throw PairingRejection.ownDevice;
+    final peer = snapshot.getPeer(actor);
+    if (peer?.removed == true) throw PairingRejection.removedDevice;
+    if (peer?.accepted != true) await acceptPeer(actor);
+    if ((peer == null || peer.name.isEmpty) && message.name.isNotEmpty) {
+      await renamePeer(actor, message.name);
+    }
+    if (message.relay case final relay?) {
+      final config = snapshot.proxyConfig();
+      if (config?.url != relay.url || config?.group != relay.group) {
+        await updateProxyTransport(relay);
+      }
+    }
+  }
+
   Future<void> updateProxyTransport(ProxyTransportConfig? config) async {
     await _readyEss.add(ProxyUpdated(config: config));
   }
@@ -63,13 +86,9 @@ class Peering {
     await _readyEss.add(PeerRemoved(actor: actor));
   }
 
-  Future<MembershipQuery> get membership async {
+  Future<PeeringQuery> get query async {
     final ess = _readyEss;
-    return (await ess.latest()).membershipQuery(ess.actor);
-  }
-
-  Future<TransportQuery> get transport async {
-    return (await _readyEss.latest()).transportQuery();
+    return (await ess.latest()).query(ess.actor);
   }
 
   /// Expose the replication for syncing.

@@ -50,7 +50,7 @@ void main() {
     store.saveError = null;
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect((await store.membership).ownPeer()!.name, 'Laptop');
+    expect((await store.query).ownPeer()!.name, 'Laptop');
     expect(saved, isTrue);
   });
 
@@ -68,7 +68,7 @@ void main() {
     );
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect((await store.transport).proxyConfig()!.url, 'ws://localhost:7000');
+    expect((await store.query).proxyConfig()!.url, 'ws://localhost:7000');
   });
 
   for (final (preset, url) in [
@@ -100,13 +100,13 @@ void main() {
         url,
       );
       expect(savedUrl, isNull);
-      expect((await store.transport).proxyConfig() != null, isFalse);
+      expect((await store.query).proxyConfig() != null, isFalse);
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(savedUrl, url);
-      expect((await store.transport).proxyConfig()!.url, url);
-      expect((await store.transport).proxyConfig()!.group, 'notes');
-      expect((await store.transport).proxyConfig() != null, isTrue);
+      expect((await store.query).proxyConfig()!.url, url);
+      expect((await store.query).proxyConfig()!.group, 'notes');
+      expect((await store.query).proxyConfig() != null, isTrue);
     });
 
     testWidgets('$preset allows custom setup URL edits', (tester) async {
@@ -120,7 +120,7 @@ void main() {
       );
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect((await store.transport).proxyConfig()!.url, 'wss://custom.test');
+      expect((await store.query).proxyConfig()!.url, 'wss://custom.test');
     });
 
     testWidgets('$preset clears setup URL validation error', (tester) async {
@@ -150,7 +150,7 @@ void main() {
     );
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect((await store.transport).proxyConfig()!.group, '0');
+    expect((await store.query).proxyConfig()!.group, '0');
   });
 
   for (final group in ['NotesTeam', '001']) {
@@ -165,7 +165,7 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'Group'), group);
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect((await store.transport).proxyConfig()!.group, group);
+      expect((await store.query).proxyConfig()!.group, group);
       expect(savedGroup, group);
     });
   }
@@ -178,7 +178,7 @@ void main() {
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(find.text('Use ASCII letters and digits only'), findsOneWidget);
-      expect((await store.transport).proxyConfig() != null, isFalse);
+      expect((await store.query).proxyConfig() != null, isFalse);
     });
   }
 
@@ -193,7 +193,7 @@ void main() {
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(find.text('Enter a ws or wss URL with a host'), findsOneWidget);
-      expect((await store.transport).proxyConfig() != null, isFalse);
+      expect((await store.query).proxyConfig() != null, isFalse);
     });
   }
 
@@ -208,7 +208,7 @@ void main() {
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(
-        (await store.transport).proxyConfig()!.url,
+        (await store.query).proxyConfig()!.url,
         '$scheme://example.test:7000/path',
       );
     });
@@ -232,7 +232,7 @@ void main() {
         find.text('Could not save sync settings. Try again.'),
         findsOneWidget,
       );
-      expect((await store.transport).proxyConfig() != null, isFalse);
+      expect((await store.query).proxyConfig() != null, isFalse);
       store.saveError = null;
       await tester.tap(find.text(action));
       await tester.pumpAndSettle();
@@ -255,7 +255,7 @@ void main() {
         isNull,
       );
       expect(advanced, isFalse);
-      expect((await store.transport).proxyConfig() != null, isFalse);
+      expect((await store.query).proxyConfig() != null, isFalse);
       for (final preset in ['Local Development', 'Production']) {
         expect(
           tester

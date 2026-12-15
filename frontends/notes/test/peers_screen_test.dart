@@ -21,7 +21,7 @@ void main() {
     final message = PairingMessage(
       initiator: peer,
       name: 'Other device',
-      relay: PairingRelayConfig(url: 'wss://example.test', group: 'notes'),
+      relay: ProxyTransportConfig(url: 'wss://example.test', group: 'notes'),
     );
     final barcode = await tester.runAsync(() async {
       final symbol = await const BarcodeWriter(BarcodeFormat.qrCode)
@@ -52,10 +52,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final proxy = (await peering.transport).proxyConfig();
+    final proxy = (await peering.query).proxyConfig();
     expect(proxy?.url, message.relay?.url);
     expect(proxy?.group, message.relay?.group);
-    expect((await peering.membership).activePeers(), [peer]);
+    expect((await peering.query).activePeers(), [peer]);
     expect(find.text(message.name), findsOneWidget);
     expect(restarts, 1);
     expect(find.text('Devices'), findsWidgets);
@@ -88,8 +88,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(TextField, 'Public key'), findsOneWidget);
-    expect((await peering.membership).activePeers(), isEmpty);
-    expect((await peering.transport).proxyConfig(), isNull);
+    expect((await peering.query).activePeers(), isEmpty);
+    expect((await peering.query).proxyConfig(), isNull);
   });
 
   testWidgets('copies this device public key', (tester) async {
@@ -218,7 +218,7 @@ void main() {
       ' $peer ',
     );
     await _tap(tester, 'Add');
-    expect((await peering.membership).activePeers(), [peer]);
+    expect((await peering.query).activePeers(), [peer]);
     expect(find.text(peer.toString()), findsOneWidget);
     await _tap(tester, 'Pair this device');
     await tester.enterText(
@@ -260,7 +260,7 @@ void main() {
       await _tap(tester, 'Save');
       expect(find.text('Renamed'), findsOneWidget);
       expect(
-        (await peering.membership).getPeer(remote ? peer : peering.key)!.name,
+        (await peering.query).getPeer(remote ? peer : peering.key)!.name,
         'Renamed',
       );
     });
@@ -279,10 +279,10 @@ void main() {
     expect(find.textContaining('irreversible'), findsOneWidget);
     expect(find.textContaining('existing connection'), findsOneWidget);
     await _tap(tester, 'Cancel');
-    expect((await peering.membership).activePeers(), [peer]);
+    expect((await peering.query).activePeers(), [peer]);
     await _tap(tester, 'Remove device');
     await _tap(tester, 'Remove');
-    expect((await peering.membership).activePeers(), isEmpty);
+    expect((await peering.query).activePeers(), isEmpty);
     expect(find.text(peer.toString()), findsNothing);
   });
 
@@ -314,7 +314,7 @@ void main() {
     expect(find.text('New name'), findsOneWidget);
     peering.failWrite = false;
     await _tap(tester, 'Save');
-    expect((await peering.membership).ownPeer()!.name, 'New name');
+    expect((await peering.query).ownPeer()!.name, 'New name');
   });
 
   testWidgets('removal failure keeps device and permits retry', (tester) async {
@@ -329,11 +329,11 @@ void main() {
     await _tap(tester, 'Remove device');
     await _tap(tester, 'Remove');
     expect(find.text('Could not remove device. Try again.'), findsOneWidget);
-    expect((await peering.membership).activePeers(), [peer]);
+    expect((await peering.query).activePeers(), [peer]);
     peering.failWrite = false;
     await _tap(tester, 'Remove device');
     await _tap(tester, 'Remove');
-    expect((await peering.membership).activePeers(), isEmpty);
+    expect((await peering.query).activePeers(), isEmpty);
   });
 }
 
@@ -354,9 +354,9 @@ class _ControlledPeering extends TestPeering {
   bool failWrite = false;
 
   @override
-  Future<MembershipQuery> get membership async {
+  Future<PeeringQuery> get query async {
     if (failRead) throw Exception('private data');
-    return super.membership;
+    return super.query;
   }
 
   @override
