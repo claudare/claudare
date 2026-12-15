@@ -11,7 +11,7 @@ void main() {
     'SQLite': () async {
       final database = IsolateSqlite();
       await database.openInMemory();
-      final log = SqliteEventLog(database);
+      final log = SqliteEventLog(database, name: 'ess');
       addTearDown(log.close);
       await log.migrate();
       return log;
@@ -25,7 +25,7 @@ void main() {
     addTearDown(() => SqliteHelpers.deleteDatabaseFiles(path));
     final database = IsolateSqlite();
     await database.open(path);
-    final log = SqliteEventLog(database);
+    final log = SqliteEventLog(database, name: 'ess');
     final actor = PublicKey.staticValue(1);
     try {
       await log.migrate();
@@ -36,7 +36,7 @@ void main() {
 
     final reopenedDatabase = IsolateSqlite();
     await reopenedDatabase.open(path);
-    final reopened = SqliteEventLog(reopenedDatabase);
+    final reopened = SqliteEventLog(reopenedDatabase, name: 'ess');
     addTearDown(reopened.close);
     await reopened.migrate();
     expect((await reopened.readPage(-1, 1)).data.single.id.actor, actor);

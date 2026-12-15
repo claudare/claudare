@@ -58,9 +58,9 @@ class NoteBootstrap {
       await _sqlite.open(filepath);
       _opened = true;
       final identity = await SqliteIdentityStore(_sqlite).getOrDefault();
-      final log = SqliteEventLog(_sqlite);
-      await log.migrate();
-      final peering = Peering(eventLog: log, actor: identity.publicKey);
+      final peeringLog = SqliteEventLog(_sqlite, name: 'peering');
+      await peeringLog.migrate();
+      final peering = Peering(eventLog: peeringLog, actor: identity.publicKey);
       await peering.init();
       final eventStore = SqliteEventStore(_sqlite);
       await eventStore.migrate();

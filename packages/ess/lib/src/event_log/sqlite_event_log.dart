@@ -8,29 +8,33 @@ import '../event.dart';
 import '../event_id.dart';
 import 'event_log.dart';
 
-final _migrations = SqliteMigrations(migrationTable: 'migrations_ess')
-  ..add(
-    SqliteMigration(0, (tx) {
-      tx.execute('''CREATE TABLE ess_events(
+/// Persists ESS events in an injected SQLite database.
+class SqliteEventLog implements EventLog {
+  final IsolateSqlite _database;
+  final String _name;
+
+  SqliteEventLog(this._database, {required this._name});
+
+  String get _table => '${_name}_log';
+
+  /// Creates or migrates the event log schema before use.
+  Future<void> migrate() async {
+    final migrations = SqliteMigrations(migrationTable: 'migrations_$_table')
+      ..add(
+        SqliteMigration(0, (tx) {
+          tx.execute('''CREATE TABLE $_table(
       position INTEGER PRIMARY KEY AUTOINCREMENT,
       actor TEXT NOT NULL,
       sequence INTEGER NOT NULL CHECK(sequence >= 1),
       dependency BLOB NOT NULL,
       payload BLOB NOT NULL
     )''');
-      tx.execute('''CREATE UNIQUE INDEX idx_ess_events_actor_sequence
-        ON ess_events(actor, sequence)''');
-    }),
-  );
-
-/// Persists ESS events in an injected SQLite database.
-class SqliteEventLog implements EventLog {
-  final IsolateSqlite _database;
-
-  SqliteEventLog(this._database);
-
-  /// Creates or migrates the event log schema before use.
-  Future<void> migrate() => _migrations.migrate(_database);
+          tx.execute('''CREATE UNIQUE INDEX idx_${_table}_actor_sequence
+        ON $_table(actor, sequence)''');
+        }),
+      );
+    await migrations.migrate(_database);
+  }
 
   /// Closes the supplied database after its consumers have stopped.
   Future<void> close() => _database.close();
@@ -38,7 +42,7 @@ class SqliteEventLog implements EventLog {
   @override
   Future<int> save(ReplicatedEvent event) => _database.transaction((tx) {
     final result = tx.execute(
-      '''INSERT INTO ess_events(actor, sequence, dependency, payload)
+      '''INSERT INTO $_table(actor, sequence, dependency, payload)
          VALUES (?, ?, ?, ?)''',
       [
         event.id.actor.toString(),
@@ -52,8 +56,8 @@ class SqliteEventLog implements EventLog {
 
   @override
   Future<void> reset() => _database.transaction((tx) {
-    tx.execute('DELETE FROM ess_events');
-    tx.execute("DELETE FROM sqlite_sequence WHERE name = 'ess_events'");
+    tx.execute('DELETE FROM $_table');
+    tx.execute("DELETE FROM sqlite_sequence WHERE name = '$_table'");
   });
 
   @override
@@ -91,7 +95,7 @@ class SqliteEventLog implements EventLog {
           ? ''
           : 'WHERE ${conditions.join(' AND ')}';
       final rows = tx.query(
-        '''SELECT actor, sequence, dependency, payload FROM ess_events
+        '''SELECT actor, sequence, dependency, payload FROM $_table
            $where
            ORDER BY position LIMIT ?''',
         [...arguments, pageSize],
@@ -106,13 +110,13 @@ class SqliteEventLog implements EventLog {
       ];
     });
   }
-}
 
-Rows _page(SyncContext tx, int cursor, int size) => tx.query(
-  '''SELECT position, actor, sequence, dependency, payload FROM ess_events
+  Rows _page(SyncContext tx, int cursor, int size) => tx.query(
+    '''SELECT position, actor, sequence, dependency, payload FROM $_table
      WHERE position > ? ORDER BY position LIMIT ?''',
-  [cursor, size],
-);
+    [cursor, size],
+  );
+}
 
 EventId _eventId(Row row) => EventId(
   PublicKey.fromString(row.field<String>('actor')),
