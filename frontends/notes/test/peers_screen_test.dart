@@ -4,6 +4,7 @@ import 'package:claudare_crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_zxing/scanner.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/devices_screen.dart';
 import 'package:peering/peering.dart';
@@ -12,6 +13,54 @@ import 'package:sync/sync.dart';
 import 'setup/setup_test_helpers.dart';
 
 void main() {
+  testWidgets('scanning a pairing code saves the peer and proxy', (
+    tester,
+  ) async {
+    final peering = await TestPeering().ready();
+    final peer = PublicKey.staticValue(42);
+    final message = PairingMessage(
+      initiator: peer,
+      name: 'Other device',
+      relay: PairingRelayConfig(url: 'wss://example.test', group: 'notes'),
+    );
+    final barcode = await tester.runAsync(() async {
+      final symbol = await const BarcodeWriter(BarcodeFormat.qrCode)
+          .encodeBytes(message.toBytes());
+      final image = await symbol.toImage();
+      return const BarcodeReader().readPixels(
+        PixelBuffer(image.pixels, width: image.width, height: image.height),
+      );
+    });
+    expect(barcode?.bytes, message.toBytes());
+    var restarts = 0;
+    await tester.pumpWidget(
+      NoteSyncProvider(
+        restartSync: () async => restarts++,
+        child: MaterialApp(home: DevicesScreen(peering: peering)),
+      ),
+    );
+    await _tap(tester, 'Pair this device');
+    await tester.tap(find.text('Scan QR code'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final scanner = tester.widget<BarcodeScanner>(find.byType(BarcodeScanner));
+    scanner.onDetect!(
+      BarcodeCapture(
+        barcodes: [barcode!],
+        imageSize: const Size(240, 240),
+        time: DateTime.utc(2026),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final proxy = (await peering.transport).proxyConfig();
+    expect(proxy?.url, message.relay?.url);
+    expect(proxy?.group, message.relay?.group);
+    expect((await peering.membership).activePeers(), [peer]);
+    expect(find.text(message.name), findsOneWidget);
+    expect(restarts, 1);
+    expect(find.text('Devices'), findsWidgets);
+  });
+
   testWidgets('shows device tiles and pairing actions', (tester) async {
     final peering = await TestPeering().ready();
     final peer = PublicKey.staticValue(42);
@@ -24,6 +73,23 @@ void main() {
     expect(find.text('This device'), findsOneWidget);
     expect(find.text('Disconnected'), findsOneWidget);
     expect(find.text(peer.toString()), findsOneWidget);
+  });
+
+  testWidgets('cancelling the scanner leaves pairing available', (
+    tester,
+  ) async {
+    final peering = await TestPeering().ready();
+    await _show(tester, peering);
+    await _tap(tester, 'Pair this device');
+    await tester.tap(find.text('Scan QR code'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(TextField, 'Public key'), findsOneWidget);
+    expect((await peering.membership).activePeers(), isEmpty);
+    expect((await peering.transport).proxyConfig(), isNull);
   });
 
   testWidgets('copies this device public key', (tester) async {
@@ -49,6 +115,36 @@ void main() {
     expect(find.text(peering.key.toString()), findsOneWidget);
     await _tap(tester, 'Copy');
     expect(copied, peering.key.toString());
+  });
+
+  testWidgets('shows a pairing code without a configured proxy', (
+    tester,
+  ) async {
+    final peering = await TestPeering().ready();
+    await _show(tester, peering);
+    await _tap(tester, 'Pair another device');
+
+    final qr = tester.widget<BarcodeView>(find.byType(BarcodeView));
+    final message = PairingMessage.fromBytes(qr.bytes!);
+    expect(message.initiator, peering.key);
+    expect(message.name, 'Test device');
+    expect(message.relay, isNull);
+  });
+
+  testWidgets('sizes the pairing QR code to the available width', (
+    tester,
+  ) async {
+    final peering = await TestPeering().ready();
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(368, 700));
+    await _show(tester, peering);
+    await _tap(tester, 'Pair another device');
+    final qr = find.byType(BarcodeView);
+    expect(tester.getSize(qr), const Size.square(320));
+
+    await tester.binding.setSurfaceSize(const Size(800, 700));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(qr), const Size.square(360));
   });
 
   testWidgets('updates peer status as sessions change', (tester) async {

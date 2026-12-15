@@ -50,7 +50,13 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: own == null
                     ? null
-                    : () => _open(PairAnotherDeviceScreen(actor: own.actor)),
+                    : () => _open(
+                        PairAnotherDeviceScreen(
+                          actor: own.actor,
+                          name: own.name,
+                          transport: widget.peering.transport,
+                        ),
+                      ),
               ),
               ListTile(
                 leading: const Icon(Icons.add_link),

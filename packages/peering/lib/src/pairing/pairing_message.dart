@@ -4,7 +4,7 @@ import 'package:claudare_crypto/crypto.dart';
 import 'package:common/common.dart';
 
 /// A relay endpoint used to complete pairing.
-class Relay {
+class PairingRelayConfig {
   final String url;
   final String group;
 
@@ -14,33 +14,44 @@ class Relay {
 /// The pairing payload shown or scanned through a QR code.
 class PairingMessage {
   final PublicKey initiator;
-  final String token;
-  final Relay relay;
+  final String name;
+  final PairingRelayConfig? relay;
 
-  new({required this.initiator, required this.token, required this.relay});
+  new({required this.initiator, required this.name, this.relay});
 
   Map<String, dynamic> toJson() => {
     'initiator': initiator.toString(),
-    'token': token,
-    'relay': {'url': relay.url, 'group': relay.group},
+    'name': name,
+    if (relay case final relay?)
+      'relay': {'url': relay.url, 'group': relay.group},
   };
 
   factory PairingMessage.fromJson(Map<String, dynamic> json) {
-    final relay = json['relay'] as Map<String, dynamic>;
-    return PairingMessage(
-      initiator: PublicKey.fromString(json['initiator'] as String),
-      token: json['token'] as String,
-      relay: Relay(
-        url: relay['url'] as String,
-        group: relay['group'] as String,
-      ),
-    );
+    if (json case {
+      'initiator': final String initiator,
+      'name': final String name,
+    }) {
+      final relay = switch (json['relay']) {
+        null => null,
+        {'url': final String url, 'group': final String group} =>
+          PairingRelayConfig(url: url, group: group),
+        _ => throw const FormatException('Invalid pairing relay'),
+      };
+      return PairingMessage(
+        initiator: PublicKey.fromString(initiator),
+        name: name,
+        relay: relay,
+      );
+    }
+    throw const FormatException('Invalid pairing message');
   }
 
   /// Encodes this message as UTF-8 JSON bytes.
   Uint8List toBytes() => JsonConverter.encode(toJson());
 
-  factory PairingMessage.fromBytes(Uint8List bytes) => PairingMessage.fromJson(
-    JsonConverter.decode<Map<String, dynamic>>(bytes),
-  );
+  factory PairingMessage.fromBytes(Uint8List bytes) {
+    final json = JsonConverter.decode<Object?>(bytes);
+    if (json is Map<String, dynamic>) return PairingMessage.fromJson(json);
+    throw const FormatException('Invalid pairing message');
+  }
 }

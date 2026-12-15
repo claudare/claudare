@@ -1,10 +1,11 @@
 # Notes
 
-Notes is a Flutter prototype for the Claudare project.
+Notes is a Flutter frontend prototype for the Claudare project.
 
-Replication server is optional and the app can be used offline. To sync two
-devices, add each device’s public key to the other device’s Peers list in
-Settings.
+A replication server is optional and the app can be used offline. To pair
+devices, open **Settings > Devices > Pair another device**. Scan its QR code
+from **Pair this device** on the other device. Repeat in the opposite direction
+or add the other public key manually so both devices trust each other.
 
 ## Installation
 
@@ -17,7 +18,7 @@ For access to all available Claudare Flatpak applications, add the
 - Android: install Obtainium, then [import Notes][obtainium-import] and check
   for updates to install the app.
 
-Updates follow your software manager or Obtainium settings.
+The native Linux bundle needs GStreamer and its base packages.
 
 [releases]: https://github.com/claudare/claudare/releases/tag/notes/nightly
 [flatpak-repository]: https://claudare.github.io/claudare/flatpak/claudare-nightly.flatpakrepo

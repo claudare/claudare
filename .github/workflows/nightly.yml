@@ -26,7 +26,8 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - name: Build Notes
         working-directory: frontends/notes
         run: >-
@@ -38,6 +39,8 @@ jobs:
           bundle=frontends/notes/build/linux/x64/nightly/release/bundle
           test -x "$bundle/notes"
           test -f "$bundle/lib/libapp.so"
+          test -f "$bundle/lib/libcamera_desktop_plugin.so"
+          test -f "$bundle/lib/libfzx.so"
           test -d "$bundle/data/flutter_assets"
           mkdir -p dist
           bash .github/scripts/build-info.sh notes > dist/build-info.json
