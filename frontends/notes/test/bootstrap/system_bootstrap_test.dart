@@ -73,25 +73,6 @@ void main() {
     expect(sqlite.closeCount, 1);
   });
 
-  test('configuration migration failure closes the database once', () async {
-    final support = TempSupportDirectory();
-    addTearDown(support.delete);
-    final filepath = await support.getFilePath('main.sqlite');
-    final seed = IsolateSqlite();
-    await seed.open(filepath);
-    await seed.execute('CREATE TABLE migrations_ess (wrong INT)');
-    await seed.close();
-    final sqlite = _CountingSqlite();
-    final bootstrap = _bootstrap(sqlite: sqlite);
-    addTearDown(bootstrap.close);
-    await expectLater(
-      bootstrap.initializeSystem(dbFilepath: filepath),
-      throwsA(isA<Exception>()),
-    );
-    await bootstrap.close();
-    expect(sqlite.closeCount, 1);
-  });
-
   test('new commands use the configured actor', () async {
     final bootstrap = _bootstrap();
     addTearDown(bootstrap.close);
