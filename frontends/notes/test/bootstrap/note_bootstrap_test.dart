@@ -18,7 +18,7 @@ void main() {
     final system = await bootstrap.initializeSystem(
       dbFilepath: IsolateSqlite.memoryFilename,
     );
-    await system.peering.selfRegister('Laptop');
+    await system.peering.changeName('Laptop');
     final application = await bootstrap.initialize(system: system);
     await application.query.searchReady;
 
@@ -38,7 +38,7 @@ void main() {
     );
     addTearDown(first.close);
     final system = await first.initializeSystem(dbFilepath: filepath);
-    await system.peering.selfRegister('Laptop');
+    await system.peering.changeName('Laptop');
     final application = await first.initialize(system: system);
     expect(await first.initialize(system: system), same(application));
 

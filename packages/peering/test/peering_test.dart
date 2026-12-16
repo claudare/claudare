@@ -1,335 +1,185 @@
-import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
-import 'package:ess/ess.dart';
+import 'package:isolate_sqlite/isolate_sqlite.dart';
 import 'package:peering/peering.dart';
 import 'package:test/test.dart';
 
 void main() {
-  final first = PublicKey.staticValue(1);
-  final second = PublicKey.staticValue(2);
-  final key = PublicKey.staticValue(3);
-  final codec = PeeringEventCodec();
-  late _FailingProxyLog log;
-  late Peering a;
-  late Peering b;
+  final a = PublicKey.staticValue(1);
+  final b = PublicKey.staticValue(2);
+  final first = ProxyTransportConfig(url: 'ws://first.test', group: '1');
+  final second = ProxyTransportConfig(url: 'ws://second.test', group: '2');
 
-  Future<Peering> openPeering(EventLog eventLog, PublicKey actor) async {
-    final peering = Peering(eventLog: eventLog, actor: actor);
-    await peering.init();
-    return peering;
-  }
+  for (final backend in ['memory', 'sqlite']) {
+    group(backend, () {
+      late PeeringStore store;
+      setUp(() async {
+        if (backend == 'memory') {
+          store = MemoryPeeringStore();
+        } else {
+          final db = IsolateSqlite();
+          await db.openInMemory();
+          addTearDown(db.close);
+          final sqlite = SqlitePeeringStore(db);
+          await sqlite.migrate();
+          store = sqlite;
+        }
+      });
 
-  setUp(() async {
-    log = _FailingProxyLog();
-    a = await openPeering(log, first);
-    b = await openPeering(MemoryEventLog(), second);
-    await a.selfRegister('phone');
-    await b.selfRegister('laptop');
-  });
+      test('initialization persists an unnamed local record', () async {
+        await Peering.create(store, a);
+        final other = await Peering.create(store, b);
+        expect(other.activePeers.single.publicKey, a);
+        expect(other.activePeers.single.name, isEmpty);
+      });
 
-  Future<void> replicate(Peering from, Peering to) async {
-    final receiver = to.replication();
-    final events = await from.replication().getEventsToReplicate(
-      receiver.currentDvv,
-    );
-    for (final event in events) {
-      await receiver.addReplicatedEvent(event);
-    }
-  }
+      test('reopening restores local metadata and proxy settings', () async {
+        final device = await Peering.create(store, a);
+        await device.changeName('Phone');
+        await device.updateProxyConfig(first);
+        final reopened = await Peering.create(store, a);
+        expect(reopened.name, 'Phone');
+        expect(reopened.proxyConfig?.url, first.url);
+      });
 
-  test('applies the peer and proxy from a pairing message', () async {
-    await b.updateProxyTransport(
-      ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
-    );
-    await a.addPairingMessage((await b.query).pairingMessage());
+      test('a removed local identity stays removed on reopen', () async {
+        final device = await Peering.create(store, a);
+        final other = await _device(b);
+        await other.removePeer(a);
+        await device.mergeReplicationData(other.getReplicationData());
+        final reopened = await Peering.create(store, a);
+        expect(reopened.isRemoved, isTrue);
+        expect(reopened.name, isEmpty);
+        await expectLater(reopened.changeName('New'), throwsStateError);
+      });
 
-    final snapshot = await (await openPeering(log, first)).query;
-    expect(snapshot.activePeers(), [second]);
-    expect(snapshot.getPeer(second)?.name, 'laptop');
-    expect(snapshot.proxyConfig()?.url, 'wss://proxy.example');
-    expect(snapshot.proxyConfig()?.group, 'home');
-  });
-
-  test('pairing without a relay preserves the configured proxy', () async {
-    await a.updateProxyTransport(
-      ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
-    );
-    await a.addPairingMessage((await b.query).pairingMessage());
-
-    final snapshot = await a.query;
-    expect(snapshot.activePeers(), [second]);
-    expect(snapshot.proxyConfig()?.url, 'wss://proxy.example');
-  });
-
-  test('rejects pairing with the local device', () async {
-    final message = (await a.query).pairingMessage();
-    await expectLater(
-      a.addPairingMessage(message),
-      throwsA(PairingRejection.ownDevice),
-    );
-  });
-
-  test('rejects pairing with a removed peer', () async {
-    await a.acceptPeer(second);
-    await a.removePeer(second);
-    await expectLater(
-      a.addPairingMessage((await b.query).pairingMessage()),
-      throwsA(PairingRejection.removedDevice),
-    );
-  });
-
-  test('retry writes only the proxy after a partial pairing save', () async {
-    await b.updateProxyTransport(
-      ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
-    );
-    final message = (await b.query).pairingMessage();
-    log.failProxy = true;
-    await expectLater(a.addPairingMessage(message), throwsException);
-    expect((await a.query).getPeer(second)?.name, 'laptop');
-    final beforeRetry = a.replication().currentDvv;
-
-    log.failProxy = false;
-    await a.addPairingMessage(message);
-    expect((await a.query).proxyConfig()?.group, 'home');
-    expect(
-      await a.replication().getEventsToReplicate(beforeRetry),
-      hasLength(1),
-    );
-  });
-
-  test('disabling the proxy clears the saved configuration', () async {
-    expect((await a.query).proxyConfig() != null, isFalse);
-    await a.updateProxyTransport(
-      ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
-    );
-    expect((await a.query).proxyConfig() != null, isTrue);
-    await a.updateProxyTransport(null);
-    final reopened = await openPeering(log, first);
-    final config = (await reopened.query).proxyConfig();
-    expect(config, isNull);
-  });
-
-  for (final event in [
-    PeerSelfRegistered(actor: key, name: 'alice'),
-    PeerRenamed(actor: key, newName: 'bob'),
-    PeerRemoved(actor: key),
-    PeerAccepted(actor: key),
-    ProxyUpdated(
-      config: ProxyTransportConfig(url: 'wss://proxy.example', group: 'home'),
-    ),
-    ProxyUpdated(config: null),
-  ]) {
-    test('${event.runtimeType} survives a codec round trip', () {
-      final decoded = codec.decode(codec.encode(event));
-      if (event is PeerMembershipEvent) {
-        expect((decoded as PeerMembershipEvent).actor, key);
-      }
-      switch (event) {
-        case PeerSelfRegistered(:final name):
-          expect((decoded as PeerSelfRegistered).name, name);
-        case PeerRenamed(:final newName):
-          expect((decoded as PeerRenamed).newName, newName);
-        case PeerRemoved():
-          expect(decoded, isA<PeerRemoved>());
-        case PeerAccepted():
-          expect(decoded, isA<PeerAccepted>());
-        case ProxyUpdated(:final config):
-          final decodedConfig = (decoded as ProxyUpdated).config;
-          expect(decodedConfig?.url, config?.url);
-          expect(decodedConfig?.group, config?.group);
-      }
+      test('clearing discards the snapshot', () async {
+        await Peering.create(store, a);
+        await store.clear();
+        expect(await store.get(), isNull);
+      });
     });
   }
 
-  for (final (url, group) in [
-    ('', 'notes'),
-    ('ws://example.test', ''),
-    ('ws://example.test', ' '),
-    ('ws://example.test', 'notes-team'),
-    ('ws://example.test', 'notes\n'),
-    ('ws://example.test', 'é'),
-    ('invalid', 'notes'),
-    ('https://example.test', 'notes'),
-    ('ws://', 'notes'),
-  ]) {
-    test('rejects invalid proxy configuration $url / $group', () {
-      expect(
-        () => ProxyTransportConfig(url: url, group: group),
-        throwsFormatException,
+  test('an older name cannot replace a newer name', () async {
+    final device = await _device(a);
+    final other = await _device(b);
+    await other.changeName('Old');
+    final stale = other.getReplicationData();
+    await other.changeName('New');
+    await device.mergeReplicationData(other.getReplicationData());
+    await device.mergeReplicationData(stale);
+    expect(device.activePeers.single.name, 'New');
+  });
+
+  test('a removed peer stays removed after a newer rename', () async {
+    final device = await _device(a);
+    final other = await _device(b);
+    await device.mergeReplicationData(other.getReplicationData());
+    await device.removePeer(b);
+    await other.changeName('Later');
+    await device.mergeReplicationData(other.getReplicationData());
+    expect(device.activePeers, isEmpty);
+    expect(device.getPeerStatus(b), PeerStatus.removed);
+  });
+
+  test('local removal cannot target the current device', () async {
+    final device = await _device(a);
+    await expectLater(device.removePeer(a), throwsArgumentError);
+    expect(device.isRemoved, isFalse);
+  });
+
+  test('equal proxy versions converge on the higher writer key', () async {
+    final left = await _device(a);
+    final right = await _device(b);
+    await left.updateProxyConfig(first);
+    await right.updateProxyConfig(second);
+    final before = left.getReplicationData();
+    await left.mergeReplicationData(right.getReplicationData());
+    await right.mergeReplicationData(before);
+    expect(left.proxyConfig?.url, second.url);
+    expect(right.proxyConfig?.url, second.url);
+  });
+
+  test(
+    'disabling a proxy survives a snapshot round trip and stale merge',
+    () async {
+      final left = await _device(a);
+      final right = await _device(b);
+      await right.updateProxyConfig(first);
+      final stale = right.getReplicationData();
+      await left.mergeReplicationData(stale);
+      await left.updateProxyConfig(null);
+      await right.mergeReplicationData(
+        PeeringState.fromBytes(left.getReplicationData().toBytes()),
       );
-      if (url.isNotEmpty || group.isNotEmpty) {
-        final bytes = utf8.encode(
-          jsonEncode({'type': ProxyUpdated.type, 'url': url, 'group': group}),
-        );
-        expect(() => codec.decode(bytes), throwsFormatException);
-      }
-    });
-  }
+      await right.mergeReplicationData(stale);
+      expect(right.proxyConfig, isNull);
+    },
+  );
 
-  test('concurrent proxy updates preserve a whole configuration', () async {
-    await a.updateProxyTransport(
-      ProxyTransportConfig(url: 'ws://first.test', group: 'aA09'),
-    );
-    await b.updateProxyTransport(
-      ProxyTransportConfig(url: 'ws://second.test', group: 'second'),
-    );
-    await replicate(a, b);
-    await replicate(b, a);
-    final firstConfig = (await a.query).proxyConfig();
-    final secondConfig = (await b.query).proxyConfig();
-    expect((
-      firstConfig!.url,
-      firstConfig.group,
-    ), anyOf(('ws://first.test', 'aA09'), ('ws://second.test', 'second')));
-    expect(
-      (secondConfig!.url, secondConfig.group),
-      (firstConfig.url, firstConfig.group),
-    );
+  test('skipping initial setup leaves the incoming proxy enabled', () async {
+    final left = await _device(a);
+    final right = await _device(b);
+    await left.updateProxyConfig(first);
+    await right.updateProxyConfig(null);
+    await right.mergeReplicationData(left.getReplicationData());
+    expect(right.proxyConfig?.url, first.url);
   });
 
-  test('replication rejects an invalid proxy event', () async {
-    final event = ReplicatedEvent(
-      id: EventId(second, 1),
-      dep: Dvv.zero(),
-      bytes: utf8.encode(
-        jsonEncode({
-          'type': ProxyUpdated.type,
-          'url': 'ws://example.test',
-          'group': '',
-        }),
-      ),
-    );
-    await expectLater(
-      a.replication().addReplicatedEvent(event),
+  test('invalid snapshots are rejected', () {
+    expect(
+      () => PeeringState.fromBytes(Uint8List.fromList('{}'.codeUnits)),
       throwsFormatException,
     );
-    expect((await a.query).proxyConfig() != null, isFalse);
   });
 
-  for (final type in ['unknown', PeerSelfRegistered.type, PeerRenamed.type]) {
-    test('rejects invalid $type payload', () {
-      final bytes = utf8.encode(
-        jsonEncode({'actor': key.toString(), 'type': type}),
-      );
-      expect(() => codec.decode(bytes), throwsFormatException);
-    });
-  }
-
-  test('replicated creation includes the initial name', () async {
-    await replicate(a, b);
-    final peer = (await b.query).otherPeers().single;
-    expect(peer.name, 'phone');
-    expect(peer.accepted, isFalse);
+  test('overlapping writes preserve both updates', () async {
+    final device = await _device(a);
+    await Future.wait([
+      device.changeName('Phone'),
+      device.updateProxyConfig(first),
+    ]);
+    expect(device.name, 'Phone');
+    expect(device.proxyConfig?.url, first.url);
   });
 
-  test('active peers exclude the local actor', () async {
-    await a.acceptPeer(first);
-    await a.acceptPeer(second);
-    await replicate(b, a);
-    expect((await a.query).activePeers(), [second]);
+  test('failed persistence leaves the previous snapshot available to the next write', () async {
+    final store = _FailingStore();
+    final device = await Peering.create(store, a);
+    store.fail = true;
+    final failed = device.changeName('Unsaved');
+    final next = device.updateProxyConfig(first);
+    await expectLater(failed, throwsException);
+    await next;
+    expect(device.name, isEmpty);
+    expect(device.proxyConfig?.url, first.url);
   });
 
-  test('acceptPeer activates an unknown peer locally', () async {
-    expect((await a.query).getPeer(key), isNull);
-    await a.acceptPeer(key);
-    expect((await a.query).activePeers(), [key]);
-  });
-
-  test('acceptPeer activates a registered peer locally', () async {
-    await replicate(b, a);
-    expect((await a.query).activePeers(), isEmpty);
-    await a.acceptPeer(second);
-    expect((await a.query).activePeers(), [second]);
-  });
-
-  test('acceptPeer requires local setup', () async {
-    final peering = await openPeering(MemoryEventLog(), first);
-    await expectLater(peering.acceptPeer(second), throwsStateError);
-  });
-
-  test('replicated acceptance activates an unknown peer', () async {
-    await a.acceptPeer(key);
-    await replicate(a, b);
-    expect((await b.query).activePeers(), [key]);
-  });
-
-  test('reopening restores accepted peers', () async {
-    await a.acceptPeer(second);
-    final reopened = await openPeering(log, first);
-    expect((await reopened.query).activePeers(), [second]);
-  });
-
-  test('reopening restores renamed and removed peers', () async {
-    await replicate(b, a);
-    await a.acceptPeer(second);
-    await a.renamePeer(second, 'tablet');
-    await a.removePeer(second);
-    final reopened = await openPeering(log, first);
-    final query = await reopened.query;
-    expect(query.activePeers(), isEmpty);
-    expect(query.otherPeers().single.name, 'tablet');
-    expect(query.otherPeers().single.removed, isTrue);
-  });
-
-  test('a query retains the local name from when it was read', () async {
-    final snapshot = await a.query;
-    await a.selfRegister('other');
-    expect(snapshot.ownPeer()?.name, 'phone');
-    expect((await a.query).ownPeer()?.name, 'other');
-  });
-
-  test('creating a removed peer preserves its removal', () async {
-    await replicate(b, a);
-    await a.removePeer(second);
-    await replicate(a, b);
-    await b.selfRegister('other');
-    await replicate(b, a);
-    final stored = (await a.query).otherPeers().single;
-    expect(stored.name, 'other');
-    expect(stored.removed, isTrue);
-  });
-
-  test('concurrent registrations converge on both peers', () async {
-    await replicate(b, a);
-    await replicate(a, b);
-    expect((await a.query).otherPeers().single.actor, second);
-    expect((await b.query).otherPeers().single.actor, first);
-  });
-
-  test('concurrent renames converge on the same name', () async {
-    await replicate(a, b);
-    await replicate(b, a);
-    await a.renamePeer(first, 'first');
-    await b.renamePeer(first, 'second');
-    await replicate(a, b);
-    await replicate(b, a);
-    expect((await a.query).ownPeer()?.name, 'first');
-    expect((await b.query).otherPeers().single.name, 'first');
-  });
-
-  test('replicated removal of a missing peer is rejected', () async {
-    final removal = ReplicatedEvent(
-      id: EventId(second, 1),
-      dep: Dvv.zero(),
-      bytes: codec.encode(PeerRemoved(actor: key)),
-    );
-    await expectLater(
-      a.replication().addReplicatedEvent(removal),
-      throwsException,
-    );
-    expect((await a.query).otherPeers(), isEmpty);
+  test('repeated merges skip persistence', () async {
+    final store = _FailingStore();
+    final device = await Peering.create(store, a);
+    final other = await _device(b);
+    await device.mergeReplicationData(other.getReplicationData());
+    store.fail = true;
+    await device.mergeReplicationData(other.getReplicationData());
+    expect(store.fail, isTrue);
   });
 }
 
-class _FailingProxyLog extends MemoryEventLog {
-  bool failProxy = false;
+Future<Peering> _device(PublicKey key) =>
+    Peering.create(MemoryPeeringStore(), key);
+
+class _FailingStore extends MemoryPeeringStore {
+  bool fail = false;
 
   @override
-  Future<int> save(ReplicatedEvent event) async {
-    if (failProxy && PeeringEventCodec().decode(event.bytes) is ProxyUpdated) {
-      throw Exception('Proxy write failed');
+  Future<void> set(PeeringState value) async {
+    if (fail) {
+      fail = false;
+      throw Exception('Write failed');
     }
-    return super.save(event);
+    await super.set(value);
   }
 }

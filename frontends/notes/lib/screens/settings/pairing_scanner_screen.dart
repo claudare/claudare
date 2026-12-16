@@ -19,11 +19,10 @@ class _PairingScannerScreenState extends State<PairingScannerScreen> {
     if (!mounted || _finished || ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
-    final PairingMessage message;
+    final PeeringState message;
     try {
-      message = PairingMessage.fromBytes(capture.barcode.bytes);
-    } catch (_) {
-      // catching all errors for now
+      message = PeeringState.fromBytes(capture.barcode.bytes);
+    } on FormatException {
       setState(() => _invalid = true);
       return;
     }

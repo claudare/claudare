@@ -167,25 +167,9 @@ void main() {
     expect(find.text('Disabled'), findsOneWidget);
   });
 
-  testWidgets('transport read failure permits retry', (tester) async {
-    final peering = (await _controlled())
-      ..read = () async => throw Exception('private data');
-    final system = _system(peering);
-    await tester.pumpWidget(
-      _screen(system, _application(system), transports: true),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Could not load transport settings.'), findsOneWidget);
-    expect(find.textContaining('private data'), findsNothing);
-    peering.read = null;
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
-    expect(find.text('Not configured'), findsOneWidget);
-  });
-
   testWidgets('proxy status follows live connection states', (tester) async {
     final peering = await TestPeering().ready();
-    await peering.updateProxyTransport(
+    await peering.updateProxyConfig(
       ProxyTransportConfig(url: 'ws://server.test', group: 'notes'),
     );
     final coordinator = _FakeCoordinator();
@@ -379,23 +363,6 @@ String _value(WidgetTester tester, String label) {
       .widget<ListTile>(find.widgetWithText(ListTile, label))
       .subtitle!;
   return subtitle is Text ? subtitle.data! : (subtitle as SelectableText).data!;
-}
-
-Future<_ControlledPeering> _controlled() async {
-  final peering = _ControlledPeering();
-  await peering.ready();
-  return peering;
-}
-
-class _ControlledPeering extends TestPeering {
-  Future<void> Function()? read;
-  int reads = 0;
-  @override
-  Future<PeeringQuery> get query async {
-    reads++;
-    await read?.call();
-    return super.query;
-  }
 }
 
 class _ControlledEventStore extends MemoryEventStore {

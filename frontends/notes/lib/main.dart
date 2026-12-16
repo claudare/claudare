@@ -54,7 +54,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   bool _loading = true;
 
   // wierd but works.
-  bool get _setupComplete => !_system!.peering.needsSetup && !_needsSyncSetup;
+  bool get _needsDeviceSetup =>
+      !_system!.peering.isRemoved && _system!.peering.name.isEmpty;
+  bool get _setupComplete => !_needsDeviceSetup && !_needsSyncSetup;
 
   @override
   void initState() {
@@ -82,7 +84,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     final system = await bootstrap.initializeSystem(dbFilepath: filepath);
     if (!mounted || !identical(bootstrap, widget.bootstrap)) return;
     _system = system;
-    _needsSyncSetup = system.peering.needsSetup;
+    _needsSyncSetup = _needsDeviceSetup;
     if (_setupComplete) {
       await _openApplication();
     }
@@ -159,7 +161,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 logger: widget.bootstrap.logger,
                 onReady: _onReady,
               )
-            : _system!.peering.needsSetup
+            : _needsDeviceSetup
             ? DeviceSetup(peering: _system!.peering, onSaved: _advanceSetup)
             : _needsSyncSetup
             ? SyncSetup(

@@ -36,7 +36,7 @@ class _DeviceSetupState extends State<DeviceSetup> {
       _saveError = null;
     });
     try {
-      await widget.peering.selfRegister(name);
+      await widget.peering.changeName(name);
       if (mounted) widget.onSaved();
     } on Exception {
       if (mounted) {

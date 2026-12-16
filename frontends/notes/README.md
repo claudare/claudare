@@ -5,7 +5,7 @@ Notes is a Flutter frontend prototype for the Claudare project.
 A replication server is optional and the app can be used offline. To pair
 devices, open **Settings > Devices > Pair another device**. Scan its QR code
 from **Pair this device** on the other device. Repeat in the opposite direction
-or add the other public key manually so both devices trust each other.
+so both devices trust each other.
 
 ## Installation
 

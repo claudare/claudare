@@ -4,7 +4,6 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:id_generator/id_generator.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
-import 'package:ess/ess.dart' show SqliteEventLog;
 import 'package:fts/fts.dart';
 import 'package:notes_app/notes_app.dart';
 import 'package:peering/peering.dart';
@@ -58,10 +57,9 @@ class NoteBootstrap {
       await _sqlite.open(filepath);
       _opened = true;
       final identity = await SqliteIdentityStore(_sqlite).getOrDefault();
-      final peeringLog = SqliteEventLog(_sqlite, name: 'peering');
-      await peeringLog.migrate();
-      final peering = Peering(eventLog: peeringLog, actor: identity.publicKey);
-      await peering.init();
+      final peeringStore = SqlitePeeringStore(_sqlite);
+      await peeringStore.migrate();
+      final peering = await Peering.create(peeringStore, identity.publicKey);
       final eventStore = SqliteEventStore(_sqlite);
       await eventStore.migrate();
       return NoteSystem(
@@ -130,8 +128,7 @@ class NoteBootstrap {
   Future<void> _reloadSync(NoteSystem system) async {
     final actor = system.identity.publicKey.toString();
     final generation = ++_syncGeneration;
-    final config = (await system.peering.query).proxyConfig();
-    if (_closing != null || generation != _syncGeneration) return;
+    final config = system.peering.isRemoved ? null : system.peering.proxyConfig;
     final previous = _syncCoordinator;
     _syncCoordinator = null;
     await previous?.close();

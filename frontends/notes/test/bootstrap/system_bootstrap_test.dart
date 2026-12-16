@@ -32,9 +32,9 @@ void main() {
           await first.initializeSystem(dbFilepath: filepath),
           same(system),
         );
-        if (actor) await system.peering.selfRegister('Laptop');
+        if (actor) await system.peering.changeName('Laptop');
         if (actor && server) {
-          await system.peering.updateProxyTransport(
+          await system.peering.updateProxyConfig(
             ProxyTransportConfig(url: 'wss://example.test', group: 'notes'),
           );
         }
@@ -44,9 +44,9 @@ void main() {
         addTearDown(second.close);
         final reopened = await second.initializeSystem(dbFilepath: filepath);
         expect(reopened.identity.publicKey, system.identity.publicKey);
-        expect(reopened.peering.needsSetup, !actor);
+        expect(reopened.peering.name.isEmpty, !actor);
         if (actor) {
-          expect((await reopened.peering.query).proxyConfig() != null, server);
+          expect(reopened.peering.proxyConfig != null, server);
         }
       });
     }
@@ -58,7 +58,7 @@ void main() {
     final system = await bootstrap.initializeSystem(
       dbFilepath: IsolateSqlite.memoryFilename,
     );
-    await system.peering.selfRegister('Laptop');
+    await system.peering.changeName('Laptop');
     await bootstrap.initialize(system: system);
     await bootstrap.close();
     await bootstrap.close();
@@ -79,7 +79,7 @@ void main() {
     final system = await bootstrap.initializeSystem(
       dbFilepath: IsolateSqlite.memoryFilename,
     );
-    await system.peering.selfRegister('Laptop');
+    await system.peering.changeName('Laptop');
     final application = await bootstrap.initialize(system: system);
     await application.command.createNote('note');
     final commands = await system.eventStore.getNextCommandIds(
@@ -96,7 +96,7 @@ void main() {
     final first = _bootstrap();
     addTearDown(first.close);
     final firstSystem = await first.initializeSystem(dbFilepath: filepath);
-    await firstSystem.peering.selfRegister('Laptop');
+    await firstSystem.peering.changeName('Laptop');
     final old = await first.initialize(system: firstSystem);
     await old.command.createNote('note');
     await old.command.updateNoteTitle('note', 'Existing note');
@@ -128,9 +128,11 @@ void main() {
       final system = await first.initializeSystem(dbFilepath: filepath);
       final identity = system.identity;
       final peer = PublicKey.staticValue(46);
-      await system.peering.selfRegister('Laptop');
-      await system.peering.acceptPeer(peer);
-      await system.peering.updateProxyTransport(
+      await system.peering.changeName('Laptop');
+      await system.peering.mergeReplicationData(
+        (await Peering.create(MemoryPeeringStore(), peer)).getReplicationData(),
+      );
+      await system.peering.updateProxyConfig(
         ProxyTransportConfig(url: 'ws://localhost:7000', group: 'notes'),
       );
       final application = await first.initialize(system: system);
@@ -143,11 +145,11 @@ void main() {
       addTearDown(second.close);
       final copied = await second.initializeSystem(dbFilepath: copiedPath);
       expect(copied.identity.publicKey, identity.publicKey);
-      expect((await copied.peering.query).activePeers().single, peer);
       expect(
-        (await copied.peering.query).proxyConfig()!.url,
-        'ws://localhost:7000',
+        copied.peering.activePeers.map((peer) => peer.publicKey).single,
+        peer,
       );
+      expect(copied.peering.proxyConfig!.url, 'ws://localhost:7000');
       final restored = await second.initialize(system: copied);
       expect((await readNote(restored, 'note')).title, 'Copied note');
     },
@@ -163,9 +165,14 @@ void main() {
       addTearDown(first.close);
       final system = await first.initializeSystem(dbFilepath: filepath);
       final identity = system.identity;
-      await system.peering.selfRegister('Laptop');
-      await system.peering.acceptPeer(PublicKey.staticValue(46));
-      await system.peering.updateProxyTransport(
+      await system.peering.changeName('Laptop');
+      await system.peering.mergeReplicationData(
+        (await Peering.create(
+          MemoryPeeringStore(),
+          PublicKey.staticValue(46),
+        )).getReplicationData(),
+      );
+      await system.peering.updateProxyConfig(
         ProxyTransportConfig(url: 'ws://localhost:7000', group: 'notes'),
       );
       final application = await first.initialize(system: system);
@@ -179,7 +186,7 @@ void main() {
       await support.getDirectory();
       final reopened = await second.initializeSystem(dbFilepath: filepath);
       expect(reopened.identity.publicKey, isNot(identity.publicKey));
-      expect(reopened.peering.needsSetup, isTrue);
+      expect(reopened.peering.name.isEmpty, isTrue);
       expect(
         await reopened.eventStore.getLogPosition(const LogFilter.all()),
         -1,

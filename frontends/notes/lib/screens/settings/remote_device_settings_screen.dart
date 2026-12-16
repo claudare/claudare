@@ -3,7 +3,7 @@ import 'package:notes/application/note_sync_provider.dart';
 import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
 
-/// Edits a remote device. Its settings will differ from local device settings.
+/// Shows a paired device and allows removal.
 class RemoteDeviceSettingsScreen extends StatefulWidget {
   final Peering peering;
   final PeerData device;
@@ -20,48 +20,15 @@ class RemoteDeviceSettingsScreen extends StatefulWidget {
 
 class _RemoteDeviceSettingsScreenState
     extends State<RemoteDeviceSettingsScreen> {
-  late final _name = TextEditingController(text: widget.device.name);
   bool _saving = false;
-  String? _inputError;
   String? _error;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      setState(() => _inputError = 'Enter a device name');
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await widget.peering.renamePeer(widget.device.actor, name);
-      if (mounted) Navigator.of(context).pop();
-    } on Exception {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _error = 'Could not save device. Try again.';
-        });
-      }
-    }
-  }
 
   Future<void> _remove() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Remove device?'),
-        content: const Text(
-          'This action is irreversible. An existing connection remains open until it disconnects.',
-        ),
+        content: const Text('This action is irreversible.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -80,13 +47,19 @@ class _RemoteDeviceSettingsScreenState
       _error = null;
     });
     try {
-      await widget.peering.removePeer(widget.device.actor);
+      final sync = NoteSyncProvider.maybeOf(context);
+      await widget.peering.removePeer(widget.device.publicKey);
+      await sync?.restartSync();
       if (mounted) Navigator.of(context).pop();
     } on Exception {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = 'Could not remove device. Try again.';
+          _error =
+              widget.peering.getPeerStatus(widget.device.publicKey) ==
+                  PeerStatus.removed
+              ? 'Device removed. Could not restart sync. Try again.'
+              : 'Could not remove device. Try again.';
         });
       }
     }
@@ -96,17 +69,7 @@ class _RemoteDeviceSettingsScreenState
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: Scaffold(
-      appBar: AppBar(
-        title: const Text('Device'),
-        actions: [
-          TextButton(
-            onPressed: !_saving && _name.text != widget.device.name
-                ? _save
-                : null,
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Device')),
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -123,7 +86,7 @@ class _RemoteDeviceSettingsScreenState
                   title: const Text('Connection'),
                   subtitle: Text(
                     snapshot.data?.activePeers.contains(
-                              widget.device.actor.toString(),
+                              widget.device.publicKey.toString(),
                             ) ==
                             true
                         ? 'Connected'
@@ -135,20 +98,9 @@ class _RemoteDeviceSettingsScreenState
           ),
           const SizedBox(height: 24),
           const Text('Actor ID'),
-          SelectableText(widget.device.actor.toString()),
+          SelectableText(widget.device.publicKey.toString()),
           const SizedBox(height: 16),
-          TextField(
-            controller: _name,
-            enabled: !_saving,
-            onChanged: (_) => setState(() {
-              _inputError = null;
-              _error = null;
-            }),
-            decoration: InputDecoration(
-              labelText: 'Device name',
-              errorText: _inputError,
-            ),
-          ),
+          Text(widget.device.name),
           if (_error != null) Text(_error!),
           const SizedBox(height: 24),
           ListTile(

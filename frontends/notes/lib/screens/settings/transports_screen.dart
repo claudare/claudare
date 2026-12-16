@@ -15,22 +15,6 @@ class TransportsScreen extends StatefulWidget {
 }
 
 class _TransportsScreenState extends State<TransportsScreen> {
-  late Future<PeeringQuery> _transport = widget.peering.query;
-
-  @override
-  void didUpdateWidget(TransportsScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.peering != widget.peering) {
-      _transport = widget.peering.query;
-    }
-  }
-
-  void _reload() {
-    setState(() {
-      _transport = widget.peering.query;
-    });
-  }
-
   Future<void> _open(ProxyTransportConfig? config) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -38,62 +22,41 @@ class _TransportsScreenState extends State<TransportsScreen> {
             ProxySettingsScreen(peering: widget.peering, config: config),
       ),
     );
-    if (mounted) _reload();
+    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final coordinator = NoteSyncProvider.maybeOf(context)?.coordinator;
+    final config = widget.peering.proxyConfig;
     return Scaffold(
       appBar: AppBar(title: const Text('Transports')),
-      body: FutureBuilder<PeeringQuery>(
-        future: _transport,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const ListTile(
-              title: Text('Proxy'),
-              subtitle: Text('Loading…'),
-            );
-          }
-          if (snapshot.hasError) {
-            return ListTile(
-              title: const Text('Proxy'),
-              subtitle: const Text('Could not load transport settings.'),
-              trailing: TextButton(
-                onPressed: _reload,
-                child: const Text('Retry'),
+      body: StreamBuilder<SyncSnapshot>(
+        key: ObjectKey(coordinator),
+        stream: coordinator?.changes,
+        initialData: coordinator?.snapshot,
+        builder: (context, sync) {
+          final status = config == null
+              ? 'Disabled'
+              : switch (sync.data?.connection) {
+                  SyncConnectionState.connected => 'Connected',
+                  SyncConnectionState.connecting => 'Connecting',
+                  SyncConnectionState.reconnecting => 'Error',
+                  _ => 'Disconnected',
+                };
+          return ListView(
+            children: [
+              ListTile(
+                title: const Text('Proxy'),
+                subtitle: Text(
+                  config != null
+                      ? '${config.url}@${config.group}'
+                      : 'Not configured',
+                ),
+                trailing: Text(status),
+                onTap: widget.peering.isRemoved ? null : () => _open(config),
               ),
-            );
-          }
-          final config = snapshot.data!.proxyConfig();
-          return StreamBuilder<SyncSnapshot>(
-            key: ObjectKey(coordinator),
-            stream: coordinator?.changes,
-            initialData: coordinator?.snapshot,
-            builder: (context, sync) {
-              final status = config == null
-                  ? 'Disabled'
-                  : switch (sync.data?.connection) {
-                      SyncConnectionState.connected => 'Connected',
-                      SyncConnectionState.connecting => 'Connecting',
-                      SyncConnectionState.reconnecting => 'Error',
-                      _ => 'Disconnected',
-                    };
-              return ListView(
-                children: [
-                  ListTile(
-                    title: const Text('Proxy'),
-                    subtitle: Text(
-                      config != null
-                          ? '${config.url}@${config.group}'
-                          : 'Not configured',
-                    ),
-                    trailing: Text(status),
-                    onTap: () => _open(config),
-                  ),
-                ],
-              );
-            },
+            ],
           );
         },
       ),

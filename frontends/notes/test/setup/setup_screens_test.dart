@@ -26,7 +26,7 @@ void main() {
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Enter a device name'), findsOneWidget);
-    expect(store.needsSetup, isTrue);
+    expect(store.name.isEmpty, isTrue);
   });
 
   testWidgets('registration failure keeps the name available for retry', (
@@ -44,13 +44,13 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Laptop');
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(store.needsSetup, isTrue);
+    expect(store.name.isEmpty, isTrue);
     expect(saved, isFalse);
     expect(find.text('Could not register device. Try again.'), findsOneWidget);
     store.saveError = null;
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect((await store.query).ownPeer()!.name, 'Laptop');
+    expect(store.name, 'Laptop');
     expect(saved, isTrue);
   });
 
@@ -68,7 +68,7 @@ void main() {
     );
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect((await store.query).proxyConfig()!.url, 'ws://localhost:7000');
+    expect(store.proxyConfig!.url, 'ws://localhost:7000');
   });
 
   for (final (preset, url) in [
@@ -100,13 +100,13 @@ void main() {
         url,
       );
       expect(savedUrl, isNull);
-      expect((await store.query).proxyConfig() != null, isFalse);
+      expect(store.proxyConfig != null, isFalse);
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(savedUrl, url);
-      expect((await store.query).proxyConfig()!.url, url);
-      expect((await store.query).proxyConfig()!.group, 'notes');
-      expect((await store.query).proxyConfig() != null, isTrue);
+      expect(store.proxyConfig!.url, url);
+      expect(store.proxyConfig!.group, 'notes');
+      expect(store.proxyConfig != null, isTrue);
     });
 
     testWidgets('$preset allows custom setup URL edits', (tester) async {
@@ -120,7 +120,7 @@ void main() {
       );
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect((await store.query).proxyConfig()!.url, 'wss://custom.test');
+      expect(store.proxyConfig!.url, 'wss://custom.test');
     });
 
     testWidgets('$preset clears setup URL validation error', (tester) async {
@@ -150,7 +150,7 @@ void main() {
     );
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect((await store.query).proxyConfig()!.group, '0');
+    expect(store.proxyConfig!.group, '0');
   });
 
   for (final group in ['NotesTeam', '001']) {
@@ -165,7 +165,7 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'Group'), group);
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect((await store.query).proxyConfig()!.group, group);
+      expect(store.proxyConfig!.group, group);
       expect(savedGroup, group);
     });
   }
@@ -178,7 +178,7 @@ void main() {
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(find.text('Use ASCII letters and digits only'), findsOneWidget);
-      expect((await store.query).proxyConfig() != null, isFalse);
+      expect(store.proxyConfig != null, isFalse);
     });
   }
 
@@ -193,7 +193,7 @@ void main() {
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(find.text('Enter a ws or wss URL with a host'), findsOneWidget);
-      expect((await store.query).proxyConfig() != null, isFalse);
+      expect(store.proxyConfig != null, isFalse);
     });
   }
 
@@ -207,10 +207,7 @@ void main() {
       );
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect(
-        (await store.query).proxyConfig()!.url,
-        '$scheme://example.test:7000/path',
-      );
+      expect(store.proxyConfig!.url, '$scheme://example.test:7000/path');
     });
   }
 
@@ -232,7 +229,7 @@ void main() {
         find.text('Could not save sync settings. Try again.'),
         findsOneWidget,
       );
-      expect((await store.query).proxyConfig() != null, isFalse);
+      expect(store.proxyConfig != null, isFalse);
       store.saveError = null;
       await tester.tap(find.text(action));
       await tester.pumpAndSettle();
@@ -255,7 +252,7 @@ void main() {
         isNull,
       );
       expect(advanced, isFalse);
-      expect((await store.query).proxyConfig() != null, isFalse);
+      expect(store.proxyConfig != null, isFalse);
       for (final preset in ['Local Development', 'Production']) {
         expect(
           tester
@@ -294,15 +291,15 @@ class _SetupStore extends TestPeering {
   Future<void>? saveDelay;
 
   @override
-  Future<void> selfRegister(String name) async {
+  Future<void> changeName(String name) async {
     if (saveError != null) throw saveError!;
-    await super.selfRegister(name);
+    await super.changeName(name);
   }
 
   @override
-  Future<void> updateProxyTransport(ProxyTransportConfig? config) async {
+  Future<void> updateProxyConfig(ProxyTransportConfig? config) async {
     await saveDelay;
     if (saveError != null) throw saveError!;
-    await super.updateProxyTransport(config);
+    await super.updateProxyConfig(config);
   }
 }

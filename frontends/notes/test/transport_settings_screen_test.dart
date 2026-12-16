@@ -16,7 +16,7 @@ void main() {
   ]) {
     testWidgets('$preset updates settings draft until Save', (tester) async {
       final peering = await TestPeering().ready();
-      await peering.updateProxyTransport(
+      await peering.updateProxyConfig(
         ProxyTransportConfig(url: 'wss://before.test', group: 'notes'),
       );
       await _show(tester, peering, url: 'wss://before.test', group: 'notes');
@@ -24,13 +24,13 @@ void main() {
       await tester.pump();
       expect(_field(tester, 'Server URL').controller!.text, url);
       expect(_field(tester, 'Group').controller!.text, 'notes');
-      expect((await peering.query).proxyConfig()!.url, 'wss://before.test');
+      expect(peering.proxyConfig!.url, 'wss://before.test');
       expect(find.text('Restart required'), findsNothing);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect((await peering.query).proxyConfig()!.url, url);
-      expect((await peering.query).proxyConfig()!.group, 'notes');
-      expect((await peering.query).proxyConfig() != null, isTrue);
+      expect(peering.proxyConfig!.url, url);
+      expect(peering.proxyConfig!.group, 'notes');
+      expect(peering.proxyConfig != null, isTrue);
       expect(find.text('Proxy Settings'), findsOneWidget);
     });
 
@@ -42,7 +42,7 @@ void main() {
       await _edit(tester, url: 'wss://custom.test', group: 'notes');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect((await peering.query).proxyConfig()!.url, 'wss://custom.test');
+      expect(peering.proxyConfig!.url, 'wss://custom.test');
     });
 
     for (final success in [true, false]) {
@@ -106,7 +106,7 @@ void main() {
         find.text('Could not save transport settings. Try again.'),
         findsNothing,
       );
-      expect((await peering.query).proxyConfig() != null, isFalse);
+      expect(peering.proxyConfig != null, isFalse);
     });
   }
 
@@ -121,8 +121,8 @@ void main() {
       url: 'ws://before.test',
       group: 'old',
       restartSync: () async {
-        expect((await peering.query).proxyConfig()!.url, 'ws://after.test');
-        expect((await peering.query).proxyConfig()!.group, 'new');
+        expect(peering.proxyConfig!.url, 'ws://after.test');
+        expect(peering.proxyConfig!.group, 'new');
         restarts++;
       },
     );
@@ -135,8 +135,8 @@ void main() {
     expect(find.text('Restart required'), findsNothing);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect((await peering.query).proxyConfig()!.url, 'ws://after.test');
-    expect((await peering.query).proxyConfig()!.group, 'new');
+    expect(peering.proxyConfig!.url, 'ws://after.test');
+    expect(peering.proxyConfig!.group, 'new');
     expect(restarts, 1);
     expect(find.text('Proxy Settings'), findsOneWidget);
     expect(_button(tester, 'Save').onPressed, isNull);
@@ -184,7 +184,7 @@ void main() {
     await _edit(tester, url: 'ws://changed.test', group: 'notes');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect((await peering.query).proxyConfig() != null, isTrue);
+    expect(peering.proxyConfig != null, isTrue);
     expect(
       find.text(
         'Settings saved, but replication could not be restarted. '
@@ -262,13 +262,13 @@ void main() {
       await _edit(tester, url: url, group: group);
 
       expect(_testTile(tester).onTap != null, configured);
-      expect((await peering.query).proxyConfig() != null, isFalse);
+      expect(peering.proxyConfig != null, isFalse);
     });
   }
 
   testWidgets('disabling proxy clears its configuration', (tester) async {
     final peering = await TestPeering().ready();
-    await peering.updateProxyTransport(
+    await peering.updateProxyConfig(
       ProxyTransportConfig(url: 'ws://example.test', group: 'notes'),
     );
     await _show(tester, peering, url: 'ws://example.test', group: 'notes');
@@ -281,12 +281,12 @@ void main() {
     );
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect((await peering.query).proxyConfig() != null, isTrue);
+    expect(peering.proxyConfig != null, isTrue);
     await tester.tap(find.text('Disable Transport'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Disable'));
     await tester.pumpAndSettle();
-    expect((await peering.query).proxyConfig() != null, isFalse);
+    expect(peering.proxyConfig != null, isFalse);
     expect(_button(tester, 'Save').onPressed, isNull);
   });
 
@@ -315,7 +315,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text(error), findsOneWidget);
-      expect((await peering.query).proxyConfig() != null, isFalse);
+      expect(peering.proxyConfig != null, isFalse);
       await _edit(tester, url: 'ws://server.test', group: 'notes');
       expect(find.text(error), findsNothing);
     });
@@ -328,7 +328,7 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
-    expect((await peering.query).proxyConfig() != null, isFalse);
+    expect(peering.proxyConfig != null, isFalse);
   });
 
   testWidgets('pending save blocks editing and repeated saves', (tester) async {
@@ -369,11 +369,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('private data'), findsNothing);
-    expect((await peering.query).proxyConfig() != null, isFalse);
+    expect(peering.proxyConfig != null, isFalse);
     peering.beforeWrite = null;
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect((await peering.query).proxyConfig() != null, isTrue);
+    expect(peering.proxyConfig != null, isTrue);
   });
 
   for (final (server, health) in [
@@ -402,7 +402,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(requested.toString(), health);
-      expect((await peering.query).proxyConfig() != null, isFalse);
+      expect(peering.proxyConfig != null, isFalse);
     });
   }
 
@@ -573,9 +573,9 @@ class _ControlledPeering extends TestPeering {
   final writes = <ProxyTransportConfig?>[];
   Future<void> Function()? beforeWrite;
   @override
-  Future<void> updateProxyTransport(ProxyTransportConfig? config) async {
+  Future<void> updateProxyConfig(ProxyTransportConfig? config) async {
     await beforeWrite?.call();
     writes.add(config);
-    await super.updateProxyTransport(config);
+    await super.updateProxyConfig(config);
   }
 }

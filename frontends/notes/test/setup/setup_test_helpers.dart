@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:cqrs/cqrs.dart';
-import 'package:ess/ess.dart' show MemoryEventLog;
 import 'package:notes/application/note_system.dart';
 import 'package:path/path.dart' as path;
 import 'package:peering/peering.dart';
@@ -20,16 +19,43 @@ class FakeSupportDirectory implements SupportDirectory {
   Future<void> delete() async {}
 }
 
-class TestPeering extends Peering {
+class TestPeering implements Peering {
   final PublicKey key;
-  TestPeering({PublicKey? key}) : this._(key ?? PublicKey.staticValue(900));
-  TestPeering._(this.key) : super(eventLog: MemoryEventLog(), actor: key);
+  TestPeering({PublicKey? key}) : key = key ?? PublicKey.staticValue(900);
+  late final Peering _peering;
 
   Future<TestPeering> ready({bool registered = true}) async {
-    await init();
-    if (registered) await selfRegister('Test device');
+    _peering = await Peering.create(MemoryPeeringStore(), key);
+    if (registered) await changeName('Test device');
     return this;
   }
+
+  @override
+  PublicKey get ownPublicKey => key;
+  @override
+  String get name => _peering.name;
+  @override
+  bool get isRemoved => _peering.isRemoved;
+  @override
+  List<PeerData> get activePeers => _peering.activePeers;
+  @override
+  ProxyTransportConfig? get proxyConfig => _peering.proxyConfig;
+  @override
+  PeerStatus getPeerStatus(PublicKey publicKey) =>
+      _peering.getPeerStatus(publicKey);
+  @override
+  Future<void> changeName(String name) => _peering.changeName(name);
+  @override
+  Future<void> removePeer(PublicKey publicKey) =>
+      _peering.removePeer(publicKey);
+  @override
+  Future<void> updateProxyConfig(ProxyTransportConfig? config) =>
+      _peering.updateProxyConfig(config);
+  @override
+  PeeringState getReplicationData() => _peering.getReplicationData();
+  @override
+  Future<void> mergeReplicationData(PeeringState data) =>
+      _peering.mergeReplicationData(data);
 }
 
 Future<NoteSystem> testSystem({
@@ -41,7 +67,7 @@ Future<NoteSystem> testSystem({
   final members = peering ?? TestPeering();
   await members.ready(registered: actor);
   if (actor && syncEnabled) {
-    await members.updateProxyTransport(
+    await members.updateProxyConfig(
       ProxyTransportConfig(url: 'ws://localhost:7000', group: '0'),
     );
   }

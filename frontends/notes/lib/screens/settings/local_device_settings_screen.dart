@@ -39,7 +39,7 @@ class _LocalDeviceSettingsScreenState extends State<LocalDeviceSettingsScreen> {
       _error = null;
     });
     try {
-      await widget.peering.renamePeer(widget.device.actor, name);
+      await widget.peering.changeName(name);
       if (mounted) Navigator.of(context).pop();
     } on Exception {
       if (mounted) {
@@ -70,7 +70,7 @@ class _LocalDeviceSettingsScreenState extends State<LocalDeviceSettingsScreen> {
         padding: const EdgeInsets.all(24),
         children: [
           const Text('Actor ID'),
-          SelectableText(widget.device.actor.toString()),
+          SelectableText(widget.device.publicKey.toString()),
           const SizedBox(height: 16),
           TextField(
             controller: _name,

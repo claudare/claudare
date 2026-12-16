@@ -1,98 +1,114 @@
-import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
-import 'package:ess/ess.dart';
-import 'package:peering/src/pairing/pairing_message.dart';
-import 'package:peering/src/peering/transport.dart';
+import 'package:common/common.dart';
+import 'package:mutex/mutex.dart';
 
-import 'events.dart';
-import 'state.dart';
+import '../peering_store/peering_store.dart';
+import 'transport.dart';
 
-/// Reasons a [PairingMessage] cannot be applied.
-enum PairingRejection implements Exception { ownDevice, removedDevice }
+part 'state.dart';
 
+/// Public metadata of an active device.
+class PeerData {
+  final PublicKey publicKey;
+  final String name;
+
+  new({required this.publicKey, required this.name});
+}
+
+enum PeerStatus { active, removed, unknown }
+
+/// Local view of device membership and shared transport settings.
 class Peering {
-  final Ess<PeeringEvent, PeeringState> _ess;
-  bool _isInitialized = false;
-  bool _needsSetup = true;
+  final PublicKey ownPublicKey;
+  final PeeringStore _store;
+  PeeringState _state;
+  final _mutex = Mutex();
 
-  new({required EventLog eventLog, required PublicKey actor})
-    : _ess = Ess(
-        store: eventLog,
-        actor: actor,
-        codec: PeeringEventCodec(),
-        factory: PeeringStateFactory(),
-      );
+  Peering._(this._store, this.ownPublicKey, this._state);
 
-  Future<void> init() async {
-    if (_isInitialized) {
-      throw StateError('already initialized');
+  /// Opens one instance per store, preserving any removal of this device.
+  static Future<Peering> create(
+    PeeringStore store,
+    PublicKey ownPublicKey,
+  ) async {
+    var state = await store.get() ?? PeeringState._({}, {}, null);
+    if (!state._peers.containsKey(ownPublicKey) &&
+        !state._removed.contains(ownPublicKey)) {
+      state = state._withPeer(ownPublicKey, '', 0);
+      await store.set(state);
     }
-    final state = await _ess.latest();
-    _needsSetup = state.query(_ess.actor).ownPeer() == null;
-    _isInitialized = true;
+    return Peering._(store, ownPublicKey, state);
   }
 
-  bool get needsSetup {
-    return _needsSetup;
+  String get name => _state._peers[ownPublicKey]?.name ?? '';
+  bool get isRemoved => _state._removed.contains(ownPublicKey);
+  ProxyTransportConfig? get proxyConfig => _state._proxy?.config;
+
+  List<PeerData> get activePeers => List.unmodifiable([
+    for (final entry in _state._peers.entries)
+      if (entry.key != ownPublicKey)
+        PeerData(publicKey: entry.key, name: entry.value.name),
+  ]);
+
+  PeerStatus getPeerStatus(PublicKey publicKey) {
+    _checkRemote(publicKey);
+    if (_state._removed.contains(publicKey)) return PeerStatus.removed;
+    return _state._peers.containsKey(publicKey)
+        ? PeerStatus.active
+        : PeerStatus.unknown;
   }
 
-  Ess<PeeringEvent, PeeringState> get _readyEss {
-    if (!_isInitialized) throw StateError('Not initialized');
-    if (needsSetup) throw StateError('Not setup');
-    return _ess;
+  void _checkRemote(PublicKey key) {
+    if (key == ownPublicKey) throw ArgumentError('Expected another device');
   }
 
-  Future<void> selfRegister(String name) async {
-    if (!_isInitialized) {
-      throw StateError('Not initialized');
-    }
-    await _ess.add(PeerSelfRegistered(actor: _ess.actor, name: name));
-    _needsSetup = false;
-  }
+  Future<void> changeName(String name) => _write((state) {
+    final current = state._peers[ownPublicKey]!;
+    if (current.name == name) return state;
+    return state._withPeer(ownPublicKey, name, current.version + 1);
+  });
 
-  /// Accepts the peer and applies any relay included in [message].
-  Future<void> addPairingMessage(PairingMessage message) async {
-    final snapshot = await query;
-    final actor = message.initiator;
-    if (actor == _ess.actor) throw PairingRejection.ownDevice;
-    final peer = snapshot.getPeer(actor);
-    if (peer?.removed == true) throw PairingRejection.removedDevice;
-    if (peer?.accepted != true) await acceptPeer(actor);
-    if ((peer == null || peer.name.isEmpty) && message.name.isNotEmpty) {
-      await renamePeer(actor, message.name);
-    }
-    if (message.relay case final relay?) {
-      final config = snapshot.proxyConfig();
-      if (config?.url != relay.url || config?.group != relay.group) {
-        await updateProxyTransport(relay);
-      }
-    }
-  }
+  Future<void> removePeer(PublicKey publicKey) => _write((state) {
+    _checkRemote(publicKey);
+    if (state._removed.contains(publicKey)) return state;
+    return PeeringState._({...state._peers}..remove(publicKey), {
+      ...state._removed,
+      publicKey,
+    }, state._proxy);
+  });
 
-  Future<void> updateProxyTransport(ProxyTransportConfig? config) async {
-    await _readyEss.add(ProxyUpdated(config: config));
-  }
+  /// A disabled proxy keeps its version so stale snapshots cannot enable it.
+  Future<void> updateProxyConfig(ProxyTransportConfig? config) =>
+      _write((state) {
+        if (proxyConfig?.url == config?.url &&
+            proxyConfig?.group == config?.group) {
+          return state;
+        }
+        return PeeringState._(
+          state._peers,
+          state._removed,
+          _Proxy(
+            config: config,
+            version: (state._proxy?.version ?? 0) + 1,
+            writer: ownPublicKey,
+          ),
+        );
+      });
 
-  Future<void> acceptPeer(PublicKey actor) async {
-    await _readyEss.add(PeerAccepted(actor: actor));
-  }
+  PeeringState getReplicationData() => _state;
 
-  Future<void> renamePeer(PublicKey actor, String newName) async {
-    await _readyEss.add(PeerRenamed(actor: actor, newName: newName));
-  }
+  Future<void> mergeReplicationData(PeeringState data) =>
+      _write((state) => state._merge(data));
 
-  Future<void> removePeer(PublicKey actor) async {
-    await _readyEss.add(PeerRemoved(actor: actor));
-  }
-
-  Future<PeeringQuery> get query async {
-    final ess = _readyEss;
-    return (await ess.latest()).query(ess.actor);
-  }
-
-  /// Expose the replication for syncing.
-  ReplicationEss replication() {
-    return _readyEss;
+  Future<void> _write(PeeringState Function(PeeringState) update) {
+    return _mutex.protect(() async {
+      if (isRemoved) throw StateError('This device was removed');
+      final next = update(_state);
+      if (identical(next, _state)) return;
+      await _store.set(next);
+      _state = next;
+    });
   }
 }

@@ -68,7 +68,7 @@ class _SyncSetupState extends State<SyncSetup> {
       _saving = true;
     });
     try {
-      await widget.peering.updateProxyTransport(config);
+      await widget.peering.updateProxyConfig(config);
       if (mounted) widget.onSaved();
     } on Exception {
       if (mounted) {

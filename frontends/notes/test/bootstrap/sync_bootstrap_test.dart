@@ -6,9 +6,6 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
-
-import '../setup/setup_test_helpers.dart';
-
 import 'package:notes/application/note_bootstrap.dart';
 import 'package:notes/application/note_system.dart';
 import 'package:peering/peering.dart';
@@ -42,7 +39,7 @@ void main() {
         final app = await bootstrap.initialize(system: system);
         await app.command.createNote('retained-note');
         final previous = bootstrap.syncCoordinator;
-        await system.peering.updateProxyTransport(
+        await system.peering.updateProxyConfig(
           ProxyTransportConfig(
             url: 'wss://replacement.test',
             group: 'replacement',
@@ -81,64 +78,6 @@ void main() {
     expect(bootstrap.syncCoordinator, isNot(same(previous)));
     expect(transports, hasLength(2));
     expect(transports.first.closed, isTrue);
-  });
-
-  test('an older settings reload cannot replace a newer coordinator', () async {
-    final peering = _DelayedPeering();
-    final bootstrap = _bootstrap(
-      TestTransport(),
-      createTransport: ({required url, required actor, required group}) =>
-          TestTransport(),
-    );
-    final system = await _memorySystem(peering);
-    await bootstrap.initialize(system: system);
-    final held = peering.gate = Completer<void>();
-    final stale = bootstrap.restartSync();
-    peering.gate = null;
-    await peering.updateProxyTransport(
-      ProxyTransportConfig(url: 'ws://example.test', group: 'newer'),
-    );
-    await bootstrap.restartSync();
-    final current = bootstrap.syncCoordinator;
-    held.complete();
-    await stale;
-    expect(bootstrap.syncCoordinator, same(current));
-    expect(current!.snapshot.connection, SyncConnectionState.connected);
-  });
-
-  test(
-    'shutdown prevents a pending settings reload from restarting sync',
-    () async {
-      final peering = _DelayedPeering();
-      final transport = TestTransport();
-      final bootstrap = _bootstrap(transport);
-      final system = await _memorySystem(peering);
-      await bootstrap.initialize(system: system);
-      final held = peering.gate = Completer<void>();
-      final pending = bootstrap.restartSync();
-      await bootstrap.close();
-      held.complete();
-      await pending;
-      expect(transport.starts, 1);
-      expect(transport.closed, isTrue);
-      expect(
-        bootstrap.syncCoordinator!.snapshot.connection,
-        SyncConnectionState.closed,
-      );
-    },
-  );
-
-  test('failed configuration reads preserve the current transport', () async {
-    final peering = _DelayedPeering();
-    final transport = TestTransport();
-    final bootstrap = _bootstrap(transport);
-    final system = await _memorySystem(peering);
-    await bootstrap.initialize(system: system);
-    final previous = bootstrap.syncCoordinator;
-    peering.failReads = true;
-    await expectLater(bootstrap.restartSync(), throwsA(isA<Exception>()));
-    expect(bootstrap.syncCoordinator, same(previous));
-    expect(transport.closed, isFalse);
   });
 
   test(
@@ -200,13 +139,53 @@ void main() {
     },
   );
 
+  test('local notes remain editable after removal across restarts', () async {
+    final directory = await Directory.systemTemp.createTemp();
+    addTearDown(() => directory.delete(recursive: true));
+    final path = '${directory.path}/notes.sqlite';
+    final first = _bootstrap(TestTransport());
+    final system = await _system(first, filepath: path);
+    final app = await first.initialize(system: system);
+    await app.command.createNote('local');
+    final remote = await Peering.create(
+      MemoryPeeringStore(),
+      PublicKey.staticValue(2),
+    );
+    await remote.removePeer(system.identity.publicKey);
+    await system.peering.mergeReplicationData(remote.getReplicationData());
+    await first.close();
+
+    final second = _bootstrap(TestTransport());
+    final reopened = await second.initializeSystem(dbFilepath: path);
+    final local = await second.initialize(system: reopened);
+    await local.command.updateNoteTitle('local', 'Edited offline');
+    expect((await readNote(local, 'local')).title, 'Edited offline');
+    expect(second.syncCoordinator, isNull);
+  });
+
+  test('replicated local removal stops the running coordinator', () async {
+    final transport = TestTransport();
+    final bootstrap = _bootstrap(transport);
+    final system = await _system(bootstrap);
+    await bootstrap.initialize(system: system);
+    final remote = await Peering.create(
+      MemoryPeeringStore(),
+      PublicKey.staticValue(2),
+    );
+    await remote.removePeer(system.identity.publicKey);
+    await system.peering.mergeReplicationData(remote.getReplicationData());
+    await bootstrap.restartSync();
+    expect(transport.closed, isTrue);
+    expect(bootstrap.syncCoordinator, isNull);
+  });
+
   test('applying disabled settings stops the running coordinator', () async {
     final transport = TestTransport();
     final bootstrap = _bootstrap(transport);
     final system = await _system(bootstrap);
     await bootstrap.initialize(system: system);
     final coordinator = bootstrap.syncCoordinator;
-    await system.peering.updateProxyTransport(null);
+    await system.peering.updateProxyConfig(null);
     await bootstrap.restartSync();
     expect(bootstrap.syncCoordinator, isNull);
     expect(coordinator!.snapshot.connection, SyncConnectionState.closed);
@@ -229,25 +208,6 @@ void main() {
       SyncConnectionState.closed,
     );
   });
-
-  test(
-    'shutdown during initialization does not start a transport later',
-    () async {
-      final transport = TestTransport();
-      final peering = _DelayedPeering();
-      final bootstrap = _bootstrap(transport);
-      final system = await _memorySystem(peering);
-      peering.gate = Completer<void>();
-      final initialization = bootstrap.initialize(system: system);
-      await peering.readStarted.future;
-      final closing = bootstrap.close();
-      peering.gate!.complete();
-      await initialization;
-      await closing;
-      expect(transport.starts, 0);
-      expect(bootstrap.syncCoordinator, isNull);
-    },
-  );
 
   test(
     'two bootstrapped Notes instances exchange commands in memory',
@@ -301,7 +261,12 @@ void main() {
     final sqlite = _ObservedSqlite();
     final bootstrap = _bootstrap(transport, sqlite: sqlite);
     final system = await _system(bootstrap, filepath: filepath);
-    await system.peering.acceptPeer(PublicKey.staticValue(2));
+    await system.peering.mergeReplicationData(
+      (await Peering.create(
+        MemoryPeeringStore(),
+        PublicKey.staticValue(2),
+      )).getReplicationData(),
+    );
     await bootstrap.initialize(system: system);
     final pair = createMemoryPeerPair(
       firstActor: _actor(1),
@@ -369,9 +334,9 @@ Future<NoteSystem> _system(
   String filepath = IsolateSqlite.memoryFilename,
 }) async {
   final system = await bootstrap.initializeSystem(dbFilepath: filepath);
-  await system.peering.selfRegister('Device');
+  await system.peering.changeName('Device');
   if (enabled == true) {
-    await system.peering.updateProxyTransport(
+    await system.peering.updateProxyConfig(
       ProxyTransportConfig(url: url ?? '', group: group ?? ''),
     );
   }
@@ -379,8 +344,8 @@ Future<NoteSystem> _system(
 }
 
 Future<void> _pairIdentities(NoteSystem first, NoteSystem second) async {
-  await first.peering.acceptPeer(second.identity.publicKey);
-  await second.peering.acceptPeer(first.identity.publicKey);
+  await first.peering.mergeReplicationData(second.peering.getReplicationData());
+  await second.peering.mergeReplicationData(first.peering.getReplicationData());
 }
 
 class _ObservedSqlite extends IsolateSqlite {
@@ -423,23 +388,4 @@ class _SqliteObservation {
   bool holdNextTransaction = false;
   final transactionHeld = Completer<void>();
   final releaseTransaction = Completer<void>();
-}
-
-Future<NoteSystem> _memorySystem(_DelayedPeering peering) =>
-    testSystem(peering: peering);
-
-class _DelayedPeering extends TestPeering {
-  Completer<void>? gate;
-  bool failReads = false;
-  final readStarted = Completer<void>();
-
-  @override
-  Future<PeeringQuery> get query async {
-    final held = gate;
-    if (held != null && !readStarted.isCompleted) readStarted.complete();
-    if (failReads) throw Exception('read failed');
-    final value = await super.query;
-    await held?.future;
-    return value;
-  }
 }

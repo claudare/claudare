@@ -222,12 +222,11 @@ class SyncCoordinator {
     final session = _PeerSession(peer, ++_sessionNumber);
     logger.debug('Peer session ${session.number} checking local membership');
     _sessions[peer.actor] = session;
-    unawaited(_admit(generation, session));
+    _admit(generation, session);
   }
 
-  Future<void> _admit(int generation, _PeerSession session) async {
+  void _admit(int generation, _PeerSession session) {
     try {
-      // Buffer messages while checking membership, but observe closure now.
       session.messages = session.peer.channel.stream.listen(
         (message) {
           if (!session.closed) session.incoming.add(message);
@@ -261,17 +260,17 @@ class SyncCoordinator {
           },
         ),
       );
-      final membership = await peering.query;
       final peer = PublicKey.fromString(session.peer.actor);
       if (!_admitted(generation, session)) return;
-      final record = membership.getPeer(peer);
-      final rejection = switch (record) {
-        null => 'unknown device $peer',
-        PeerData(removed: true) => 'removed device',
-        PeerData(accepted: false) => 'device has no local trust',
-        _ when membership.ownPeer()?.actor == peer => 'local device',
-        _ => null,
-      };
+      final rejection = peering.isRemoved
+          ? 'local device removed'
+          : peer == peering.ownPublicKey
+          ? 'local device'
+          : switch (peering.getPeerStatus(peer)) {
+              PeerStatus.unknown => 'unknown device',
+              PeerStatus.removed => 'removed device',
+              PeerStatus.active => null,
+            };
       if (rejection != null) {
         logger.debug('Peer session ${session.number} rejected: $rejection');
         _retireSession(session);

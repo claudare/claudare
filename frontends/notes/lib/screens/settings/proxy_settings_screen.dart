@@ -74,7 +74,7 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
       final config = disable
           ? null
           : ProxyTransportConfig(url: _url.text.trim(), group: _group.text);
-      await widget.peering.updateProxyTransport(config);
+      await widget.peering.updateProxyConfig(config);
       if (!mounted) return;
       setState(() {
         _enabled = config != null;

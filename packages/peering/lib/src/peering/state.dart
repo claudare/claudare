@@ -1,151 +1,138 @@
-import 'package:claudare_crypto/crypto.dart';
-import 'package:ess/ess.dart';
-import 'package:peering/src/pairing/pairing_message.dart';
-import 'package:peering/src/peering/transport.dart';
+part of 'peering.dart';
 
-import 'events.dart';
-
-class PeerData {
-  final PublicKey actor;
+class _Peer {
   final String name;
-  final bool removed;
-  final bool accepted;
+  final int version;
 
-  new({
-    required this.actor,
-    this.name = '',
-    this.removed = false,
-    this.accepted = false,
+  new({required this.name, required this.version});
+}
+
+class _Proxy {
+  final ProxyTransportConfig? config;
+  final int version;
+  final PublicKey writer;
+
+  new({required this.config, required this.version, required this.writer});
+}
+
+/// Immutable snapshot shared by storage and QR pairing.
+class PeeringState {
+  final Map<PublicKey, _Peer> _peers;
+  final Set<PublicKey> _removed;
+  final _Proxy? _proxy;
+
+  PeeringState._(
+    Map<PublicKey, _Peer> peers,
+    Set<PublicKey> removed,
+    this._proxy,
+  ) : _peers = Map.unmodifiable(peers),
+      _removed = Set.unmodifiable(removed);
+
+  PeeringState _withPeer(PublicKey key, String name, int version) =>
+      PeeringState._(
+        {..._peers, key: _Peer(name: name, version: version)},
+        _removed,
+        _proxy,
+      );
+
+  PeeringState _merge(PeeringState other) {
+    final removed = _removed.union(other._removed);
+    final peers = {..._peers}..removeWhere((key, _) => removed.contains(key));
+    var changed = removed.length != _removed.length;
+    for (final entry in other._peers.entries) {
+      if (removed.contains(entry.key)) continue;
+      if (entry.value.version > (peers[entry.key]?.version ?? -1)) {
+        peers[entry.key] = entry.value;
+        changed = true;
+      }
+    }
+    final incoming = other._proxy;
+    final current = _proxy;
+    if (incoming != null &&
+        (current == null ||
+            incoming.version > current.version ||
+            (incoming.version == current.version &&
+                incoming.writer > current.writer))) {
+      return PeeringState._(peers, removed, incoming);
+    }
+    return changed ? PeeringState._(peers, removed, current) : this;
+  }
+
+  Uint8List toBytes() => JsonConverter.encode({
+    'peers': {
+      for (final entry in _peers.entries)
+        entry.key.toString(): [entry.value.name, entry.value.version],
+    },
+    'removed': [for (final key in _removed) key.toString()],
+    'proxy': switch (_proxy) {
+      null => null,
+      final proxy => {
+        'writer': proxy.writer.toString(),
+        'version': proxy.version,
+        'url': proxy.config?.url,
+        'group': proxy.config?.group,
+      },
+    },
   });
 
-  new _fromState(this.actor, _PeerState state)
-    : name = state.name.value!,
-      removed = state.removed,
-      accepted = state.accepted;
-}
-
-/// Keeps the string written by the greatest full event version.
-class _LwwString {
-  Dvv _version = Dvv.zero();
-  String? _value;
-
-  _LwwString(this._value);
-
-  String? get value => _value;
-
-  void assign(String? candidate, Dvv dep, EventId id) {
-    final version = dep.clone()..setSequence(id.actor, id.sequence);
-    if (version.compareTo(_version) > 0) {
-      _value = candidate;
-      _version = version;
+  factory PeeringState.fromBytes(Uint8List bytes) {
+    const invalid = FormatException('Invalid peering snapshot');
+    PublicKey parseKey(String value) {
+      try {
+        return PublicKey.fromString(value);
+      } on ArgumentError {
+        throw invalid;
+      }
     }
-  }
-}
 
-class _PeerState {
-  final name = _LwwString('');
-  bool removed = false;
-  bool accepted = false;
-}
-
-class _ProxyState {
-  final url = _LwwString(null);
-  final group = _LwwString(null);
-}
-
-class PeeringState implements State<PeeringEvent> {
-  final _peers = <PublicKey, _PeerState>{};
-  final _proxy = _ProxyState();
-
-  @override
-  void apply(EventEnvelope<PeeringEvent> envelope) {
-    switch (envelope.event) {
-      case PeerSelfRegistered(:final actor, :final name):
-        final entry = _peers.putIfAbsent(actor, _PeerState.new);
-        entry.name.assign(name, envelope.dep, envelope.id);
-      case PeerRenamed(:final actor, :final newName):
-        final peer = _peers[actor];
-        if (peer == null) throw Exception('peer missing');
-        peer.name.assign(newName, envelope.dep, envelope.id);
-      case PeerRemoved(:final actor):
-        final peer = _peers[actor];
-        if (peer == null) throw Exception('peer missing');
-        peer.removed = true;
-      case PeerAccepted(:final actor):
-        final entry = _peers.putIfAbsent(actor, _PeerState.new);
-        entry.accepted = true;
-      case ProxyUpdated(:final config):
-        _proxy.url.assign(config?.url, envelope.dep, envelope.id);
-        _proxy.group.assign(config?.group, envelope.dep, envelope.id);
-    }
-  }
-
-  PeeringQuery query(PublicKey ownActor) => PeeringQuery._(
-    Map.unmodifiable({
-      for (final entry in _peers.entries)
-        entry.key: PeerData._fromState(entry.key, entry.value),
-    }),
-    ownActor,
-    _proxy.url.value == null
-        ? null
-        : ProxyTransportConfig(
-            url: _proxy.url.value!,
-            group: _proxy.group.value!,
+    final json = JsonConverter.decode<Object?>(bytes);
+    if (json case {
+      'peers': final Map<String, dynamic> records,
+      'removed': final List<dynamic> keys,
+      'proxy': final proxy,
+    }) {
+      final removed = <PublicKey>{};
+      for (final key in keys) {
+        if (key is! String) throw invalid;
+        removed.add(parseKey(key));
+      }
+      final peers = <PublicKey, _Peer>{};
+      for (final entry in records.entries) {
+        if (entry.value case [final String name, final int version]
+            when version >= 0) {
+          final key = parseKey(entry.key);
+          if (!removed.contains(key)) {
+            peers[key] = _Peer(name: name, version: version);
+          }
+        } else {
+          throw invalid;
+        }
+      }
+      final _Proxy? setting = switch (proxy) {
+        null => null,
+        {
+          'writer': final String writer,
+          'version': final int version,
+          'url': final url,
+          'group': final group,
+        }
+            when version > 0 =>
+          _Proxy(
+            writer: parseKey(writer),
+            version: version,
+            config: switch ((url, group)) {
+              (null, null) => null,
+              (final String endpoint, final String id) => ProxyTransportConfig(
+                url: endpoint,
+                group: id,
+              ),
+              _ => throw invalid,
+            },
           ),
-  );
-}
-
-/// A snapshot of peer membership and transport settings.
-class PeeringQuery {
-  final Map<PublicKey, PeerData> _peers;
-  final PublicKey _ownActor;
-  final ProxyTransportConfig? _proxyConfig;
-
-  new _(this._peers, this._ownActor, this._proxyConfig);
-
-  PeerData? getPeer(PublicKey actor) {
-    return _peers[actor];
-  }
-
-  PeerData? ownPeer() {
-    final peer = getPeer(_ownActor);
-    return peer;
-  }
-
-  /// Returns peer records other than the local actor's record.
-  List<PeerData> otherPeers() {
-    return List.unmodifiable(_peers.values.where((p) => p.actor != _ownActor));
-  }
-
-  /// Returns all other peers that can be replicated with.
-  List<PublicKey> activePeers() {
-    return List.unmodifiable(
-      _peers.values
-          .where((p) => p.accepted && !p.removed && p.actor != _ownActor)
-          .map((p) => p.actor),
-    );
-  }
-
-  ProxyTransportConfig? proxyConfig() {
-    return _proxyConfig;
-  }
-
-  PairingMessage pairingMessage() {
-    final own = ownPeer();
-    if (own == null) {
-      throw StateError('Own peer does not exist');
+        _ => throw invalid,
+      };
+      return PeeringState._(peers, removed, setting);
     }
-    return PairingMessage(
-      initiator: own.actor,
-      name: own.name,
-      relay: _proxyConfig,
-    );
-  }
-}
-
-class PeeringStateFactory implements StateFactory<PeeringEvent, PeeringState> {
-  @override
-  PeeringState create() {
-    return PeeringState();
+    throw invalid;
   }
 }

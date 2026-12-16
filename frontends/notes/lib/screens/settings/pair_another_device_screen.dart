@@ -7,9 +7,14 @@ import 'package:peering/peering.dart';
 
 /// Shows this device's pairing QR code and public key.
 class PairAnotherDeviceScreen extends StatelessWidget {
-  final PairingMessage message;
+  final PeeringState message;
+  final String publicKey;
 
-  const PairAnotherDeviceScreen({super.key, required this.message});
+  const PairAnotherDeviceScreen({
+    super.key,
+    required this.message,
+    required this.publicKey,
+  });
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -30,14 +35,12 @@ class PairAnotherDeviceScreen extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         const Text('Public key'),
-        SelectableText(message.initiator.toString()),
+        SelectableText(publicKey),
         const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: () async {
             try {
-              await Clipboard.setData(
-                ClipboardData(text: message.initiator.toString()),
-              );
+              await Clipboard.setData(ClipboardData(text: publicKey));
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('Public key copied')),

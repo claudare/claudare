@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/pair_this_device_screen.dart';
@@ -18,71 +19,57 @@ class DevicesScreen extends StatefulWidget {
 }
 
 class _DevicesScreenState extends State<DevicesScreen> {
-  late Future<PeeringQuery> _membership = widget.peering.query;
-
-  void _reload() {
-    setState(() {
-      _membership = widget.peering.query;
-    });
-  }
-
   Future<void> _open(Widget screen) async {
     await Navigator.of(context)
         .push<void>(MaterialPageRoute(builder: (context) => screen));
-    if (mounted) _reload();
+    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final coordinator = NoteSyncProvider.maybeOf(context)?.coordinator;
+    final membership = widget.peering;
+    final own = PeerData(
+      publicKey: membership.ownPublicKey,
+      name: membership.name,
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('Devices')),
-      body: FutureBuilder<PeeringQuery>(
-        future: _membership,
-        builder: (context, snapshot) {
-          final membership = snapshot.data;
-          final own = membership?.ownPeer();
-          return ListView(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.qr_code),
-                title: const Text('Pair another device'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: own == null
-                    ? null
-                    : () => _open(
-                        PairAnotherDeviceScreen(
-                          message: membership!.pairingMessage(),
-                        ),
-                      ),
+      body: membership.isRemoved
+          ? const ListTile(
+              title: Text('This device was removed.'),
+              subtitle: Text(
+                'Sync is disabled. Your local notes are still available.',
               ),
-              ListTile(
-                leading: const Icon(Icons.add_link),
-                title: const Text('Pair this device'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: membership == null
-                    ? null
-                    : () =>
-                          _open(PairThisDeviceScreen(peering: widget.peering)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-                child: Text(
-                  'Devices',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              if (snapshot.connectionState != ConnectionState.done)
-                const ListTile(title: Text('Loading…'))
-              else if (snapshot.hasError || own == null)
+            )
+          : ListView(
+              children: [
                 ListTile(
-                  title: const Text('Could not load devices. Try again.'),
-                  trailing: TextButton(
-                    onPressed: _reload,
-                    child: const Text('Retry'),
+                  leading: const Icon(Icons.qr_code),
+                  title: const Text('Pair another device'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _open(
+                    PairAnotherDeviceScreen(
+                      message: membership.getReplicationData(),
+                      publicKey: own.publicKey.toString(),
+                    ),
                   ),
-                )
-              else
+                ),
+                if (!kIsWeb)
+                  ListTile(
+                    leading: const Icon(Icons.add_link),
+                    title: const Text('Pair this device'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () =>
+                        _open(PairThisDeviceScreen(peering: widget.peering)),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+                  child: Text(
+                    'Devices',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
                 StreamBuilder<SyncSnapshot>(
                   key: ObjectKey(coordinator),
                   stream: coordinator?.changes,
@@ -101,39 +88,36 @@ class _DevicesScreenState extends State<DevicesScreen> {
                             ),
                           ),
                         ),
-                        for (final actor in membership!.activePeers())
-                          if (membership.getPeer(actor) case final peer?) ...[
-                            const Divider(height: 1),
-                            _deviceTile(
-                              peer,
-                              active.contains(actor.toString())
-                                  ? 'Connected'
-                                  : 'Disconnected',
-                              () => _open(
-                                RemoteDeviceSettingsScreen(
-                                  peering: widget.peering,
-                                  device: peer,
-                                ),
+                        for (final peer in membership.activePeers) ...[
+                          const Divider(height: 1),
+                          _deviceTile(
+                            peer,
+                            active.contains(peer.publicKey.toString())
+                                ? 'Connected'
+                                : 'Disconnected',
+                            () => _open(
+                              RemoteDeviceSettingsScreen(
+                                peering: widget.peering,
+                                device: peer,
                               ),
                             ),
-                          ],
+                          ),
+                        ],
                       ],
                     );
                   },
                 ),
-            ],
-          );
-        },
-      ),
+              ],
+            ),
     );
   }
 
   Widget _deviceTile(PeerData device, String status, VoidCallback onTap) =>
       ListTile(
-        key: ValueKey(device.actor),
+        key: ValueKey(device.publicKey),
         title: Text(device.name.isEmpty ? 'Unnamed device' : device.name),
         subtitle: Text(
-          device.actor.toString(),
+          device.publicKey.toString(),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
