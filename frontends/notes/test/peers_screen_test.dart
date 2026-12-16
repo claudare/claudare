@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -116,7 +117,7 @@ void main() {
     expect(peering.proxyConfig, isNull);
   });
 
-  testWidgets('copies this device public key', (tester) async {
+  testWidgets('copies the contents of the pairing QR code', (tester) async {
     final peering = await TestPeering().ready();
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -136,9 +137,46 @@ void main() {
     );
     await _show(tester, peering);
     await _tap(tester, 'Pair another device');
-    expect(find.text(peering.key.toString()), findsOneWidget);
-    await _tap(tester, 'Copy');
-    expect(copied, peering.key.toString());
+    expect(find.text(peering.key.toString()), findsNothing);
+    final qr = tester.widget<BarcodeView>(find.byType(BarcodeView));
+    await _tap(tester, 'Copy pair code');
+    expect(utf8.encode(copied!), qr.bytes);
+  });
+
+  testWidgets('applying a pair code adds the peer and restarts sync', (
+    tester,
+  ) async {
+    final peering = await TestPeering().ready();
+    final other = await Peering.create(
+      MemoryPeeringStore(),
+      PublicKey.staticValue(42),
+    );
+    await other.changeName('Téléphone');
+    var restarts = 0;
+    await tester.pumpWidget(
+      NoteSyncProvider(
+        restartSync: () async => restarts++,
+        child: MaterialApp(home: DevicesScreen(peering: peering)),
+      ),
+    );
+    await _tap(tester, 'Pair this device');
+    await tester.enterText(
+      find.byType(TextField),
+      utf8.decode(other.getReplicationData().toBytes()),
+    );
+    await _tap(tester, 'Apply code');
+    expect(find.text('Téléphone'), findsOneWidget);
+    expect(restarts, 1);
+  });
+
+  testWidgets('invalid pair code leaves membership unchanged', (tester) async {
+    final peering = await TestPeering().ready();
+    await _show(tester, peering);
+    await _tap(tester, 'Pair this device');
+    await tester.enterText(find.byType(TextField), 'invalid');
+    await _tap(tester, 'Apply code');
+    expect(find.text('Enter a valid pair code.'), findsOneWidget);
+    expect(peering.activePeers, isEmpty);
   });
 
   testWidgets('shows a pairing code without a configured proxy', (

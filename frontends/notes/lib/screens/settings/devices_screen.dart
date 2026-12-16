@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/pair_this_device_screen.dart';
@@ -51,18 +50,16 @@ class _DevicesScreenState extends State<DevicesScreen> {
                   onTap: () => _open(
                     PairAnotherDeviceScreen(
                       message: membership.getReplicationData(),
-                      publicKey: own.publicKey.toString(),
                     ),
                   ),
                 ),
-                if (!kIsWeb)
-                  ListTile(
-                    leading: const Icon(Icons.add_link),
-                    title: const Text('Pair this device'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () =>
-                        _open(PairThisDeviceScreen(peering: widget.peering)),
-                  ),
+                ListTile(
+                  leading: const Icon(Icons.add_link),
+                  title: const Text('Pair this device'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () =>
+                      _open(PairThisDeviceScreen(peering: widget.peering)),
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
                   child: Text(

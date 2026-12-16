@@ -1,9 +1,12 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/pairing_scanner_screen.dart';
 import 'package:peering/peering.dart';
 
-/// Adds a device by scanning its QR code.
+/// Pairs devices using a QR code or pasted pair code.
 class PairThisDeviceScreen extends StatefulWidget {
   final Peering peering;
   const PairThisDeviceScreen({super.key, required this.peering});
@@ -13,17 +16,37 @@ class PairThisDeviceScreen extends StatefulWidget {
 }
 
 class _PairThisDeviceScreenState extends State<PairThisDeviceScreen> {
+  final _code = TextEditingController();
   bool _saving = false;
   bool _scanning = false;
   PeeringState? _pendingPairing;
   bool _restartPending = false;
-  String? _scanError;
+  String? _error;
+
+  bool get _busy => _saving || _scanning || _pendingPairing != null;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _apply() async {
+    if (_busy) return;
+    try {
+      _pendingPairing = PeeringState.fromBytes(utf8.encode(_code.text.trim()));
+    } on FormatException {
+      setState(() => _error = 'Enter a valid pair code.');
+      return;
+    }
+    await _savePairing();
+  }
 
   Future<void> _scan() async {
-    if (_scanning || _saving) return;
+    if (_busy) return;
     setState(() {
       _scanning = true;
-      _scanError = null;
+      _error = null;
     });
     final message = await Navigator.of(context).push<PeeringState>(
       MaterialPageRoute(builder: (context) => const PairingScannerScreen()),
@@ -41,7 +64,7 @@ class _PairThisDeviceScreenState extends State<PairThisDeviceScreen> {
     final sync = NoteSyncProvider.maybeOf(context);
     setState(() {
       _saving = true;
-      _scanError = null;
+      _error = null;
     });
     try {
       if (!_restartPending) {
@@ -53,7 +76,7 @@ class _PairThisDeviceScreenState extends State<PairThisDeviceScreen> {
     } on Exception {
       if (mounted) {
         setState(() {
-          _scanError = _restartPending
+          _error = _restartPending
               ? 'Pairing saved. Could not restart sync.'
               : 'Could not save pairing. Try again.';
         });
@@ -72,17 +95,37 @@ class _PairThisDeviceScreenState extends State<PairThisDeviceScreen> {
         padding: const EdgeInsets.all(24),
         children: [
           const Text(
-            'Scanning a QR code immediately applies its trusted devices, removals and proxy settings.',
+            'Only use codes you trust. Pairing immediately applies shared devices, removals and proxy settings.',
           ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.qr_code_scanner),
-            title: const Text('Scan QR code'),
-            onTap: _saving || _scanning || _pendingPairing != null
-                ? null
-                : _scan,
+          if (!kIsWeb)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.qr_code_scanner),
+              title: const Text('Scan QR code'),
+              onTap: _busy ? null : _scan,
+            ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _code,
+            enabled: !_busy,
+            autocorrect: false,
+            enableSuggestions: false,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              labelText: 'Pair code',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
           ),
-          if (_scanError case final error?) Text(error),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _busy ? null : _apply,
+            child: const Text('Apply code'),
+          ),
+          if (_error case final error?) Text(error),
           if (_pendingPairing != null && !_saving)
             TextButton(
               onPressed: _savePairing,
