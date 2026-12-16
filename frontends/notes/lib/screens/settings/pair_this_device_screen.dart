@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/pairing_scanner_screen.dart';
@@ -97,13 +96,12 @@ class _PairThisDeviceScreenState extends State<PairThisDeviceScreen> {
           const Text(
             'Only use codes you trust. Pairing immediately applies shared devices, removals and proxy settings.',
           ),
-          if (!kIsWeb)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.qr_code_scanner),
-              title: const Text('Scan QR code'),
-              onTap: _busy ? null : _scan,
-            ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.qr_code_scanner),
+            title: const Text('Scan QR code'),
+            onTap: _busy ? null : _scan,
+          ),
           const SizedBox(height: 16),
           TextField(
             controller: _code,

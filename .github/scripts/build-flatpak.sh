@@ -47,7 +47,7 @@ mkdir -p "$work/source/bundle"
 cp "$assets/com.claudare.notes.nightly.json" "$work/"
 cp "$assets/notes.sh" "$assets/com.claudare.notes.nightly.desktop" \
   "$assets/com.claudare.notes.nightly.metainfo.xml" "$work/source/"
-cp frontends/notes/web/icons/Icon-512.png "$work/source/icon.png"
+cp "$assets/icon.png" "$work/source/icon.png"
 tar -xzf dist/notes-linux/notes-nightly-linux-x64.tar.gz -C "$work/source/bundle"
 test -x "$work/source/bundle/notes"
 test -f "$work/source/bundle/lib/libapp.so"

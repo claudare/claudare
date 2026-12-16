@@ -17,6 +17,8 @@ These instructions apply to the entire repository.
   `apps/notes` consumes shared packages; `frontends/notes` consumes that core.
 - Keep repository-wide, documentation in `docs`. Keep package- and app-specific
   documentation beside its owner.
+- Claudare applications do not support the web. Do not add web-specific code,
+  tests, or documentation.
 - [Implementation details](/docs/IMPLEMENTATION_DETAILS.md) contains general
   information on data modeling and fundamental operational principlies of
   Claudare applications.
