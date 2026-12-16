@@ -14,7 +14,7 @@ import 'package:sync/sync.dart';
 import 'setup/setup_test_helpers.dart';
 
 void main() {
-  testWidgets('scanning a pairing code saves the peer and proxy', (
+  testWidgets('scanning an enrollment code joins the peer and proxy', (
     tester,
   ) async {
     final peering = await TestPeering().ready();
@@ -41,7 +41,8 @@ void main() {
         child: MaterialApp(home: DevicesScreen(peering: peering)),
       ),
     );
-    await _tap(tester, 'Pair this device');
+    await _tap(tester, 'Join my devices');
+    expect(find.text('Join my devices'), findsOneWidget);
     await tester.tap(find.text('Scan QR code'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -63,7 +64,7 @@ void main() {
     expect(find.text('Devices'), findsWidgets);
   });
 
-  testWidgets('a removed device shows its status without pairing actions', (
+  testWidgets('a removed device shows its status without enrollment actions', (
     tester,
   ) async {
     final peering = await TestPeering().ready();
@@ -75,11 +76,13 @@ void main() {
     await peering.mergeReplicationData(other.getReplicationData());
     await _show(tester, peering);
     expect(find.text('This device was removed.'), findsOneWidget);
-    expect(find.text('Pair this device'), findsNothing);
-    expect(find.text('Pair another device'), findsNothing);
+    expect(find.text('Join my devices'), findsNothing);
+    expect(find.text('Enroll another device'), findsNothing);
   });
 
-  testWidgets('shows device tiles and pairing actions', (tester) async {
+  testWidgets('shows device tiles and enrollment and join actions', (
+    tester,
+  ) async {
     final peering = await TestPeering().ready();
     final peer = PublicKey.staticValue(42);
     await peering.mergeReplicationData(
@@ -87,20 +90,20 @@ void main() {
     );
     await _show(tester, peering);
 
-    expect(find.text('Pair another device'), findsOneWidget);
-    expect(find.text('Pair this device'), findsOneWidget);
+    expect(find.text('Enroll another device'), findsOneWidget);
+    expect(find.text('Join my devices'), findsOneWidget);
     expect(find.text('Test device'), findsOneWidget);
     expect(find.text('This device'), findsOneWidget);
     expect(find.text('Disconnected'), findsOneWidget);
     expect(find.text(peer.toString()), findsOneWidget);
   });
 
-  testWidgets('cancelling the scanner leaves pairing available', (
+  testWidgets('cancelling the scanner leaves joining available', (
     tester,
   ) async {
     final peering = await TestPeering().ready();
     await _show(tester, peering);
-    await _tap(tester, 'Pair this device');
+    await _tap(tester, 'Join my devices');
     await tester.tap(find.text('Scan QR code'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -117,7 +120,7 @@ void main() {
     expect(peering.proxyConfig, isNull);
   });
 
-  testWidgets('copies the contents of the pairing QR code', (tester) async {
+  testWidgets('copies the contents of the enrollment QR code', (tester) async {
     final peering = await TestPeering().ready();
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -136,14 +139,17 @@ void main() {
       ),
     );
     await _show(tester, peering);
-    await _tap(tester, 'Pair another device');
+    await _tap(tester, 'Enroll another device');
+    expect(find.text('Enroll another device'), findsOneWidget);
+    expect(find.text('Copy enrollment code'), findsOneWidget);
     expect(find.text(peering.key.toString()), findsNothing);
     final qr = tester.widget<BarcodeView>(find.byType(BarcodeView));
-    await _tap(tester, 'Copy pair code');
+    await _tap(tester, 'Copy enrollment code');
+    expect(find.text('Enrollment code copied'), findsOneWidget);
     expect(utf8.encode(copied!), qr.bytes);
   });
 
-  testWidgets('applying a pair code adds the peer and restarts sync', (
+  testWidgets('applying an enrollment code joins the peer and restarts sync', (
     tester,
   ) async {
     final peering = await TestPeering().ready();
@@ -159,7 +165,8 @@ void main() {
         child: MaterialApp(home: DevicesScreen(peering: peering)),
       ),
     );
-    await _tap(tester, 'Pair this device');
+    await _tap(tester, 'Join my devices');
+    expect(find.text('Enrollment code'), findsOneWidget);
     await tester.enterText(
       find.byType(TextField),
       utf8.decode(other.getReplicationData().toBytes()),
@@ -169,22 +176,24 @@ void main() {
     expect(restarts, 1);
   });
 
-  testWidgets('invalid pair code leaves membership unchanged', (tester) async {
-    final peering = await TestPeering().ready();
-    await _show(tester, peering);
-    await _tap(tester, 'Pair this device');
-    await tester.enterText(find.byType(TextField), 'invalid');
-    await _tap(tester, 'Apply code');
-    expect(find.text('Enter a valid pair code.'), findsOneWidget);
-    expect(peering.activePeers, isEmpty);
-  });
-
-  testWidgets('shows a pairing code without a configured proxy', (
+  testWidgets('invalid enrollment code leaves membership unchanged', (
     tester,
   ) async {
     final peering = await TestPeering().ready();
     await _show(tester, peering);
-    await _tap(tester, 'Pair another device');
+    await _tap(tester, 'Join my devices');
+    await tester.enterText(find.byType(TextField), 'invalid');
+    await _tap(tester, 'Apply code');
+    expect(find.text('Enter a valid enrollment code.'), findsOneWidget);
+    expect(peering.activePeers, isEmpty);
+  });
+
+  testWidgets('shows an enrollment code without a configured proxy', (
+    tester,
+  ) async {
+    final peering = await TestPeering().ready();
+    await _show(tester, peering);
+    await _tap(tester, 'Enroll another device');
 
     final qr = tester.widget<BarcodeView>(find.byType(BarcodeView));
     final other = await Peering.create(
@@ -197,14 +206,14 @@ void main() {
     expect(other.proxyConfig, isNull);
   });
 
-  testWidgets('sizes the pairing QR code to the available width', (
+  testWidgets('sizes the enrollment QR code to the available width', (
     tester,
   ) async {
     final peering = await TestPeering().ready();
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.binding.setSurfaceSize(const Size(368, 700));
     await _show(tester, peering);
-    await _tap(tester, 'Pair another device');
+    await _tap(tester, 'Enroll another device');
     final qr = find.byType(BarcodeView);
     expect(tester.getSize(qr), const Size.square(320));
 

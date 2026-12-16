@@ -92,7 +92,7 @@ void main() {
     expect(find.byIcon(Icons.build), findsOneWidget);
     await tester.tap(find.text('Devices'));
     await tester.pumpAndSettle();
-    expect(find.text('Pair another device'), findsOneWidget);
+    expect(find.text('Enroll another device'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     for (final label in [

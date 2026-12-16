@@ -6,17 +6,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_zxing/rendering.dart';
 import 'package:peering/peering.dart';
 
-/// Shows this device's pairing QR code and copies its contents.
-class PairAnotherDeviceScreen extends StatelessWidget {
+/// Shows this device's enrollment QR code and copies its contents.
+class EnrollAnotherDeviceScreen extends StatelessWidget {
   final PeeringState message;
 
-  const PairAnotherDeviceScreen({super.key, required this.message});
+  const EnrollAnotherDeviceScreen({super.key, required this.message});
 
   @override
   Widget build(BuildContext context) {
     final bytes = message.toBytes();
     return Scaffold(
-      appBar: AppBar(title: const Text('Pair another device')),
+      appBar: AppBar(title: const Text('Enroll another device')),
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -25,9 +25,9 @@ class PairAnotherDeviceScreen extends StatelessWidget {
               child: BarcodeView.bytes(
                 bytes,
                 width: min(360, constraints.maxWidth),
-                semanticLabel: 'Device pairing QR code',
+                semanticLabel: 'Device enrollment QR code',
                 errorBuilder: (context, error) =>
-                    const Text('Could not create a pairing QR code.'),
+                    const Text('Could not create an enrollment QR code.'),
               ),
             ),
           ),
@@ -40,19 +40,19 @@ class PairAnotherDeviceScreen extends StatelessWidget {
                 );
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Pair code copied')),
+                  const SnackBar(content: Text('Enrollment code copied')),
                 );
               } on Exception {
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('Could not copy pair code. Try again.'),
+                    content: Text('Could not copy enrollment code. Try again.'),
                   ),
                 );
               }
             },
             icon: const Icon(Icons.copy),
-            label: const Text('Copy pair code'),
+            label: const Text('Copy enrollment code'),
           ),
         ],
       ),

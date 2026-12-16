@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:notes/application/note_sync_provider.dart';
-import 'package:notes/screens/settings/pair_this_device_screen.dart';
-import 'package:notes/screens/settings/pair_another_device_screen.dart';
+import 'package:notes/screens/settings/enroll_another_device_screen.dart';
+import 'package:notes/screens/settings/join_my_devices_screen.dart';
 import 'package:notes/screens/settings/local_device_settings_screen.dart';
 import 'package:notes/screens/settings/remote_device_settings_screen.dart';
 import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
 
-/// Displays this device, paired devices, and pairing actions.
+/// Displays this device, enrolled devices, and enrollment actions.
 class DevicesScreen extends StatefulWidget {
   final Peering peering;
 
@@ -45,20 +45,20 @@ class _DevicesScreenState extends State<DevicesScreen> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.qr_code),
-                  title: const Text('Pair another device'),
+                  title: const Text('Enroll another device'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _open(
-                    PairAnotherDeviceScreen(
+                    EnrollAnotherDeviceScreen(
                       message: membership.getReplicationData(),
                     ),
                   ),
                 ),
                 ListTile(
                   leading: const Icon(Icons.add_link),
-                  title: const Text('Pair this device'),
+                  title: const Text('Join my devices'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () =>
-                      _open(PairThisDeviceScreen(peering: widget.peering)),
+                      _open(JoinMyDevicesScreen(peering: widget.peering)),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),

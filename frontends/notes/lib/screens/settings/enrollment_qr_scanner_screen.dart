@@ -2,15 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_zxing/scanner.dart';
 import 'package:peering/peering.dart';
 
-/// Reads a pairing QR code from the camera.
-class PairingScannerScreen extends StatefulWidget {
-  const PairingScannerScreen({super.key});
+/// Reads an enrollment QR code from the camera.
+class EnrollmentQrScannerScreen extends StatefulWidget {
+  const EnrollmentQrScannerScreen({super.key});
 
   @override
-  State<PairingScannerScreen> createState() => _PairingScannerScreenState();
+  State<EnrollmentQrScannerScreen> createState() =>
+      _EnrollmentQrScannerScreenState();
 }
 
-class _PairingScannerScreenState extends State<PairingScannerScreen> {
+class _EnrollmentQrScannerScreenState extends State<EnrollmentQrScannerScreen> {
   final _scanner = ScannerController(formats: {BarcodeFormat.qrCode});
   bool _finished = false;
   bool _invalid = false;
@@ -47,7 +48,7 @@ class _PairingScannerScreenState extends State<PairingScannerScreen> {
         if (_invalid)
           const Padding(
             padding: EdgeInsets.all(16),
-            child: Text('Scan a valid device pairing QR code.'),
+            child: Text('Scan a valid device enrollment QR code.'),
           ),
       ],
     ),
