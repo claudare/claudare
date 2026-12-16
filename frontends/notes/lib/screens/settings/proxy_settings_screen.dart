@@ -30,7 +30,6 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
   late String _savedGroup = widget.config?.group ?? '';
   bool _saving = false;
   bool _testing = false;
-  bool _restartFailed = false;
   bool _validate = false;
   bool? _testResult;
   String? _saveError;
@@ -55,13 +54,12 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
     setState(() {
       _revision++;
       _testResult = null;
-      if (!_restartFailed) _saveError = null;
+      _saveError = null;
     });
   }
 
   Future<void> _save({bool disable = false}) async {
     if (_saving || _testing) return;
-    final sync = NoteSyncProvider.of(context);
     if (!disable && !_configured) {
       setState(() => _validate = true);
       return;
@@ -90,45 +88,12 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
     } on Exception {
       if (mounted) {
         setState(() {
-          _saving = false;
           _saveError = 'Could not save transport settings. Try again.';
         });
       }
-      return;
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    await _restart(sync);
-  }
-
-  Future<void> _retryRestart() async {
-    if (_saving || _testing) return;
-    setState(() {
-      _saving = true;
-      _saveError = null;
-    });
-    await _restart(NoteSyncProvider.of(context));
-  }
-
-  Future<void> _restart(NoteSyncProvider sync) async {
-    try {
-      await sync.restartSync();
-    } on Exception {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _restartFailed = true;
-          _saveError =
-              'Settings saved, but replication could not be restarted. '
-              'Try again.';
-        });
-      }
-      return;
-    }
-    if (!mounted) return;
-    setState(() {
-      _saving = false;
-      _restartFailed = false;
-      _saveError = null;
-    });
   }
 
   Future<void> _testConnection() async {
@@ -287,11 +252,6 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
             ),
           ),
           if (_saveError != null) Text(_saveError!),
-          if (_restartFailed)
-            TextButton(
-              onPressed: _saving || _testing ? null : _retryRestart,
-              child: const Text('Retry restart'),
-            ),
           const SizedBox(height: 12),
           ListTile(
             contentPadding: EdgeInsets.zero,

@@ -26,7 +26,12 @@ class _TransportsScreenState extends State<TransportsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: widget.peering.changes,
+    builder: (context, _) => _buildTransports(context),
+  );
+
+  Widget _buildTransports(BuildContext context) {
     final coordinator = NoteSyncProvider.maybeOf(context)?.coordinator;
     final config = widget.peering.proxyConfig;
     return Scaffold(

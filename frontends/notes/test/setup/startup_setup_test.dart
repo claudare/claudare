@@ -49,8 +49,8 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(previous.snapshot.connection, SyncConnectionState.closed);
-      expect(bootstrap.syncCoordinator, isNot(same(previous)));
+      expect(previous.snapshot.connection, SyncConnectionState.connected);
+      expect(bootstrap.syncCoordinator, same(previous));
       expect(find.text('Proxy Settings'), findsOneWidget);
       final context = tester.element(find.text('Proxy Settings'));
       expect(
@@ -104,12 +104,13 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(system.peering.proxyConfig != null, !initiallyEnabled);
-      if (initiallyEnabled) {
-        expect(previous!.snapshot.connection, SyncConnectionState.closed);
-        expect(bootstrap.syncCoordinator, isNull);
-      } else {
-        expect(bootstrap.syncCoordinator, isNotNull);
-      }
+      expect(bootstrap.syncCoordinator, same(previous));
+      expect(
+        previous!.snapshot.connection,
+        initiallyEnabled
+            ? SyncConnectionState.idle
+            : SyncConnectionState.connected,
+      );
       expect(find.text('Proxy Settings'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();

@@ -29,4 +29,12 @@ class ProxyTransportConfig {
       throw const FormatException('Invalid proxy configuration');
     }
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProxyTransportConfig && url == other.url && group == other.group;
+
+  @override
+  int get hashCode => Object.hash(url, group);
 }

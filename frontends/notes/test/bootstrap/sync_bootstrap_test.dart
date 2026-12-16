@@ -38,30 +38,40 @@ void main() {
         final system = await _system(bootstrap, enabled: initiallyEnabled);
         final app = await bootstrap.initialize(system: system);
         await app.command.createNote('retained-note');
-        final previous = bootstrap.syncCoordinator;
-        await system.peering.updateProxyConfig(
-          ProxyTransportConfig(
-            url: 'wss://replacement.test',
-            group: 'replacement',
-          ),
+        final coordinator = bootstrap.syncCoordinator!;
+        final connected = coordinator.changes.firstWhere(
+          (sync) => sync.connection == SyncConnectionState.connected,
         );
-        await bootstrap.restartSync();
+        final config = ProxyTransportConfig(
+          url: 'wss://replacement.test',
+          group: 'replacement',
+        );
+        if (initiallyEnabled) {
+          await system.peering.updateProxyConfig(config);
+        } else {
+          final peer = await Peering.create(
+            MemoryPeeringStore(),
+            PublicKey.staticValue(2),
+          );
+          await peer.updateProxyConfig(config);
+          await system.peering.mergeReplicationData(peer.getReplicationData());
+        }
+        await connected;
+        expect(bootstrap.syncCoordinator, same(coordinator));
         expect(configurations.last, (
           'wss://replacement.test',
           system.identity.publicKey.toString(),
           'replacement',
         ));
         expect(transports.last.starts, 1);
-        if (initiallyEnabled) {
-          expect(transports.first.closed, isTrue);
-          expect(previous!.snapshot.connection, SyncConnectionState.closed);
-        }
+        expect(transports, hasLength(initiallyEnabled ? 2 : 1));
+        if (initiallyEnabled) expect(transports.first.closed, isTrue);
         expect(await readNoteList(app), hasLength(1));
       },
     );
   }
 
-  test('applying unchanged settings still replaces the coordinator', () async {
+  test('a name change keeps the current transport', () async {
     final transports = <TestTransport>[];
     final bootstrap = _bootstrap(
       TestTransport(),
@@ -73,11 +83,10 @@ void main() {
     );
     final system = await _system(bootstrap);
     await bootstrap.initialize(system: system);
-    final previous = bootstrap.syncCoordinator;
-    await bootstrap.restartSync();
-    expect(bootstrap.syncCoordinator, isNot(same(previous)));
-    expect(transports, hasLength(2));
-    expect(transports.first.closed, isTrue);
+    await system.peering.changeName('Renamed');
+    await Future<void>.delayed(Duration.zero);
+    expect(transports, hasLength(1));
+    expect(transports.single.closed, isFalse);
   });
 
   test(
@@ -118,7 +127,10 @@ void main() {
       final system = await _system(bootstrap, enabled: enabled);
       await bootstrap.initialize(system: system);
       expect(transport.starts, 0);
-      expect(bootstrap.syncCoordinator, isNull);
+      expect(
+        bootstrap.syncCoordinator!.snapshot.connection,
+        SyncConnectionState.idle,
+      );
     });
   }
 
@@ -160,10 +172,13 @@ void main() {
     final local = await second.initialize(system: reopened);
     await local.command.updateNoteTitle('local', 'Edited offline');
     expect((await readNote(local, 'local')).title, 'Edited offline');
-    expect(second.syncCoordinator, isNull);
+    expect(
+      second.syncCoordinator!.snapshot.connection,
+      SyncConnectionState.idle,
+    );
   });
 
-  test('replicated local removal stops the running coordinator', () async {
+  test('local removal stops the running transport', () async {
     final transport = TestTransport();
     final bootstrap = _bootstrap(transport);
     final system = await _system(bootstrap);
@@ -173,22 +188,127 @@ void main() {
       PublicKey.staticValue(2),
     );
     await remote.removePeer(system.identity.publicKey);
+    final coordinator = bootstrap.syncCoordinator!;
+    final stopped = coordinator.changes.firstWhere(
+      (sync) => sync.connection == SyncConnectionState.idle,
+    );
     await system.peering.mergeReplicationData(remote.getReplicationData());
-    await bootstrap.restartSync();
+    await stopped;
     expect(transport.closed, isTrue);
-    expect(bootstrap.syncCoordinator, isNull);
+    expect(bootstrap.syncCoordinator, same(coordinator));
   });
 
-  test('applying disabled settings stops the running coordinator', () async {
+  for (final config in [
+    ProxyTransportConfig(url: 'wss://replacement.test', group: 'replacement'),
+    null,
+  ]) {
+    test(
+      'a replicated proxy snapshot applies ${config?.group ?? 'disablement'}',
+      () async {
+        final transports = <TestTransport>[];
+        final groups = <String>[];
+        final bootstrap = _bootstrap(
+          TestTransport(),
+          createTransport: ({required url, required actor, required group}) {
+            groups.add(group);
+            final transport = TestTransport();
+            transports.add(transport);
+            return transport;
+          },
+        );
+        final system = await _system(bootstrap);
+        final remote = await Peering.create(
+          MemoryPeeringStore(),
+          PublicKey.staticValue(2),
+        );
+        final observer = await Peering.create(
+          MemoryPeeringStore(),
+          PublicKey.staticValue(3),
+        );
+        await remote.mergeReplicationData(system.peering.getReplicationData());
+        await system.peering.mergeReplicationData(remote.getReplicationData());
+        await system.peering.mergeReplicationData(
+          observer.getReplicationData(),
+        );
+        await remote.updateProxyConfig(config);
+        await bootstrap.initialize(system: system);
+        final pair = createMemoryPeerPair(
+          firstActor: system.identity.publicKey.toString(),
+          secondActor: remote.ownPublicKey.toString(),
+        );
+        final mux = PeerMultiplexer(pair.second.channel);
+        addTearDown(mux.close);
+        final channel = mux.channel('peering');
+        final initial = Completer<void>();
+        final messages = channel.stream.listen((_) {
+          if (!initial.isCompleted) initial.complete();
+        });
+        addTearDown(messages.cancel);
+        final observerPair = createMemoryPeerPair(
+          firstActor: system.identity.publicKey.toString(),
+          secondActor: observer.ownPublicKey.toString(),
+        );
+        final observerMux = PeerMultiplexer(observerPair.second.channel);
+        addTearDown(observerMux.close);
+        final observerMessages = StreamIterator(
+          observerMux.channel('peering').stream,
+        );
+        addTearDown(observerMessages.cancel);
+        transports.first.discovery.add(pair.first);
+        transports.first.discovery.add(observerPair.first);
+        await initial.future;
+        expect(await observerMessages.moveNext(), isTrue);
+        const codec = PeeringReplicationMessageCodec();
+        final initialState = codec.decode(
+          observerMessages.current,
+        ) as PeeringReplicationMessageState;
+        await observer.mergeReplicationData(initialState.state);
+        expect(observer.proxyConfig?.group, 'notes');
+        final forwarded = observerMessages.moveNext();
+        final coordinator = bootstrap.syncCoordinator!;
+        final applied = coordinator.changes.firstWhere(
+          (sync) =>
+              sync.connection ==
+              (config == null
+                  ? SyncConnectionState.idle
+                  : SyncConnectionState.connected),
+        );
+        channel.sink.add(
+          codec.encode(
+            PeeringReplicationMessageState(remote.getReplicationData()),
+          ),
+        );
+        await applied;
+        expect(bootstrap.syncCoordinator, same(coordinator));
+        expect(await forwarded, isTrue);
+        final update = codec.decode(
+          observerMessages.current,
+        ) as PeeringReplicationMessageState;
+        await observer.mergeReplicationData(update.state);
+        expect(observer.proxyConfig?.group, config?.group);
+        expect(transports.first.closed, isTrue);
+        if (config == null) {
+          expect(transports, hasLength(1));
+        } else {
+          expect(transports, hasLength(2));
+          expect(groups.last, config.group);
+        }
+      },
+    );
+  }
+
+  test('disabling proxy settings stops the running transport', () async {
     final transport = TestTransport();
     final bootstrap = _bootstrap(transport);
     final system = await _system(bootstrap);
     await bootstrap.initialize(system: system);
-    final coordinator = bootstrap.syncCoordinator;
+    final coordinator = bootstrap.syncCoordinator!;
+    final stopped = coordinator.changes.firstWhere(
+      (sync) => sync.connection == SyncConnectionState.idle,
+    );
     await system.peering.updateProxyConfig(null);
-    await bootstrap.restartSync();
-    expect(bootstrap.syncCoordinator, isNull);
-    expect(coordinator!.snapshot.connection, SyncConnectionState.closed);
+    await stopped;
+    expect(bootstrap.syncCoordinator, same(coordinator));
     expect(transport.closed, isTrue);
     expect(transport.starts, 1);
   });

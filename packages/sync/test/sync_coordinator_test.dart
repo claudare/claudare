@@ -206,18 +206,26 @@ void main() {
     expect(admitted.activePeers, hasLength(1));
   });
 
-  test('a removed local device rejects even known peers', () async {
-    final h = await _Harness.create();
+  test('local removal closes transport and cancels pending recovery', () async {
+    final h = await _Harness.create(start: false);
+    final startup = Completer<void>();
+    h.onStart = () => startup.future;
+    h.coordinator.start();
+    final peer = h.discover();
+    await flushMessages();
     final remote = await Peering.create(
       MemoryPeeringStore(),
       PublicKey.staticValue(1),
     );
     await remote.removePeer(h.identities.ownPublicKey);
     await h.identities.mergeReplicationData(remote.getReplicationData());
-    final peer = h.discover();
     await flushMessages();
     expect(peer.closed, isTrue);
-    expect(peer.messages, isEmpty);
+    expect(h.transports.single.closes, 1);
+    expect(h.coordinator.snapshot.connection, SyncConnectionState.idle);
+    await h.clock.elapse(h.coordinator.reconnectInterval);
+    expect(h.attempts, 1);
+    startup.complete();
   });
 
   test('unknown peers never appear in diagnostics', () async {
@@ -305,18 +313,83 @@ void main() {
     },
   );
 
-  test('identity removal leaves active sessions open', () async {
-    final h = await _Harness.create();
-    final peer = h.discover();
-    await flushMessages();
-    for (final peer in h.identities.activePeers) {
-      await h.identities.removePeer(peer.publicKey);
-    }
-    peer.send(CommandReplicationMessageCommand(_command()));
-    await flushMessages();
-    expect(peer.closed, isFalse);
-    expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
-  });
+  test(
+    'identity removal sends a snapshot before closing only the removed peer',
+    () async {
+      final h = await _Harness.create();
+      final peer = h.discover();
+      final other = h.discover(actor: PublicKey.staticValue(2).toString());
+      await flushMessages();
+      peer.peeringMessages.clear();
+      other.peeringMessages.clear();
+      final key = PublicKey.staticValue(1);
+      await h.identities.removePeer(key);
+      await flushMessages();
+      expect(peer.closed, isTrue);
+      expect(other.closed, isFalse);
+      final removed = await Peering.create(MemoryPeeringStore(), key);
+      await removed.mergeReplicationData(peer.peeringMessages.single.state);
+      expect(removed.isRemoved, isTrue);
+      expect(other.peeringMessages, hasLength(1));
+    },
+  );
+
+  test(
+    'peering forwards a committed snapshot without echoing to its sender',
+    () async {
+      final h = await _Harness.create();
+      final sender = h.discover();
+      final other = h.discover(actor: PublicKey.staticValue(2).toString());
+      await flushMessages();
+      expect(sender.peeringMessages, hasLength(1));
+      expect(other.peeringMessages, hasLength(1));
+      final source = await Peering.create(
+        MemoryPeeringStore(),
+        PublicKey.staticValue(1),
+      );
+      await source.changeName('Renamed');
+      final message = PeeringReplicationMessageState(
+        source.getReplicationData(),
+      );
+      sender.sendPeering(message);
+      sender.sendPeering(message);
+      await flushMessages();
+      expect(sender.peeringMessages, hasLength(1));
+      final receiver = await Peering.create(
+        MemoryPeeringStore(),
+        PublicKey.staticValue(2),
+      );
+      await receiver.mergeReplicationData(
+        other.peeringMessages.skip(1).single.state,
+      );
+      expect(
+        receiver.activePeers
+            .singleWhere((peer) => peer.publicKey == source.ownPublicKey)
+            .name,
+        'Renamed',
+      );
+    },
+  );
+
+  test(
+    'a malformed snapshot restarts peering without closing commands',
+    () async {
+      final h = await _Harness.create();
+      final peer = h.discover();
+      await flushMessages();
+      peer.multiplexer.channel('peering').sink.add('invalid');
+      await flushMessages();
+      expect(
+        h.coordinator.snapshot.lastFailure,
+        'Sync peering replication failed',
+      );
+      peer.send(CommandReplicationMessageCommand(_command()));
+      await flushMessages();
+      expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+      await h.clock.elapse(h.coordinator.reconnectInterval);
+      expect(peer.peeringMessages, hasLength(2));
+    },
+  );
 
   test('identity removal blocks a later admission', () async {
     final h = await _Harness.create();
@@ -391,6 +464,60 @@ void main() {
     expect(h.clock.activeTimers, 0);
     expect(h.transports.last.closes, 0);
   });
+
+  test('a canceled startup timeout cannot restart the new proxy', () async {
+    final h = await _Harness.create(start: false);
+    final oldStartup = Completer<void>();
+    h.onStart = () => oldStartup.future;
+    h.coordinator.start();
+    final staleTimeout = h.callbacks.single;
+    final newStartup = Completer<void>();
+    h.onStart = () => newStartup.future;
+    await h.identities.updateProxyConfig(
+      ProxyTransportConfig(url: 'wss://replacement.test', group: 'notes'),
+    );
+    await flushMessages();
+    staleTimeout();
+    oldStartup.complete();
+    await flushMessages();
+    expect(h.transports, hasLength(2));
+    expect(h.transports.last.closes, 0);
+    expect(h.clock.activeTimers, 1);
+    newStartup.complete();
+    await flushMessages();
+    expect(h.coordinator.snapshot.connection, SyncConnectionState.connected);
+  });
+
+  test(
+    'a newer snapshot with equivalent proxy settings keeps the transport',
+    () async {
+      final h = await _Harness.create(start: false);
+      const url = 'wss://proxy.test';
+      const group = 'notes';
+      await h.identities.updateProxyConfig(
+        ProxyTransportConfig(url: url, group: group),
+      );
+      h.coordinator.start();
+      final remote = await Peering.create(
+        MemoryPeeringStore(),
+        PublicKey.staticValue(1),
+      );
+      await remote.updateProxyConfig(
+        ProxyTransportConfig(url: url, group: 'old'),
+      );
+      await remote.updateProxyConfig(
+        ProxyTransportConfig(url: url, group: group),
+      );
+      final change = h.identities.changes.first;
+      await h.identities.mergeReplicationData(
+        remote.getReplicationData(),
+        source: remote.ownPublicKey,
+      );
+      expect(await change, remote.ownPublicKey);
+      await flushMessages();
+      expect(h.transports.single.closes, 0);
+    },
+  );
 
   for (final failure in [
     Exception('private data'),
@@ -865,6 +992,7 @@ class _Transport implements Transport {
 }
 
 class _Peer {
+  final peeringMessages = <PeeringReplicationMessageState>[];
   final blobMessages = <BlobReplicationMessage>[];
   int blobSessions = 0;
   final channel = StreamChannelController<String>();
@@ -874,6 +1002,15 @@ class _Peer {
 
   _Peer() {
     multiplexer = PeerMultiplexer(channel.foreign);
+    multiplexer.sessions('peering').listen((session) {
+      if (!identical(multiplexer.channel('peering'), session)) return;
+      session.stream.listen((value) {
+        peeringMessages.add(
+          const PeeringReplicationMessageCodec().decode(value)
+              as PeeringReplicationMessageState,
+        );
+      });
+    });
     multiplexer.sessions('blobs').listen((session) {
       blobSessions++;
       session.stream.listen(
@@ -901,6 +1038,11 @@ class _Peer {
       .channel('blobs')
       .sink
       .add(const BlobReplicationMessageCodec().encode(message));
+
+  void sendPeering(PeeringReplicationMessage message) => multiplexer
+      .channel('peering')
+      .sink
+      .add(const PeeringReplicationMessageCodec().encode(message));
 }
 
 class _Store extends MemoryEventStore {

@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/enrollment_qr_scanner_screen.dart';
 import 'package:peering/peering.dart';
 
@@ -19,7 +18,6 @@ class _JoinMyDevicesScreenState extends State<JoinMyDevicesScreen> {
   bool _saving = false;
   bool _scanning = false;
   PeeringState? _pendingPairing;
-  bool _restartPending = false;
   String? _error;
 
   bool get _busy => _saving || _scanning || _pendingPairing != null;
@@ -62,25 +60,16 @@ class _JoinMyDevicesScreenState extends State<JoinMyDevicesScreen> {
   Future<void> _savePairing() async {
     if (_saving) return;
     final message = _pendingPairing!;
-    final sync = NoteSyncProvider.maybeOf(context);
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      if (!_restartPending) {
-        await widget.peering.mergeReplicationData(message);
-        _restartPending = true;
-      }
-      await sync?.restartSync();
+      await widget.peering.mergeReplicationData(message);
       if (mounted) Navigator.of(context).pop();
     } on Exception {
       if (mounted) {
-        setState(() {
-          _error = _restartPending
-              ? 'Devices joined, but sync could not be restarted.'
-              : 'Could not join your devices. Try again.';
-        });
+        setState(() => _error = 'Could not join your devices. Try again.');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -131,7 +120,7 @@ class _JoinMyDevicesScreenState extends State<JoinMyDevicesScreen> {
           if (_pendingPairing != null && !_saving)
             TextButton(
               onPressed: _savePairing,
-              child: Text(_restartPending ? 'Retry restart' : 'Retry joining'),
+              child: const Text('Retry joining'),
             ),
         ],
       ),

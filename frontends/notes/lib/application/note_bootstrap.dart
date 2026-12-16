@@ -28,10 +28,8 @@ class NoteBootstrap {
   final NoteTransportFactory? _createTransport;
   NotesApp? _application;
   SyncCoordinator? _syncCoordinator;
-  NoteSystem? _syncSystem;
-  int _syncGeneration = 0;
 
-  /// The current coordinator, when sync is enabled and configured.
+  /// The coordinator for the initialized Notes application.
   SyncCoordinator? get syncCoordinator => _syncCoordinator;
 
   Future<NoteSystem>? _systemInitialization;
@@ -102,8 +100,7 @@ class NoteBootstrap {
     _application = application;
     application.startProjections().ignore();
     unawaited(_observeProjections(application));
-    _syncSystem = system;
-    if (_closing == null) await _reloadSync(system);
+    if (_closing == null) _startSync(system);
     return application;
   }
 
@@ -115,42 +112,30 @@ class NoteBootstrap {
     }
   }
 
-  /// Applies saved transport settings without waiting for network connectivity.
-  Future<void> restartSync() {
-    if (_closing != null) throw StateError('Notes bootstrap is closed');
-    final system = _syncSystem;
-    if (system == null) {
-      throw StateError('Notes has not been initialized');
-    }
-    return _reloadSync(system);
-  }
-
-  Future<void> _reloadSync(NoteSystem system) async {
+  void _startSync(NoteSystem system) {
     final actor = system.identity.publicKey.toString();
-    final generation = ++_syncGeneration;
-    final config = system.peering.isRemoved ? null : system.peering.proxyConfig;
-    final previous = _syncCoordinator;
-    _syncCoordinator = null;
-    await previous?.close();
-    if (_closing != null || generation != _syncGeneration) return;
-    if (config == null) return;
-    final url = config.url;
-    final group = config.group;
     final ids = IdGeneratorRandom();
     final coordinator = _syncCoordinator = SyncCoordinator(
       timeProvider: timeProvider,
       eventStore: system.eventStore,
       peering: system.peering,
-      createTransport: () =>
-          _createTransport?.call(url: url, actor: actor, group: group) ??
-          ProxyTransport(
-            baseUrl: url,
-            thisActor: actor,
-            group: group,
-            logger: logger,
-            idGenerator: ids,
-            timeProvider: timeProvider,
-          ),
+      createTransport: () {
+        final config = system.peering.proxyConfig;
+        if (config == null) return null;
+        return _createTransport?.call(
+              url: config.url,
+              actor: actor,
+              group: config.group,
+            ) ??
+            ProxyTransport(
+              baseUrl: config.url,
+              thisActor: actor,
+              group: config.group,
+              logger: logger,
+              idGenerator: ids,
+              timeProvider: timeProvider,
+            );
+      },
       logger: logger,
     );
     coordinator.start();
@@ -166,7 +151,6 @@ class NoteBootstrap {
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
-    _syncGeneration++;
     try {
       final systemInitialization = _systemInitialization;
       if (systemInitialization != null) {

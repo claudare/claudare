@@ -1,12 +1,15 @@
 # Sync
 
-CQRS command replication. Use a coordinator for background operation, or
-combine a transport and replicator directly when the application needs to
-control them.
+Command, blob, and peering replication. Use a coordinator for background
+operation, or combine a transport and replicator directly when the application
+needs to control them.
 
 Use the `transport` package for peer connections and multiplexing. Injected
 stores remain caller-owned, and connection status does not indicate
 synchronization progress.
+
+The coordinator reapplies saved proxy settings as they change. A transport
+factory can return null to keep sync idle until settings are available.
 
 Supply the runtime’s `BlobStore` to `SyncCoordinator` to exchange blob bytes.
 Each peer session pulls missing bytes in local blob log order, retrying blobs

@@ -12,6 +12,7 @@ dependencies:
   common: ^1.0.0
   isolate_sqlite: ^0.3.1
   mutex: ^3.1.0
+  stream_channel: ^2.1.4
 
 dev_dependencies:
   lints: ^6.0.0

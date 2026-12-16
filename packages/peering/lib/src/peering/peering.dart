@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -25,6 +26,7 @@ class Peering {
   final PeeringStore _store;
   PeeringState _state;
   final _mutex = Mutex();
+  final _changes = StreamController<PublicKey>.broadcast();
 
   Peering._(this._store, this.ownPublicKey, this._state);
 
@@ -41,6 +43,12 @@ class Peering {
     }
     return Peering._(store, ownPublicKey, state);
   }
+
+  /// Notifies of state changes
+  ///
+  /// Local edits and pairing imports publish [ownPublicKey]. Replicated
+  /// changes publish the sending peer's key.
+  Stream<PublicKey> get changes => _changes.stream;
 
   String get name => _state._peers[ownPublicKey]?.name ?? '';
   bool get isRemoved => _state._removed.contains(ownPublicKey);
@@ -82,10 +90,7 @@ class Peering {
   /// A disabled proxy keeps its version so stale snapshots cannot enable it.
   Future<void> updateProxyConfig(ProxyTransportConfig? config) =>
       _write((state) {
-        if (proxyConfig?.url == config?.url &&
-            proxyConfig?.group == config?.group) {
-          return state;
-        }
+        if (proxyConfig == config) return state;
         return PeeringState._(
           state._peers,
           state._removed,
@@ -99,16 +104,29 @@ class Peering {
 
   PeeringState getReplicationData() => _state;
 
-  Future<void> mergeReplicationData(PeeringState data) =>
-      _write((state) => state._merge(data));
+  /// Merges a snapshot from an admitted [source], or a pairing import when
+  /// [source] is omitted.
+  Future<void> mergeReplicationData(PeeringState data, {PublicKey? source}) =>
+      _write((state) => state._merge(data), source: source);
 
-  Future<void> _write(PeeringState Function(PeeringState) update) {
+  Future<void> _write(
+    PeeringState Function(PeeringState) update, {
+    PublicKey? source,
+  }) {
     return _mutex.protect(() async {
-      if (isRemoved) throw StateError('This device was removed');
+      // do not let inactive peers write state
+      if (source != null && getPeerStatus(source) != PeerStatus.active) {
+        return;
+      }
+      // when this device is removed, it should not update itself
+      if (source == null && isRemoved) {
+        throw StateError('This device was removed');
+      }
       final next = update(_state);
       if (identical(next, _state)) return;
       await _store.set(next);
       _state = next;
+      _changes.add(source ?? ownPublicKey);
     });
   }
 }

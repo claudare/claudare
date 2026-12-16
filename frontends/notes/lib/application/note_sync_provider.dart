@@ -5,15 +5,7 @@ import 'package:sync/sync.dart';
 class NoteSyncProvider extends InheritedWidget {
   final SyncCoordinator? coordinator;
 
-  /// Applies saved settings and refreshes the current sync runtime.
-  final Future<void> Function() restartSync;
-
-  const NoteSyncProvider({
-    super.key,
-    required super.child,
-    required this.restartSync,
-    this.coordinator,
-  });
+  const NoteSyncProvider({super.key, required super.child, this.coordinator});
 
   static NoteSyncProvider? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<NoteSyncProvider>();
@@ -23,6 +15,5 @@ class NoteSyncProvider extends InheritedWidget {
 
   @override
   bool updateShouldNotify(NoteSyncProvider oldWidget) =>
-      coordinator != oldWidget.coordinator ||
-      restartSync != oldWidget.restartSync;
+      coordinator != oldWidget.coordinator;
 }

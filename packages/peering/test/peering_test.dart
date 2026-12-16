@@ -73,6 +73,26 @@ void main() {
     expect(device.activePeers.single.name, 'New');
   });
 
+  // this is okay
+  test(
+    'an active peer can update a removed device through replication',
+    () async {
+      final store = MemoryPeeringStore();
+      final device = await Peering.create(store, a);
+      final other = await _device(b);
+      await device.mergeReplicationData(other.getReplicationData());
+      await other.removePeer(a);
+      await device.mergeReplicationData(other.getReplicationData(), source: b);
+
+      await other.changeName('Tablet');
+      await device.mergeReplicationData(other.getReplicationData(), source: b);
+
+      final reopened = await Peering.create(store, a);
+      expect(reopened.isRemoved, isTrue);
+      expect(reopened.activePeers.single.name, 'Tablet');
+    },
+  );
+
   test('a removed peer stays removed after a newer rename', () async {
     final device = await _device(a);
     final other = await _device(b);

@@ -34,13 +34,7 @@ void main() {
       );
     });
     expect(barcode?.bytes, message.toBytes());
-    var restarts = 0;
-    await tester.pumpWidget(
-      NoteSyncProvider(
-        restartSync: () async => restarts++,
-        child: MaterialApp(home: DevicesScreen(peering: peering)),
-      ),
-    );
+    await _show(tester, peering);
     await _tap(tester, 'Join my devices');
     expect(find.text('Join my devices'), findsOneWidget);
     await tester.tap(find.text('Scan QR code'));
@@ -60,7 +54,6 @@ void main() {
     expect(proxy?.group, other.proxyConfig?.group);
     expect(peering.activePeers.map((peer) => peer.publicKey), [peer]);
     expect(find.text(other.name), findsOneWidget);
-    expect(restarts, 1);
     expect(find.text('Devices'), findsWidgets);
   });
 
@@ -149,22 +142,14 @@ void main() {
     expect(utf8.encode(copied!), qr.bytes);
   });
 
-  testWidgets('applying an enrollment code joins the peer and restarts sync', (
-    tester,
-  ) async {
+  testWidgets('applying an enrollment code joins the peer', (tester) async {
     final peering = await TestPeering().ready();
     final other = await Peering.create(
       MemoryPeeringStore(),
       PublicKey.staticValue(42),
     );
     await other.changeName('Téléphone');
-    var restarts = 0;
-    await tester.pumpWidget(
-      NoteSyncProvider(
-        restartSync: () async => restarts++,
-        child: MaterialApp(home: DevicesScreen(peering: peering)),
-      ),
-    );
+    await _show(tester, peering);
     await _tap(tester, 'Join my devices');
     expect(find.text('Enrollment code'), findsOneWidget);
     await tester.enterText(
@@ -173,7 +158,6 @@ void main() {
     );
     await _tap(tester, 'Apply code');
     expect(find.text('Téléphone'), findsOneWidget);
-    expect(restarts, 1);
   });
 
   testWidgets('invalid enrollment code leaves membership unchanged', (
@@ -233,7 +217,6 @@ void main() {
     await tester.pumpWidget(
       NoteSyncProvider(
         coordinator: coordinator,
-        restartSync: () async {},
         child: MaterialApp(home: DevicesScreen(peering: peering)),
       ),
     );
@@ -262,7 +245,6 @@ void main() {
     await tester.pumpWidget(
       NoteSyncProvider(
         coordinator: replacement,
-        restartSync: () async {},
         child: MaterialApp(home: DevicesScreen(peering: peering)),
       ),
     );

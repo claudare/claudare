@@ -47,19 +47,13 @@ class _RemoteDeviceSettingsScreenState
       _error = null;
     });
     try {
-      final sync = NoteSyncProvider.maybeOf(context);
       await widget.peering.removePeer(widget.device.publicKey);
-      await sync?.restartSync();
       if (mounted) Navigator.of(context).pop();
     } on Exception {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error =
-              widget.peering.getPeerStatus(widget.device.publicKey) ==
-                  PeerStatus.removed
-              ? 'Device removed. Could not restart sync. Try again.'
-              : 'Could not remove device. Try again.';
+          _error = 'Could not remove device. Try again.';
         });
       }
     }

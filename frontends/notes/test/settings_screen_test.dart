@@ -177,7 +177,6 @@ void main() {
     await tester.pumpWidget(
       NoteSyncProvider(
         coordinator: coordinator,
-        restartSync: () async {},
         child: MaterialApp(home: TransportsScreen(peering: peering)),
       ),
     );
@@ -242,7 +241,6 @@ void main() {
     await tester.pumpWidget(
       NoteSyncProvider(
         coordinator: replacement,
-        restartSync: () async {},
         child: MaterialApp(home: TransportsScreen(peering: peering)),
       ),
     );
@@ -345,7 +343,6 @@ Widget _screen(
     child: NoteSystemProvider(
       system: system,
       child: NoteSyncProvider(
-        restartSync: () async {},
         child: MaterialApp(
           home: transports
               ? TransportsScreen(peering: system.peering)

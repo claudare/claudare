@@ -37,6 +37,8 @@ class TestPeering implements Peering {
   @override
   bool get isRemoved => _peering.isRemoved;
   @override
+  Stream<PublicKey> get changes => _peering.changes;
+  @override
   List<PeerData> get activePeers => _peering.activePeers;
   @override
   ProxyTransportConfig? get proxyConfig => _peering.proxyConfig;
@@ -54,8 +56,8 @@ class TestPeering implements Peering {
   @override
   PeeringState getReplicationData() => _peering.getReplicationData();
   @override
-  Future<void> mergeReplicationData(PeeringState data) =>
-      _peering.mergeReplicationData(data);
+  Future<void> mergeReplicationData(PeeringState data, {PublicKey? source}) =>
+      _peering.mergeReplicationData(data, source: source);
 }
 
 Future<NoteSystem> testSystem({

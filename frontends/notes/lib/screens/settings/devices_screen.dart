@@ -25,7 +25,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: widget.peering.changes,
+    builder: (context, _) => _buildDevices(context),
+  );
+
+  Widget _buildDevices(BuildContext context) {
     final coordinator = NoteSyncProvider.maybeOf(context)?.coordinator;
     final membership = widget.peering;
     final own = PeerData(

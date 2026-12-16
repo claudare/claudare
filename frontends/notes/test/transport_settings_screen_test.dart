@@ -110,22 +110,9 @@ void main() {
     });
   }
 
-  testWidgets('Save persists settings before restarting replication', (
-    tester,
-  ) async {
+  testWidgets('Save persists transport settings', (tester) async {
     final peering = await TestPeering().ready();
-    var restarts = 0;
-    await _show(
-      tester,
-      peering,
-      url: 'ws://before.test',
-      group: 'old',
-      restartSync: () async {
-        expect(peering.proxyConfig!.url, 'ws://after.test');
-        expect(peering.proxyConfig!.group, 'new');
-        restarts++;
-      },
-    );
+    await _show(tester, peering, url: 'ws://before.test', group: 'old');
     expect(_button(tester, 'Save').onPressed, isNull);
     await _edit(tester, url: 'ws://changed.test', group: 'old');
     expect(_button(tester, 'Save').onPressed, isNotNull);
@@ -137,91 +124,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(peering.proxyConfig!.url, 'ws://after.test');
     expect(peering.proxyConfig!.group, 'new');
-    expect(restarts, 1);
     expect(find.text('Proxy Settings'), findsOneWidget);
     expect(_button(tester, 'Save').onPressed, isNull);
     expect(_field(tester, 'Server URL').enabled, isTrue);
   });
 
-  testWidgets('failed persistence does not restart replication', (
-    tester,
-  ) async {
-    var restarts = 0;
+  testWidgets('failed persistence shows a save error', (tester) async {
     final peering = (await _controlled())
       ..beforeWrite = () async {
         throw Exception('save failed');
       };
-    await _show(
-      tester,
-      peering,
-      restartSync: () async {
-        restarts++;
-      },
-    );
+    await _show(tester, peering);
     await _edit(tester, url: 'ws://changed.test', group: 'notes');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Restart required'), findsNothing);
-    expect(restarts, 0);
     expect(
       find.text('Could not save transport settings. Try again.'),
       findsOneWidget,
     );
   });
-
-  testWidgets('failed replication restart permits retry after saving', (
-    tester,
-  ) async {
-    final peering = await TestPeering().ready();
-    var attempts = 0;
-    await _show(
-      tester,
-      peering,
-      restartSync: () async {
-        if (++attempts == 1) throw Exception('private failure');
-      },
-    );
-    await _edit(tester, url: 'ws://changed.test', group: 'notes');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(peering.proxyConfig != null, isTrue);
-    expect(
-      find.text(
-        'Settings saved, but replication could not be restarted. '
-        'Try again.',
-      ),
-      findsOneWidget,
-    );
-    expect(find.textContaining('private failure'), findsNothing);
-    expect(_button(tester, 'Save').onPressed, isNull);
-    await tester.tap(find.text('Retry restart'));
-    await tester.pumpAndSettle();
-    expect(attempts, 2);
-    expect(find.text('Proxy Settings'), findsOneWidget);
-  });
-
-  testWidgets(
-    'pending replication restart blocks editing and back navigation',
-    (tester) async {
-      final pending = Completer<void>();
-      await _show(
-        tester,
-        await TestPeering().ready(),
-        restartSync: () => pending.future,
-      );
-      await _edit(tester, url: 'ws://changed.test', group: 'notes');
-      await tester.tap(find.text('Save'));
-      await tester.pump();
-      expect(_field(tester, 'Server URL').enabled, isFalse);
-      expect(_button(tester, 'Saving…').onPressed, isNull);
-      await tester.tap(find.byTooltip('Back'));
-      await tester.pump();
-      expect(find.text('Proxy Settings'), findsOneWidget);
-      pending.complete();
-      await tester.pumpAndSettle();
-      expect(find.text('Proxy Settings'), findsOneWidget);
-    },
-  );
 
   testWidgets('missing settings produce empty editable fields', (tester) async {
     await _show(tester, await TestPeering().ready(), url: null, group: null);
@@ -506,11 +428,9 @@ Future<void> _show(
   String? url = 'ws://default.test',
   String? group = 'notes',
   Future<bool> Function(Uri)? check,
-  Future<void> Function()? restartSync,
 }) async {
   await tester.pumpWidget(
     NoteSyncProvider(
-      restartSync: restartSync ?? () async {},
       child: MaterialApp(
         home: Builder(
           builder: (context) => Scaffold(
