@@ -7,6 +7,7 @@ import 'package:peering/peering.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 
 import 'replication/blob_replication/blob_replication_message_codec.dart';
 import 'replication/blob_replication/blob_replicator.dart';

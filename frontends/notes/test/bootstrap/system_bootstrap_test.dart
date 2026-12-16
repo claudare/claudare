@@ -9,6 +9,7 @@ import 'package:notes/application/note_bootstrap.dart';
 import 'package:peering/peering.dart';
 import 'package:support_directory/support_directory.dart';
 import 'package:time_provider/time_provider.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 
 import '../support/queries.dart';
 

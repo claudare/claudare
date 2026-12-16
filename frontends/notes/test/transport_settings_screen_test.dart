@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'setup/setup_test_helpers.dart';
 
 import 'package:peering/peering.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/proxy_settings_screen.dart';
 

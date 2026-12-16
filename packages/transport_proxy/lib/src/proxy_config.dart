@@ -21,11 +21,7 @@ class ProxyTransportConfig {
 
   /// Creates an enabled proxy configuration.
   new({required this.url, required this.group}) {
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        (uri.scheme != 'ws' && uri.scheme != 'wss') ||
-        uri.host.isEmpty ||
-        !isValidGroup(group)) {
+    if (!ProxyTransportConfig.isValid(this)) {
       throw const FormatException('Invalid proxy configuration');
     }
   }

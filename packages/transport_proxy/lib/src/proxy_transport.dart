@@ -9,6 +9,7 @@ import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';
 import 'package:web_socket_channel/io.dart';
 
+import 'proxy_config.dart';
 import 'proxy_init.dart';
 import 'proxy_message.dart';
 import 'proxy_transport_defaults.dart';
@@ -27,9 +28,8 @@ typedef TransportTimerFactory = Timer Function(Duration delay, void Function());
 /// Discovers peer sessions through one live WebSocket proxy connection.
 /// Subscribe to [peerTransports] before [start]. Socket closure is terminal.
 class ProxyTransport implements Transport {
-  final String _baseUrl;
+  final ProxyTransportConfig _config;
   final String _thisActor;
-  final String _group;
   final Logger _logger;
   final IdGenerator _idGenerator;
   final TimeProvider _timeProvider;
@@ -50,9 +50,8 @@ class ProxyTransport implements Transport {
   Future<void>? _closing;
 
   ProxyTransport({
-    required this._baseUrl,
+    required this._config,
     required String thisActor,
-    required String group,
     required this._logger,
     required this._idGenerator,
     required this._timeProvider,
@@ -63,12 +62,11 @@ class ProxyTransport implements Transport {
     Duration keepaliveInterval = ProxyTransportDefaults.keepaliveInterval,
     Duration sessionTimeout = ProxyTransportDefaults.sessionTimeout,
   }) : _thisActor = thisActor,
-       _group = group,
        _discoveryInterval = discoveryInterval,
        _keepaliveInterval = keepaliveInterval,
        _sessionTimeout = sessionTimeout {
-    if (thisActor.trim().isEmpty || group.trim().isEmpty) {
-      throw ArgumentError('Actor and group must be nonempty');
+    if (thisActor.trim().isEmpty) {
+      throw ArgumentError('Actor must be nonempty');
     }
     if (discoveryInterval <= Duration.zero ||
         keepaliveInterval <= Duration.zero ||
@@ -112,8 +110,8 @@ class ProxyTransport implements Transport {
     _started = true;
     try {
       final socket = await (_openConnection ?? _connect)(
-        _baseUrl,
-        ProxyInit(actor: _thisActor, group: _group).toHeaders(),
+        _config.url,
+        ProxyInit(actor: _thisActor, group: _config.group).toHeaders(),
       );
       if (_closed) {
         unawaited(_cleanup(socket.sink.close));

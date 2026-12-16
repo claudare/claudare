@@ -4,6 +4,7 @@ import 'package:claudare_crypto/crypto.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
 import 'package:peering/peering.dart';
 import 'package:test/test.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 
 void main() {
   final a = PublicKey.staticValue(1);

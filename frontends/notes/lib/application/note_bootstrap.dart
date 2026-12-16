@@ -128,9 +128,8 @@ class NoteBootstrap {
               group: config.group,
             ) ??
             ProxyTransport(
-              baseUrl: config.url,
+              config: config,
               thisActor: actor,
-              group: config.group,
               logger: logger,
               idGenerator: ids,
               timeProvider: timeProvider,

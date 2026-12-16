@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:peering/peering.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/server_url_presets.dart';
 import 'package:notes/screens/settings/transport_health_check.dart';

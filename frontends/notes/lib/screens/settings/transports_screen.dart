@@ -3,6 +3,7 @@ import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/proxy_settings_screen.dart';
 import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 
 /// Displays the configured transports and their connection status.
 class TransportsScreen extends StatefulWidget {

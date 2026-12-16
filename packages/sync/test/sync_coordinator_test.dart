@@ -10,6 +10,7 @@ import 'package:sync/sync.dart';
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
 import 'package:transport_test/transport_test.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 
 import 'sync_test_utils.dart';
 
