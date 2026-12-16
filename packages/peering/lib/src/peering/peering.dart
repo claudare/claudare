@@ -4,9 +4,9 @@ import 'dart:typed_data';
 import 'package:claudare_crypto/crypto.dart';
 import 'package:common/common.dart';
 import 'package:mutex/mutex.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 
 import '../peering_store/peering_store.dart';
-import 'transport.dart';
 
 part 'state.dart';
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:peering/peering.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 import 'package:notes/screens/setup/device_setup.dart';
 import 'package:notes/screens/setup/sync_setup.dart';
 

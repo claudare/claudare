@@ -441,9 +441,8 @@ void main() {
 
   test('close completes even when discovery has no listener', () async {
     final transport = ProxyTransport(
-      baseUrl: 'ws://unused',
+      config: ProxyTransportConfig(url: 'ws://unused', group: 'test'),
       thisActor: 'c',
-      group: 'test',
       logger: const NoopLogger(),
       idGenerator: TestIds('c'),
       timeProvider: clock,

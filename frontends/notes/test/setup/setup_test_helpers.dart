@@ -6,6 +6,7 @@ import 'package:notes/application/note_system.dart';
 import 'package:path/path.dart' as path;
 import 'package:peering/peering.dart';
 import 'package:support_directory/support_directory.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 
 class FakeSupportDirectory implements SupportDirectory {
   @override

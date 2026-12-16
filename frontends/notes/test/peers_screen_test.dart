@@ -10,6 +10,7 @@ import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/devices_screen.dart';
 import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 
 import 'setup/setup_test_helpers.dart';
 

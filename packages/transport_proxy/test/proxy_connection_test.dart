@@ -34,9 +34,8 @@ void main() {
 
 ProxyTransport _transport(_Client client) {
   final transport = ProxyTransport(
-    baseUrl: 'ws://unused',
+    config: ProxyTransportConfig(url: 'ws://unused', group: 'notes'),
     thisActor: 'local',
-    group: 'notes',
     logger: const NoopLogger(),
     idGenerator: IdGeneratorRandom(),
     timeProvider: FakeTimeProviderStatic.zero(),

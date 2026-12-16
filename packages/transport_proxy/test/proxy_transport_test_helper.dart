@@ -160,9 +160,8 @@ class TestTransport {
     Logger logger = const NoopLogger(),
   }) {
     transport = ProxyTransport(
-      baseUrl: 'ws://unused',
+      config: ProxyTransportConfig(url: 'ws://unused', group: group),
       thisActor: actor,
-      group: group,
       logger: logger,
       idGenerator: TestIds(actor),
       timeProvider: clock,

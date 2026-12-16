@@ -16,6 +16,7 @@ dependencies:
   stream_channel: ^2.1.4
   time_provider: ^1.0.0
   transport: ^1.0.0
+  transport_proxy: ^1.0.0
 
 dev_dependencies:
   common: ^1.0.0

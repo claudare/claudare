@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:peering/peering.dart';
+import 'package:transport_proxy/transport_proxy.dart';
 import 'package:notes/screens/server_url_presets.dart';
 
 /// Enables or skips server configuration without opening a connection.
