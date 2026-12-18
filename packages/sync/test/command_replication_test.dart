@@ -745,7 +745,7 @@ class _Peer extends _Session {
 
 class _ControlledStore implements EventStoreReplication {
   @override
-  Stream<EventChange> get eventChanges => store.eventChanges;
+  Stream<StreamChange> get streamChanges => store.streamChanges;
 
   @override
   Future<PaginatedResult<StoredEvent>> getLogEvents(

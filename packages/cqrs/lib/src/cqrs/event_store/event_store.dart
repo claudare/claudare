@@ -46,12 +46,12 @@ final class CommandChange {
   const CommandChange({required this.origin, required this.commandId});
 }
 
-/// Notification about an event being added to the event store.
-final class EventChange {
-  /// Stream path of the saved event.
+/// Notification that a stream changed when a command was saved.
+final class StreamChange {
+  /// Path of the changed stream.
   final String stream;
 
-  const EventChange({required this.stream});
+  const StreamChange({required this.stream});
 }
 
 final class BlobChange {
@@ -72,8 +72,8 @@ abstract interface class EventStoreReplication {
   /// Broadcasts commands saved after listening begins.
   Stream<CommandChange> get commandChanges;
 
-  /// Broadcasts one change per event saved after listening begins.
-  Stream<EventChange> get eventChanges;
+  /// Broadcasts one change per affected stream for each command saved.
+  Stream<StreamChange> get streamChanges;
 
   /// A small summary of the current state of the event store.
   Future<EventDatabaseState> getState();

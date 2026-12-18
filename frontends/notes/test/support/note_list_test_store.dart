@@ -10,9 +10,9 @@ class NoteListTestStore extends MemoryEventStore {
   Exception? readFailure;
 
   @override
-  Stream<EventChange> get eventChanges => Stream.multi((controller) {
+  Stream<StreamChange> get streamChanges => Stream.multi((controller) {
     activeSubscriptions++;
-    final subscription = super.eventChanges.listen(
+    final subscription = super.streamChanges.listen(
       controller.add,
       onError: controller.addError,
       onDone: controller.close,

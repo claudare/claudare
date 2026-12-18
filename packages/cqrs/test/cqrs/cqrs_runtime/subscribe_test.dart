@@ -4,7 +4,7 @@ import 'package:cqrs/cqrs.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('filters event changes without deduplicating stream paths', () async {
+  test('filters stream changes by path', () async {
     final store = MemoryEventStore();
     final logPlayer = LogPlayer(store);
     var exact = 0;
@@ -43,8 +43,8 @@ void main() {
 
     await Future<void>.delayed(Duration.zero);
 
-    expect(exact, 2);
-    expect(prefix, 3);
-    expect(all, 4);
+    expect(exact, 1);
+    expect(prefix, 2);
+    expect(all, 3);
   });
 }

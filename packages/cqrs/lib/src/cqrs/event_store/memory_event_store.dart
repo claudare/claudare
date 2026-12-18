@@ -24,7 +24,7 @@ import 'package:mutex/mutex.dart';
 /// It is slow yet correct.
 class MemoryEventStore implements EventStore {
   final _commandChanges = StreamController<CommandChange>.broadcast();
-  final _eventChanges = StreamController<EventChange>.broadcast();
+  final _streamChanges = StreamController<StreamChange>.broadcast();
   final _blobChanges = StreamController<BlobChange>.broadcast();
 
   final List<_MemoryLogCommand> _commands = [];
@@ -50,7 +50,7 @@ class MemoryEventStore implements EventStore {
   Stream<CommandChange> get commandChanges => _commandChanges.stream;
 
   @override
-  Stream<EventChange> get eventChanges => _eventChanges.stream;
+  Stream<StreamChange> get streamChanges => _streamChanges.stream;
 
   @override
   Stream<BlobChange> get blobChanges => _blobChanges.stream;
@@ -61,8 +61,9 @@ class MemoryEventStore implements EventStore {
     List<EventAppend> events,
   ) {
     _commandChanges.add(CommandChange(origin: origin, commandId: commandId));
-    for (final event in events) {
-      _eventChanges.add(EventChange(stream: event.streamPath));
+    final streams = {for (final event in events) event.streamPath};
+    for (final stream in streams) {
+      _streamChanges.add(StreamChange(stream: stream));
     }
   }
 

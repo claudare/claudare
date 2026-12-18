@@ -77,7 +77,7 @@ final eventDatabaseMigrations =
 /// Stores commands and events in SQLite transactions.
 class SqliteEventStore implements EventStore {
   final _commandChanges = StreamController<CommandChange>.broadcast();
-  final _eventChanges = StreamController<EventChange>.broadcast();
+  final _streamChanges = StreamController<StreamChange>.broadcast();
   final _blobChanges = StreamController<BlobChange>.broadcast();
   final IsolateSqlite _database;
 
@@ -95,7 +95,7 @@ class SqliteEventStore implements EventStore {
   Stream<CommandChange> get commandChanges => _commandChanges.stream;
 
   @override
-  Stream<EventChange> get eventChanges => _eventChanges.stream;
+  Stream<StreamChange> get streamChanges => _streamChanges.stream;
 
   @override
   Stream<BlobChange> get blobChanges => _blobChanges.stream;
@@ -103,11 +103,11 @@ class SqliteEventStore implements EventStore {
   void _publishChanges(
     ChangeOrigin origin,
     CommandId commandId,
-    List<String> streams,
+    Set<String> streams,
   ) {
     _commandChanges.add(CommandChange(origin: origin, commandId: commandId));
     for (final stream in streams) {
-      _eventChanges.add(EventChange(stream: stream));
+      _streamChanges.add(StreamChange(stream: stream));
     }
   }
 
@@ -402,9 +402,9 @@ class SqliteEventStore implements EventStore {
     if (changes.blobs.isNotEmpty) {
       _blobChanges.add(const BlobChange(origin: ChangeOrigin.local));
     }
-    _publishChanges(ChangeOrigin.local, commandId, [
+    _publishChanges(ChangeOrigin.local, commandId, {
       for (final event in changes.events) event.streamPath,
-    ]);
+    });
   }
 
   @override
@@ -443,9 +443,9 @@ class SqliteEventStore implements EventStore {
       if (command.blobs.isNotEmpty) {
         _blobChanges.add(const BlobChange(origin: ChangeOrigin.remote));
       }
-      _publishChanges(ChangeOrigin.remote, command.commandId, [
+      _publishChanges(ChangeOrigin.remote, command.commandId, {
         for (final event in command.events) event.streamPath,
-      ]);
+      });
     }
   }
 }
