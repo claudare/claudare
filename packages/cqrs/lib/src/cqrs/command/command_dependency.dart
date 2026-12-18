@@ -29,6 +29,17 @@ class CommandDependency {
     return true;
   }
 
+  /// Returns a [CommandDependency] with the highest sequence for each actor.
+  CommandDependency merge(CommandDependency other) {
+    final values = Map<String, int>.of(_values);
+    for (final entry in other._values.entries) {
+      if (entry.value > value(entry.key)) {
+        values[entry.key] = entry.value;
+      }
+    }
+    return CommandDependency(values);
+  }
+
   CommandDependency advance(CommandId commandId) {
     final expected = value(commandId.actor) + 1;
     if (commandId.sequence != expected) {

@@ -135,7 +135,7 @@ class CommandReplicator {
         if (_peerSubscribed) {
           throw const CommandReplicationException('Repeated subscription');
         }
-        _merge(version);
+        _peerKnowledge = _peerKnowledge.merge(version);
         _peerSubscribed = true;
         _logger.debug(
           'Peer subscribed to commands with history for '
@@ -143,7 +143,7 @@ class CommandReplicator {
         );
       case CommandReplicationMessageCommand(:final command):
         // Record knowledge before saving can publish a store change.
-        _merge(command.dependency);
+        _peerKnowledge = _peerKnowledge.merge(command.dependency);
         _remember(command.commandId);
         if (!await _eventStore.addStoredCommand(command)) {
           if (_closed) return;
@@ -190,17 +190,10 @@ class CommandReplicator {
   void _send(CommandReplicationMessage message) =>
       _channel.sink.add(_codec.encode(message));
 
-  void _remember(CommandId id) =>
-      _merge(CommandDependency({id.actor: id.sequence}));
-
-  void _merge(CommandDependency dependency) {
-    final values = Map<String, int>.of(_peerKnowledge.values);
-    for (final entry in dependency.values.entries) {
-      if (entry.value > (values[entry.key] ?? 0)) {
-        values[entry.key] = entry.value;
-      }
-    }
-    _peerKnowledge = CommandDependency(values);
+  void _remember(CommandId id) {
+    _peerKnowledge = _peerKnowledge.merge(
+      CommandDependency({id.actor: id.sequence}),
+    );
   }
 
   void _recordFailure(Object error, StackTrace stackTrace, String operation) {
