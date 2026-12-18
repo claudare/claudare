@@ -1,5 +1,4 @@
 import 'dart:async';
-
 import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
@@ -670,7 +669,9 @@ class _Link extends _Session {
 }
 
 class _Peer extends _Session {
-  final channel = StreamChannelController<CommandReplicationMessage>();
+  static const _codec = CommandReplicationMessageCodec();
+
+  final channel = StreamChannelController<Uint8List>();
   final messages = <CommandReplicationMessage>[];
   late final CommandReplicator replicator;
   Completer<void> _changed = Completer<void>();
@@ -680,14 +681,11 @@ class _Peer extends _Session {
   _Peer(
     EventStoreReplication store, {
     bool receive = true,
-    StreamSink<CommandReplicationMessage> Function(
-      StreamSink<CommandReplicationMessage>,
-    )?
-    wrapSink,
+    StreamSink<Uint8List> Function(StreamSink<Uint8List>)? wrapSink,
   }) {
     final subscription = channel.foreign.stream.listen(
-      (message) {
-        messages.add(message);
+      (data) {
+        messages.add(_codec.decode(data));
         _notify();
       },
       onDone: () {
@@ -711,7 +709,7 @@ class _Peer extends _Session {
   }
 
   void send(CommandReplicationMessage message) =>
-      channel.foreign.sink.add(message);
+      channel.foreign.sink.add(_codec.encode(message));
 
   void _notify() {
     _changed.complete();
@@ -781,8 +779,8 @@ class _ControlledStore implements EventStoreReplication {
       store.getNextCommandIds(dependency, count);
 }
 
-class _TestSink implements StreamSink<CommandReplicationMessage> {
-  final StreamSink<CommandReplicationMessage> underlying;
+class _TestSink implements StreamSink<Uint8List> {
+  final StreamSink<Uint8List> underlying;
   final completion = Completer<void>();
   Object? addFailure;
   Object? closeFailure;
@@ -806,10 +804,10 @@ class _TestSink implements StreamSink<CommandReplicationMessage> {
   Future<void> get done => completion.future;
 
   @override
-  void add(CommandReplicationMessage message) {
+  void add(Uint8List data) {
     final failure = addFailure;
     if (failure != null) throw failure;
-    underlying.add(message);
+    underlying.add(data);
   }
 
   @override
@@ -817,7 +815,7 @@ class _TestSink implements StreamSink<CommandReplicationMessage> {
       underlying.addError(error, stackTrace);
 
   @override
-  Future<void> addStream(Stream<CommandReplicationMessage> stream) =>
+  Future<void> addStream(Stream<Uint8List> stream) =>
       underlying.addStream(stream);
 
   @override

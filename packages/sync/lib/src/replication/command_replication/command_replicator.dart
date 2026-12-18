@@ -1,21 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
+import 'package:stream_channel/stream_channel.dart';
 import 'package:sync/sync.dart';
 
-/// Continuously exchanges stored commands over one [CommandReplicationChannel].
-///
 /// Each writer must own a unique actor ID. Observe [run] for session failures
 /// and use [close] to stop. A replicator cannot be restarted.
 class CommandReplicator {
-  final CommandReplicationChannel _channel;
+  static const _codec = CommandReplicationMessageCodec();
+
+  final StreamChannel<Uint8List> _channel;
   final EventStoreReplication _eventStore;
   final Logger _logger;
   final Completer<void> _done = Completer<void>();
 
-  StreamSubscription<CommandReplicationMessage>? _messages;
+  StreamSubscription<Uint8List>? _data;
   StreamSubscription<CommandChange>? _changes;
   Future<void> _work = Future<void>.value();
   Future<void>? _closing;
@@ -59,16 +61,14 @@ class CommandReplicator {
         final state = await _eventStore.getState();
         if (_closed) return;
         _receiving = true;
-        _channel.sink.add(
-          CommandReplicationMessageDependency(state.logVersion),
-        );
+        _send(CommandReplicationMessageDependency(state.logVersion));
         _logger.debug(
           'Subscribed to peer commands at local log position '
           '${state.lastCommandLogPosition}',
         );
       });
-      _messages = _channel.stream.listen(
-        _onMessage,
+      _data = _channel.stream.listen(
+        _onData,
         onError: (Object error, StackTrace stack) =>
             _fail(error, stack, 'reading a peer message'),
         onDone: () => unawaited(close()),
@@ -100,8 +100,15 @@ class CommandReplicator {
     });
   }
 
-  void _onMessage(CommandReplicationMessage message) {
+  void _onData(Uint8List data) {
     if (_closed) return;
+    final CommandReplicationMessage message;
+    try {
+      message = _codec.decode(data);
+    } catch (error, stackTrace) {
+      _fail(error, stackTrace, 'reading a peer message');
+      return;
+    }
     if (message is CommandReplicationMessageCommand && !_receiving) {
       _fail(
         const CommandReplicationException(
@@ -154,9 +161,7 @@ class CommandReplicator {
           _logger.debug('Acknowledging an already committed command');
         }
         if (_closed) return;
-        _channel.sink.add(
-          CommandReplicationMessageCommandAck(command.commandId),
-        );
+        _send(CommandReplicationMessageCommandAck(command.commandId));
       case CommandReplicationMessageCommandAck(:final commandId):
         if (_pending != commandId) {
           throw const CommandReplicationException('Unexpected command ACK');
@@ -179,8 +184,11 @@ class CommandReplicator {
       );
     }
     _pending = command.commandId;
-    _channel.sink.add(CommandReplicationMessageCommand(command));
+    _send(CommandReplicationMessageCommand(command));
   }
+
+  void _send(CommandReplicationMessage message) =>
+      _channel.sink.add(_codec.encode(message));
 
   void _remember(CommandId id) =>
       _merge(CommandDependency({id.actor: id.sequence}));
@@ -226,7 +234,7 @@ class CommandReplicator {
     // Start every cleanup operation even if another one fails.
     await Future.wait([
       _cleanupOperation(() => _channel.sink.close()),
-      _cleanupOperation(() async => _messages?.cancel()),
+      _cleanupOperation(() async => _data?.cancel()),
       _cleanupOperation(() async => _changes?.cancel()),
     ]);
     await _work;

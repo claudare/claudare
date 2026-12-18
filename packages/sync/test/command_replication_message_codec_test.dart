@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cqrs/cqrs.dart';
@@ -49,14 +50,17 @@ void main() {
   }
 
   test('bad message throws FormatException', () {
-    expect(() => codec.decode('{}'), throwsFormatException);
+    expect(() => codec.decode(utf8.encode('{}')), throwsFormatException);
   });
 
   test('non-object JSON throws FormatException', () {
-    expect(() => codec.decode('[]'), throwsFormatException);
+    expect(() => codec.decode(utf8.encode('[]')), throwsFormatException);
   });
 
   test('bad message type throws FormatException', () {
-    expect(() => codec.decode('{"type":"bad"}'), throwsFormatException);
+    expect(
+      () => codec.decode(utf8.encode('{"type":"bad"}')),
+      throwsFormatException,
+    );
   });
 }

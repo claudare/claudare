@@ -6,6 +6,7 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:peering/peering.dart';
 import 'package:stream_channel/stream_channel.dart';
+import 'package:sync/src/sync_coordinator.dart' show commandReplicationBytes;
 import 'package:sync/sync.dart';
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
@@ -993,6 +994,8 @@ class _Transport implements Transport {
 }
 
 class _Peer {
+  static const _commandCodec = CommandReplicationMessageCodec();
+
   final peeringMessages = <PeeringReplicationMessageState>[];
   final blobMessages = <BlobReplicationMessage>[];
   int blobSessions = 0;
@@ -1000,6 +1003,7 @@ class _Peer {
   final messages = <CommandReplicationMessage>[];
   bool closed = false;
   late final PeerMultiplexer multiplexer;
+  late StreamChannel<Uint8List> _commands;
 
   _Peer() {
     multiplexer = PeerMultiplexer(channel.foreign);
@@ -1022,18 +1026,16 @@ class _Peer {
     unawaited(channel.foreign.sink.done.then((_) => closed = true));
     multiplexer.sessions('commands').listen((session) {
       if (!identical(multiplexer.channel('commands'), session)) return;
-      session.stream.listen(
-        (value) =>
-            messages.add(const CommandReplicationMessageCodec().decode(value)),
+      _commands = commandReplicationBytes(session);
+      _commands.stream.listen(
+        (value) => messages.add(_commandCodec.decode(value)),
       );
     });
     addTearDown(multiplexer.close);
   }
 
-  void send(CommandReplicationMessage message) => multiplexer
-      .channel('commands')
-      .sink
-      .add(const CommandReplicationMessageCodec().encode(message));
+  void send(CommandReplicationMessage message) =>
+      _commands.sink.add(_commandCodec.encode(message));
 
   void sendBlob(BlobReplicationMessage message) => multiplexer
       .channel('blobs')

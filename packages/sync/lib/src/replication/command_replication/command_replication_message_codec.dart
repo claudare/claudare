@@ -1,42 +1,16 @@
-import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:sync/src/replication/command_replication/command_replication_message.dart';
+import 'package:common/common.dart';
 
-/// Encodes one peer's [CommandReplicationMessage]s as JSON strings.
-class CommandReplicationMessageCodec
-    extends Codec<CommandReplicationMessage, String> {
+import 'command_replication_message.dart';
+
+/// Encodes and decodes [CommandReplicationMessage]s as UTF-8 JSON.
+class CommandReplicationMessageCodec {
   const CommandReplicationMessageCodec();
 
-  @override
-  Converter<String, CommandReplicationMessage> get decoder =>
-      const _CommandReplicationMessageDecoder();
+  Uint8List encode(CommandReplicationMessage message) =>
+      JsonConverter.encode(message.toJson());
 
-  @override
-  Converter<CommandReplicationMessage, String> get encoder =>
-      const _CommandReplicationMessageEncoder();
-}
-
-class _CommandReplicationMessageEncoder
-    extends Converter<CommandReplicationMessage, String> {
-  const _CommandReplicationMessageEncoder();
-
-  @override
-  String convert(CommandReplicationMessage input) => jsonEncode(input.toJson());
-
-  @override
-  Stream<String> bind(Stream<CommandReplicationMessage> stream) =>
-      stream.map(convert);
-}
-
-class _CommandReplicationMessageDecoder
-    extends Converter<String, CommandReplicationMessage> {
-  const _CommandReplicationMessageDecoder();
-
-  @override
-  CommandReplicationMessage convert(String input) =>
-      CommandReplicationMessage.fromJson(jsonDecode(input));
-
-  @override
-  Stream<CommandReplicationMessage> bind(Stream<String> stream) =>
-      stream.map(convert);
+  CommandReplicationMessage decode(Uint8List bytes) =>
+      CommandReplicationMessage.fromJson(JsonConverter.decode<Object?>(bytes));
 }

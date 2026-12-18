@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
@@ -11,13 +13,44 @@ import 'package:transport_proxy/transport_proxy.dart';
 
 import 'replication/blob_replication/blob_replication_message_codec.dart';
 import 'replication/blob_replication/blob_replicator.dart';
-import 'replication/command_replication/command_replication_message_codec.dart';
 import 'replication/command_replication/command_replicator.dart';
 import 'sync_defaults.dart';
 import 'sync_snapshot.dart';
 
 const _commandsProtocol = 'commands';
 const _peeringProtocol = 'peering';
+
+/// Adapts the multiplexer's text session to one UTF-8 byte event per message.
+/// TODO: this is temporary
+StreamChannel<Uint8List> commandReplicationBytes(
+  StreamChannel<String> channel,
+) => StreamChannel.withCloseGuarantee(
+  channel.stream.map(utf8.encode),
+  _CommandTextSink(channel.sink),
+);
+
+class _CommandTextSink implements StreamSink<Uint8List> {
+  final StreamSink<String> _sink;
+
+  _CommandTextSink(this._sink);
+
+  @override
+  void add(Uint8List data) => _sink.add(utf8.decode(data));
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) =>
+      _sink.addError(error, stackTrace);
+
+  @override
+  Future<void> addStream(Stream<Uint8List> stream) =>
+      _sink.addStream(stream.map(utf8.decode));
+
+  @override
+  Future<void> close() => _sink.close();
+
+  @override
+  Future<void> get done => _sink.done;
+}
 
 /// Creates a transport for the current settings, or returns null to stay idle.
 typedef TransportFactory = Transport? Function();
@@ -443,11 +476,7 @@ class SyncCoordinator {
       return;
     }
     final replicator = session.commandReplicator = CommandReplicator(
-      channel: channel.transform(
-        StreamChannelTransformer.fromCodec(
-          const CommandReplicationMessageCodec(),
-        ),
-      ),
+      channel: commandReplicationBytes(channel),
       eventStore: eventStore,
       logger: logger,
     );

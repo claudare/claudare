@@ -1,7 +1,8 @@
-import 'package:stream_channel/stream_channel.dart';
+import 'dart:typed_data';
+
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
-
+import 'package:stream_channel/stream_channel.dart';
 import 'package:sync/sync.dart';
 
 /// Connects two [CommandReplicator]s through an asynchronous in-memory channel.
@@ -14,7 +15,7 @@ class InMemoryCommandReplication {
     required EventStoreReplication store2,
     required Logger logger,
   }) {
-    final channel = StreamChannelController<CommandReplicationMessage>();
+    final channel = StreamChannelController<Uint8List>();
     return InMemoryCommandReplication._(
       CommandReplicator(
         channel: channel.local,
