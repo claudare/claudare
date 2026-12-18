@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
+import 'package:common/common.dart';
 import 'package:stream_channel/stream_channel.dart';
 
 import 'peering.dart';
-
-typedef PeeringReplicationChannel = StreamChannel<PeeringReplicationMessage>;
 
 /// A message exchanged by the peering protocol.
 sealed class PeeringReplicationMessage {}
@@ -18,59 +18,36 @@ final class PeeringReplicationMessageState extends PeeringReplicationMessage {
   PeeringReplicationMessageState(this.state);
 }
 
-/// Encodes peering messages as JSON strings.
-class PeeringReplicationMessageCodec
-    extends Codec<PeeringReplicationMessage, String> {
+/// Encodes and decodes peering messages as UTF-8 JSON.
+class PeeringReplicationMessageCodec {
   const PeeringReplicationMessageCodec();
 
-  @override
-  Converter<String, PeeringReplicationMessage> get decoder => const _Decoder();
-
-  @override
-  Converter<PeeringReplicationMessage, String> get encoder => const _Encoder();
-}
-
-class _Encoder extends Converter<PeeringReplicationMessage, String> {
-  const _Encoder();
-
-  @override
-  String convert(PeeringReplicationMessage input) => switch (input) {
-    PeeringReplicationMessageState(:final state) => jsonEncode({
+  Uint8List encode(PeeringReplicationMessage message) => switch (message) {
+    PeeringReplicationMessageState(:final state) => JsonConverter.encode({
       'type': 'state',
       'state': base64Encode(state.toBytes()),
     }),
   };
 
-  @override
-  Stream<String> bind(Stream<PeeringReplicationMessage> stream) =>
-      stream.map(convert);
-}
-
-class _Decoder extends Converter<String, PeeringReplicationMessage> {
-  const _Decoder();
-
-  @override
-  PeeringReplicationMessage convert(String input) =>
-      switch (jsonDecode(input)) {
+  PeeringReplicationMessage decode(Uint8List bytes) =>
+      switch (JsonConverter.decode<Object?>(bytes)) {
         {'type': 'state', 'state': final String snapshot} =>
           PeeringReplicationMessageState(
             PeeringState.fromBytes(base64Decode(snapshot)),
           ),
         _ => throw const FormatException('Invalid peering replication message'),
       };
-
-  @override
-  Stream<PeeringReplicationMessage> bind(Stream<String> stream) =>
-      stream.map(convert);
 }
 
 /// Exchanges snapshots with one admitted peer on a single protocol channel.
 class PeeringReplicationSession {
+  static const _codec = PeeringReplicationMessageCodec();
+
   final Peering _peering;
   final PublicKey _peer;
-  final PeeringReplicationChannel _channel;
+  final StreamChannel<Uint8List> _channel;
   final _done = Completer<void>();
-  StreamSubscription<void>? _messages;
+  StreamSubscription<Uint8List>? _data;
   Future<void>? _closing;
   bool _started = false;
   bool _closed = false;
@@ -89,9 +66,16 @@ class PeeringReplicationSession {
     _started = true;
     try {
       unawaited(_channel.sink.done.then<void>((_) => close(), onError: _fail));
-      _messages = _channel.stream
-          .asyncMap(_receive)
-          .listen(null, onError: _fail, onDone: () => unawaited(close()));
+      final data = _data = _channel.stream.listen(
+        null,
+        onError: _fail,
+        onDone: () => unawaited(close()),
+      );
+      // this is a cool trick!
+      data.onData((bytes) {
+        if (_closed) return;
+        data.pause(_receive(bytes).catchError(_fail));
+      });
       _send(_peering.getReplicationData());
     } catch (error, stack) {
       _fail(error, stack);
@@ -99,10 +83,12 @@ class PeeringReplicationSession {
     return _done.future;
   }
 
-  Future<void> _receive(PeeringReplicationMessage message) => switch (message) {
-    PeeringReplicationMessageState(:final state) =>
-      _peering.mergeReplicationData(state, source: _peer),
-  };
+  Future<void> _receive(Uint8List bytes) async {
+    switch (_codec.decode(bytes)) {
+      case PeeringReplicationMessageState(:final state):
+        await _peering.mergeReplicationData(state, source: _peer);
+    }
+  }
 
   /// Forwards a committed change unless this peer supplied it.
   void forward(PublicKey source) {
@@ -113,7 +99,7 @@ class PeeringReplicationSession {
 
   void _send(PeeringState state) {
     try {
-      _channel.sink.add(PeeringReplicationMessageState(state));
+      _channel.sink.add(_codec.encode(PeeringReplicationMessageState(state)));
     } catch (error, stack) {
       _fail(error, stack);
     }
@@ -132,7 +118,7 @@ class PeeringReplicationSession {
       try {
         await Future.wait([
           Future<void>.sync(_channel.sink.close),
-          Future<void>.sync(() async => _messages?.cancel()),
+          Future<void>.sync(() async => _data?.cancel()),
         ]);
         if (!_done.isCompleted) _done.complete();
       } catch (error, stack) {

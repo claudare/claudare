@@ -1,12 +1,14 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
+import 'package:stream_channel/stream_channel.dart';
 
 import '../../sync_defaults.dart';
-import 'blob_replication_channel.dart';
 import 'blob_replication_exception.dart';
 import 'blob_replication_message.dart';
+import 'blob_replication_message_codec.dart';
 
 /// Pulls pending blobs and serves complete bytes over one protocol session.
 ///
@@ -16,7 +18,9 @@ import 'blob_replication_message.dart';
 /// Each worker starts its pending scan from zero.
 /// Injected stores remain caller-owned.
 class BlobReplicator {
-  final BlobReplicationChannel _channel;
+  static const _codec = BlobReplicationMessageCodec();
+
+  final StreamChannel<Uint8List> _channel;
   final EventStoreBlobReplication _eventStore;
   final BlobStore? _blobStore;
   final Logger _logger;
@@ -24,7 +28,7 @@ class BlobReplicator {
   final Duration retryInterval;
   final _done = Completer<void>();
 
-  StreamSubscription<BlobReplicationMessage>? _messages;
+  StreamSubscription<Uint8List>? _data;
   StreamSubscription<BlobChange>? _changes;
   Timer? _retryTimer;
   Completer<BlobReplicationMessage?>? _response;
@@ -65,7 +69,7 @@ class BlobReplicator {
           unawaited(close());
         }, onError: _fail),
       );
-      _messages = _channel.stream.listen(
+      _data = _channel.stream.listen(
         _receive,
         onError: _fail,
         onDone: () => unawaited(close()),
@@ -153,12 +157,19 @@ class BlobReplicator {
   Future<BlobReplicationMessage?> _request(String blobId) {
     final response = _response = Completer<BlobReplicationMessage?>();
     _requested = blobId;
-    _channel.sink.add(BlobReplicationMessageRequest(blobId: blobId));
+    _send(BlobReplicationMessageRequest(blobId: blobId));
     return response.future;
   }
 
-  void _receive(BlobReplicationMessage message) {
+  void _receive(Uint8List data) {
     if (_closed) return;
+    final BlobReplicationMessage message;
+    try {
+      message = _codec.decode(data);
+    } catch (error, stack) {
+      _fail(error, stack);
+      return;
+    }
     if (message is BlobReplicationMessageRequest) {
       if (_serving) {
         _fail(
@@ -190,7 +201,7 @@ class BlobReplicator {
       final bytes = await _blobStore?.get(blobId);
       if (_closed) return;
       _serving = false;
-      _channel.sink.add(
+      _send(
         bytes == null
             ? BlobReplicationMessageMissing(blobId: blobId)
             : BlobReplicationMessageData(blobId: blobId, bytes: bytes),
@@ -199,6 +210,9 @@ class BlobReplicator {
       _fail(error, stack);
     }
   }
+
+  void _send(BlobReplicationMessage message) =>
+      _channel.sink.add(_codec.encode(message));
 
   void _recordFailure(Object error, StackTrace stack) {
     if (_failure != null) return;
@@ -232,7 +246,7 @@ class BlobReplicator {
   Future<void> _cleanup() async {
     await Future.wait([
       _cleanupOperation(_channel.sink.close),
-      _cleanupOperation(() async => _messages?.cancel()),
+      _cleanupOperation(() async => _data?.cancel()),
       _cleanupOperation(() async => _changes?.cancel()),
     ]);
     final failure = _failure;

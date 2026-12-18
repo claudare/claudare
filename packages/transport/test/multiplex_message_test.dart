@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
@@ -7,7 +8,11 @@ void main() {
   for (final name in ['', ' \t\n']) {
     test('constructors reject blank protocol ${jsonEncode(name)}', () {
       expect(
-        () => MultiplexMessageData(protocol: name, generation: 0, data: ''),
+        () => MultiplexMessageData(
+          protocol: name,
+          generation: 0,
+          data: Uint8List(0),
+        ),
         throwsArgumentError,
       );
       expect(
@@ -22,7 +27,7 @@ void main() {
       MultiplexMessageData(
         protocol: protocol,
         generation: 0,
-        data: '{"text":"hello\\nworld","unicode":"café 🌍"}',
+        data: Uint8List.fromList([0, 128, 255]),
       ),
       MultiplexMessageReset(protocol: protocol, generation: 3),
     ]) {

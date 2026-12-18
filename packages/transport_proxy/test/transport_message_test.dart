@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:transport_proxy/transport_proxy.dart';
@@ -15,16 +16,16 @@ void main() {
     });
   }
 
-  for (final message in const <TransportMessage>[
-    TransportMessageDiscovery(),
-    TransportMessageHandshake('session-1'),
-    TransportMessageHandshakeAck('session-1'),
+  for (final message in <TransportMessage>[
+    const TransportMessageDiscovery(),
+    const TransportMessageHandshake('session-1'),
+    const TransportMessageHandshakeAck('session-1'),
     TransportMessageData(
       sessionId: 'session-1',
-      data: '{"text":"hello\\nworld","unicode":"café 🌍"}',
+      data: Uint8List.fromList([0, 128, 255]),
     ),
-    TransportMessageKeepalive('session-1'),
-    TransportMessageClose('session-1'),
+    const TransportMessageKeepalive('session-1'),
+    const TransportMessageClose('session-1'),
   ]) {
     final type = message.toJson()['type'];
 

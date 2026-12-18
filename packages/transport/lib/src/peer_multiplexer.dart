@@ -1,6 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:common/common.dart';
 import 'package:stream_channel/stream_channel.dart';
 
 import 'multiplex_message.dart';
@@ -12,10 +13,10 @@ import 'multiplex_message.dart';
 /// [close] ends all protocols. Malformed envelopes and messages for
 /// unregistered protocols are discarded.
 class PeerMultiplexer {
-  final StreamChannel<String> _peer;
+  final StreamChannel<Uint8List> _peer;
   final _done = Completer<void>();
   final Map<String, _Protocol> _protocols = {};
-  late final StreamSubscription<String> _subscription;
+  late final StreamSubscription<Uint8List> _subscription;
   bool _closed = false;
 
   PeerMultiplexer(this._peer) {
@@ -37,12 +38,13 @@ class PeerMultiplexer {
   /// Current session for [name], registering it on first access.
   /// Retired sessions cannot send into replacements.
   /// Registered names remain accessible after closure.
-  StreamChannel<String> channel(String name) => _protocol(name).current.channel;
+  StreamChannel<Uint8List> channel(String name) =>
+      _protocol(name).current.channel;
 
   /// Initial session and replacements, buffered until subscribed.
   /// Registers [name] with the same rules as [channel]. Skip retired entries
   /// by comparing them with [channel].
-  Stream<StreamChannel<String>> sessions(String name) =>
+  Stream<StreamChannel<Uint8List>> sessions(String name) =>
       _protocol(name).sessions.stream;
 
   _Protocol _protocol(String name) {
@@ -59,11 +61,13 @@ class PeerMultiplexer {
     });
   }
 
-  void _receive(String message) {
+  void _receive(Uint8List message) {
     if (_closed) return;
     final MultiplexMessage envelope;
     try {
-      envelope = MultiplexMessage.fromJson(jsonDecode(message));
+      envelope = MultiplexMessage.fromJson(
+        JsonConverter.decode<Object?>(message),
+      );
     } on FormatException {
       return;
     }
@@ -84,7 +88,7 @@ class PeerMultiplexer {
   void _send(MultiplexMessage message) {
     if (_closed) throw StateError('Peer connection is closed');
     try {
-      _peer.sink.add(jsonEncode(message.toJson()));
+      _peer.sink.add(JsonConverter.encode(message.toJson()));
     } catch (error, stack) {
       _fail(error, stack);
       rethrow;
@@ -120,7 +124,7 @@ class PeerMultiplexer {
 class _Protocol {
   final PeerMultiplexer owner;
   final String name;
-  final sessions = StreamController<StreamChannel<String>>();
+  final sessions = StreamController<StreamChannel<Uint8List>>();
   late _ProtocolSession current;
 
   _Protocol(this.owner, this.name) {
@@ -147,17 +151,17 @@ class _Protocol {
   }
 }
 
-class _ProtocolSession implements StreamSink<String> {
+class _ProtocolSession implements StreamSink<Uint8List> {
   final _Protocol protocol;
   final int generation;
   final _done = Completer<void>();
-  late final StreamController<String> incoming;
-  late final StreamChannel<String> channel;
+  late final StreamController<Uint8List> incoming;
+  late final StreamChannel<Uint8List> channel;
   bool closed = false;
   bool _adding = false;
 
   _ProtocolSession(this.protocol, this.generation) {
-    incoming = StreamController<String>(onCancel: close);
+    incoming = StreamController<Uint8List>(onCancel: close);
     channel = StreamChannel(incoming.stream, this);
   }
 
@@ -169,7 +173,7 @@ class _ProtocolSession implements StreamSink<String> {
     if (_adding) throw StateError('Already adding a stream');
   }
 
-  void _send(String data) => protocol.owner._send(
+  void _send(Uint8List data) => protocol.owner._send(
     MultiplexMessageData(
       protocol: protocol.name,
       generation: generation,
@@ -178,7 +182,7 @@ class _ProtocolSession implements StreamSink<String> {
   );
 
   @override
-  void add(String data) {
+  void add(Uint8List data) {
     _checkWritable();
     _send(data);
   }
@@ -191,11 +195,11 @@ class _ProtocolSession implements StreamSink<String> {
   }
 
   @override
-  Future<void> addStream(Stream<String> stream) async {
+  Future<void> addStream(Stream<Uint8List> stream) async {
     _checkWritable();
     _adding = true;
     final completed = Completer<void>();
-    StreamSubscription<String>? source;
+    StreamSubscription<Uint8List>? source;
     try {
       source = stream.listen(
         (data) {

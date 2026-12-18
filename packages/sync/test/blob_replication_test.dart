@@ -21,7 +21,7 @@ void main() {
       logger: const NoopLogger(),
     );
     final commandRun = commands.run();
-    final channel = StreamChannelController<BlobReplicationMessage>();
+    final channel = StreamChannelController<Uint8List>();
     final workers = [
       BlobReplicator(
         channel: channel.local,
@@ -84,9 +84,7 @@ void main() {
     await h.start();
     await h.append(const [BlobCreated(blobId: 'second')]);
     expect(h.requests, ['first']);
-    h.channel.foreign.sink.add(
-      const BlobReplicationMessageMissing(blobId: 'first'),
-    );
+    h.send(const BlobReplicationMessageMissing(blobId: 'first'));
     await flushMessages();
     expect(h.requests, ['first', 'second']);
     h.respond('second');
@@ -143,7 +141,9 @@ StoredCommand _command(
 );
 
 class _Session {
-  final channel = StreamChannelController<BlobReplicationMessage>();
+  static const _codec = BlobReplicationMessageCodec();
+
+  final channel = StreamChannelController<Uint8List>();
   final events = MemoryEventStore();
   final MemoryBlobStore blobs;
   final clock = TestClock();
@@ -161,8 +161,9 @@ class _Session {
       timerFactory: clock.schedule,
     );
     final sub = channel.foreign.stream.listen(
-      (message) =>
-          requests.add((message as BlobReplicationMessageRequest).blobId),
+      (data) => requests.add(
+        (_codec.decode(data) as BlobReplicationMessageRequest).blobId,
+      ),
     );
     final run = worker.run();
     addTearDown(() async {
@@ -177,7 +178,10 @@ class _Session {
     expect(await events.addStoredCommand(_command(++sequence, blobs)), isTrue);
   }
 
-  void respond(String id) => channel.foreign.sink.add(
+  void send(BlobReplicationMessage message) =>
+      channel.foreign.sink.add(_codec.encode(message));
+
+  void respond(String id) => send(
     BlobReplicationMessageData(blobId: id, bytes: Uint8List.fromList([1])),
   );
 }

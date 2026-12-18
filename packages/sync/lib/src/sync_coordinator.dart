@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -11,7 +10,6 @@ import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
-import 'replication/blob_replication/blob_replication_message_codec.dart';
 import 'replication/blob_replication/blob_replicator.dart';
 import 'replication/command_replication/command_replicator.dart';
 import 'sync_defaults.dart';
@@ -19,38 +17,6 @@ import 'sync_snapshot.dart';
 
 const _commandsProtocol = 'commands';
 const _peeringProtocol = 'peering';
-
-/// Adapts the multiplexer's text session to one UTF-8 byte event per message.
-/// TODO: this is temporary
-StreamChannel<Uint8List> commandReplicationBytes(
-  StreamChannel<String> channel,
-) => StreamChannel.withCloseGuarantee(
-  channel.stream.map(utf8.encode),
-  _CommandTextSink(channel.sink),
-);
-
-class _CommandTextSink implements StreamSink<Uint8List> {
-  final StreamSink<String> _sink;
-
-  _CommandTextSink(this._sink);
-
-  @override
-  void add(Uint8List data) => _sink.add(utf8.decode(data));
-
-  @override
-  void addError(Object error, [StackTrace? stackTrace]) =>
-      _sink.addError(error, stackTrace);
-
-  @override
-  Future<void> addStream(Stream<Uint8List> stream) =>
-      _sink.addStream(stream.map(utf8.decode));
-
-  @override
-  Future<void> close() => _sink.close();
-
-  @override
-  Future<void> get done => _sink.done;
-}
 
 /// Creates a transport for the current settings, or returns null to stay idle.
 typedef TransportFactory = Transport? Function();
@@ -320,7 +286,7 @@ class SyncCoordinator {
       }
       logger.debug('Peer session ${session.number} admitted');
       final multiplexer = session.multiplexer = PeerMultiplexer(
-        StreamChannel<String>(
+        StreamChannel<Uint8List>(
           session.incoming.stream,
           session.peer.channel.sink,
         ),
@@ -383,7 +349,7 @@ class SyncCoordinator {
   void _peeringSession(
     int generation,
     _PeerSession session,
-    StreamChannel<String> channel,
+    StreamChannel<Uint8List> channel,
   ) {
     bool current() =>
         _admitted(generation, session) &&
@@ -398,11 +364,7 @@ class SyncCoordinator {
       final worker = session.peeringReplication = PeeringReplicationSession(
         peering: peering,
         peer: session.key,
-        channel: channel.transform(
-          StreamChannelTransformer.fromCodec(
-            const PeeringReplicationMessageCodec(),
-          ),
-        ),
+        channel: channel,
       );
       unawaited(
         worker.run().then<void>(
@@ -433,7 +395,7 @@ class SyncCoordinator {
   void _commandSession(
     int generation,
     _PeerSession session,
-    StreamChannel<String> channel,
+    StreamChannel<Uint8List> channel,
   ) {
     if (!_admitted(generation, session) ||
         !identical(session.multiplexer!.channel(_commandsProtocol), channel)) {
@@ -469,14 +431,14 @@ class SyncCoordinator {
   void _startCommandReplication(
     int generation,
     _PeerSession session,
-    StreamChannel<String> channel,
+    StreamChannel<Uint8List> channel,
   ) {
     if (!_admitted(generation, session) ||
         !identical(session.multiplexer!.channel(_commandsProtocol), channel)) {
       return;
     }
     final replicator = session.commandReplicator = CommandReplicator(
-      channel: commandReplicationBytes(channel),
+      channel: channel,
       eventStore: eventStore,
       logger: logger,
     );
@@ -510,7 +472,7 @@ class SyncCoordinator {
   void _blobSession(
     int generation,
     _PeerSession session,
-    StreamChannel<String> channel,
+    StreamChannel<Uint8List> channel,
   ) {
     bool current() =>
         _admitted(generation, session) &&
@@ -524,11 +486,7 @@ class SyncCoordinator {
       if (!current()) return;
       session.blobRestartTimer = null;
       final worker = session.blobReplicator = BlobReplicator(
-        channel: channel.transform(
-          StreamChannelTransformer.fromCodec(
-            const BlobReplicationMessageCodec(),
-          ),
-        ),
+        channel: channel,
         eventStore: eventStore,
         blobStore: blobStore,
         timerFactory: timerFactory,
@@ -617,11 +575,11 @@ class _PeerSession {
   final PeerTransport peer;
   final int number;
   late final PublicKey key;
-  final incoming = StreamController<String>();
-  StreamSubscription<String>? messages;
-  StreamSubscription<StreamChannel<String>>? commandSessions;
-  StreamSubscription<StreamChannel<String>>? blobSessions;
-  StreamSubscription<StreamChannel<String>>? peeringSessions;
+  final incoming = StreamController<Uint8List>();
+  StreamSubscription<Uint8List>? messages;
+  StreamSubscription<StreamChannel<Uint8List>>? commandSessions;
+  StreamSubscription<StreamChannel<Uint8List>>? blobSessions;
+  StreamSubscription<StreamChannel<Uint8List>>? peeringSessions;
   PeeringReplicationSession? peeringReplication;
   Timer? peeringRestartTimer;
   BlobReplicator? blobReplicator;

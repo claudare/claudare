@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 /// A payload or reset for one protocol session on a peer connection.
 sealed class MultiplexMessage {
   /// Wire protocol name. Blank names are rejected with [ArgumentError].
@@ -19,7 +22,7 @@ sealed class MultiplexMessage {
       'protocol': protocol,
       'type': 'data',
       'generation': generation,
-      'data': data,
+      'data': base64Encode(data),
     },
     MultiplexMessageReset() => {
       'protocol': protocol,
@@ -51,16 +54,16 @@ sealed class MultiplexMessage {
       'data' when value['data'] is String => MultiplexMessageData(
         protocol: protocol,
         generation: generation,
-        data: value['data'] as String,
+        data: base64Decode(value['data'] as String),
       ),
       _ => throw const FormatException('Invalid multiplex message fields'),
     };
   }
 }
 
-/// Carries an unchanged string payload for one protocol session.
+/// Carries bytes for one protocol session.
 class MultiplexMessageData extends MultiplexMessage {
-  final String data;
+  final Uint8List data;
 
   MultiplexMessageData({
     required super.protocol,

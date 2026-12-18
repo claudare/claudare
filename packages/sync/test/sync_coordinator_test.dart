@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -6,7 +7,6 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:peering/peering.dart';
 import 'package:stream_channel/stream_channel.dart';
-import 'package:sync/src/sync_coordinator.dart' show commandReplicationBytes;
 import 'package:sync/sync.dart';
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
@@ -379,7 +379,7 @@ void main() {
       final h = await _Harness.create();
       final peer = h.discover();
       await flushMessages();
-      peer.multiplexer.channel('peering').sink.add('invalid');
+      peer.multiplexer.channel('peering').sink.add(utf8.encode('invalid'));
       await flushMessages();
       expect(
         h.coordinator.snapshot.lastFailure,
@@ -553,7 +553,10 @@ void main() {
       final h = await _Harness.create();
       final peer = h.discover();
       await flushMessages();
-      peer.multiplexer.channel('commands').sink.add('private data');
+      peer.multiplexer
+          .channel('commands')
+          .sink
+          .add(utf8.encode('private data'));
       await flushMessages();
       expect(peer.closed, isFalse);
       expect(h.transports.single.closes, 0);
@@ -597,7 +600,10 @@ void main() {
     final h = await _Harness.create();
     final peer = h.discover();
     await flushMessages();
-    peer.multiplexer.channel('commands').sink.add('malformed command');
+    peer.multiplexer
+        .channel('commands')
+        .sink
+        .add(utf8.encode('malformed command'));
     await flushMessages();
     expect(h.clock.activeTimers, 1);
     await peer.multiplexer.close();
@@ -679,7 +685,7 @@ void main() {
     );
     final peer = h.discover();
     await flushMessages();
-    StreamChannel<String> channel() => peer.multiplexer.channel('commands');
+    StreamChannel<Uint8List> channel() => peer.multiplexer.channel('commands');
     await channel().sink.close();
     await flushMessages();
     final stale = h.callbacks.last;
@@ -711,7 +717,10 @@ void main() {
       );
       final peer = h.discover();
       await flushMessages();
-      peer.multiplexer.channel('commands').sink.add('private data');
+      peer.multiplexer
+          .channel('commands')
+          .sink
+          .add(utf8.encode('private data'));
       await flushMessages();
       expect(h.clock.activeTimers, 1);
       final callbacks = h.callbacks.skip(1).toList();
@@ -821,14 +830,14 @@ void main() {
     final h = await _Harness.create();
     final cancelled = Completer<void>();
     var cancellationStarted = false;
-    final incoming = StreamController<String>(
+    final incoming = StreamController<Uint8List>(
       onCancel: () {
         cancellationStarted = true;
         return cancelled.future;
       },
     );
     // An unlistened outgoing stream keeps sink.close() pending.
-    final outgoing = StreamController<String>();
+    final outgoing = StreamController<Uint8List>();
     h.transports.single.discovery.add(
       PeerTransport(
         actor: h.identities.activePeers.first.publicKey.toString(),
@@ -999,11 +1008,10 @@ class _Peer {
   final peeringMessages = <PeeringReplicationMessageState>[];
   final blobMessages = <BlobReplicationMessage>[];
   int blobSessions = 0;
-  final channel = StreamChannelController<String>();
+  final channel = StreamChannelController<Uint8List>();
   final messages = <CommandReplicationMessage>[];
   bool closed = false;
   late final PeerMultiplexer multiplexer;
-  late StreamChannel<Uint8List> _commands;
 
   _Peer() {
     multiplexer = PeerMultiplexer(channel.foreign);
@@ -1026,8 +1034,7 @@ class _Peer {
     unawaited(channel.foreign.sink.done.then((_) => closed = true));
     multiplexer.sessions('commands').listen((session) {
       if (!identical(multiplexer.channel('commands'), session)) return;
-      _commands = commandReplicationBytes(session);
-      _commands.stream.listen(
+      session.stream.listen(
         (value) => messages.add(_commandCodec.decode(value)),
       );
     });
@@ -1035,7 +1042,7 @@ class _Peer {
   }
 
   void send(CommandReplicationMessage message) =>
-      _commands.sink.add(_commandCodec.encode(message));
+      multiplexer.channel('commands').sink.add(_commandCodec.encode(message));
 
   void sendBlob(BlobReplicationMessage message) => multiplexer
       .channel('blobs')

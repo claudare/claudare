@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 /// A JSON message for peer discovery and sessions.
 sealed class TransportMessage {
   const TransportMessage();
@@ -15,7 +18,7 @@ sealed class TransportMessage {
     TransportMessageData(:final sessionId, :final data) => {
       'type': 'data',
       'sessionId': sessionId,
-      'data': data,
+      'data': base64Encode(data),
     },
     TransportMessageKeepalive(:final sessionId) => {
       'type': 'keepalive',
@@ -43,7 +46,7 @@ sealed class TransportMessage {
         'handshakeAck' => TransportMessageHandshakeAck(sessionId),
         'data' => TransportMessageData(
           sessionId: sessionId,
-          data: json['data'] as String,
+          data: base64Decode(json['data'] as String),
         ),
         'keepalive' => TransportMessageKeepalive(sessionId),
         'close' => TransportMessageClose(sessionId),
@@ -79,10 +82,10 @@ class TransportMessageHandshakeAck extends TransportMessage {
   const TransportMessageHandshakeAck(this.sessionId);
 }
 
-/// Carries an unchanged String payload for one session.
+/// Carries bytes for one session.
 class TransportMessageData extends TransportMessage {
   final String sessionId;
-  final String data;
+  final Uint8List data;
 
   const TransportMessageData({required this.sessionId, required this.data});
 }

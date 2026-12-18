@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -399,7 +398,7 @@ void main() {
     final subscribed = Completer<void>();
     final messages = <CommandReplicationMessage>[];
     final subscription = commands.stream.listen((message) {
-      final decoded = codec.decode(utf8.encode(message));
+      final decoded = codec.decode(message);
       messages.add(decoded);
       if (decoded is CommandReplicationMessageDependency) subscribed.complete();
     });
@@ -415,9 +414,7 @@ void main() {
       CommandId(sourceSystem.identity.publicKey.toString(), 1),
     );
     sqlite.holdNextTransaction = true;
-    commands.sink.add(
-      utf8.decode(codec.encode(CommandReplicationMessageCommand(command!))),
-    );
+    commands.sink.add(codec.encode(CommandReplicationMessageCommand(command!)));
     await sqlite.transactionHeld.future.timeout(const Duration(seconds: 5));
     await bootstrap.close();
     await support.delete();

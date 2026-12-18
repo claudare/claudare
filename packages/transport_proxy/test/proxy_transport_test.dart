@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:stream_channel/stream_channel.dart';
@@ -63,8 +64,8 @@ void main() {
     await connect();
     final left = PeerMultiplexer(a.peers.single.channel);
     final right = PeerMultiplexer(b.peers.single.channel);
-    final commands = <String>[];
-    final blobs = <String>[];
+    final commands = <Uint8List>[];
+    final blobs = <Uint8List>[];
     final commandsDone = Completer<void>();
     final blobsDone = Completer<void>();
     right
@@ -72,11 +73,13 @@ void main() {
         .stream
         .listen(commands.add, onDone: commandsDone.complete);
     right.channel('blobs').stream.listen(blobs.add, onDone: blobsDone.complete);
-    left.channel('commands').sink.add('command');
-    left.channel('blobs').sink.add('blob');
+    left.channel('commands').sink.add(Uint8List(0));
+    left.channel('blobs').sink.add(Uint8List.fromList([0, 128, 255]));
     await flushMessages();
-    expect(commands, ['command']);
-    expect(blobs, ['blob']);
+    expect(commands, [[]]);
+    expect(blobs, [
+      [0, 128, 255],
+    ]);
     final frames = proxy.sent
         .map((sent) => sent.message)
         .whereType<TransportMessageData>();
@@ -142,16 +145,20 @@ void main() {
   );
 
   test(
-    'buffers immediate data and preserves String order for a late listener',
+    'buffers immediate data and preserves order for a late listener',
     () async {
-      final payloads = ['{"nested":"café 🌍"}', '', 'line\nline'];
+      final payloads = [
+        Uint8List.fromList([0, 255]),
+        Uint8List(0),
+        Uint8List.fromList([128]),
+      ];
       b.onPeer = (peer) {
         for (final payload in payloads) {
           peer.channel.sink.add(payload);
         }
       };
       await connect();
-      final received = <String>[];
+      final received = <Uint8List>[];
       a.peers.single.channel.stream.listen(received.add);
       await flushMessages();
       expect(received, payloads);
@@ -169,17 +176,30 @@ void main() {
     final received = <String, List<String>>{};
     for (final peer in a.peers) {
       final messages = received[peer.actor] = [];
-      peer.channel.stream.listen(messages.add);
+      peer.channel.stream.map(utf8.decode).listen(messages.add);
     }
-    b.peers.firstWhere((peer) => peer.actor == 'a').channel.sink.add('from b');
-    c.peers.firstWhere((peer) => peer.actor == 'a').channel.sink.add('from c');
+    b.peers
+        .firstWhere((peer) => peer.actor == 'a')
+        .channel
+        .sink
+        .add(utf8.encode('from b'));
+    c.peers
+        .firstWhere((peer) => peer.actor == 'a')
+        .channel
+        .sink
+        .add(utf8.encode('from c'));
     final reverse = <String>[];
     c.peers
         .firstWhere((peer) => peer.actor == 'a')
         .channel
         .stream
+        .map(utf8.decode)
         .listen(reverse.add);
-    a.peers.firstWhere((peer) => peer.actor == 'c').channel.sink.add('to c');
+    a.peers
+        .firstWhere((peer) => peer.actor == 'c')
+        .channel
+        .sink
+        .add(utf8.encode('to c'));
     await flushMessages();
     expect(received, {
       'b': ['from b'],
@@ -208,7 +228,7 @@ void main() {
         'a',
         'b',
         activity == 'data'
-            ? TransportMessageData(sessionId: id, data: 'active')
+            ? TransportMessageData(sessionId: id, data: Uint8List(0))
             : TransportMessageKeepalive(id),
       );
       await flushMessages();
@@ -271,16 +291,16 @@ void main() {
     await a.peers.single.channel.sink.close();
     await clock.elapse(ProxyTransportDefaults.discoveryInterval);
     final received = <String>[];
-    b.peers.last.channel.stream.listen(received.add);
+    b.peers.last.channel.stream.map(utf8.decode).listen(received.add);
     for (final message in <TransportMessage>[
       TransportMessageHandshakeAck(oldId),
-      TransportMessageData(sessionId: oldId, data: 'stale'),
+      TransportMessageData(sessionId: oldId, data: utf8.encode('stale')),
       TransportMessageKeepalive(oldId),
       TransportMessageClose(oldId),
     ]) {
       proxy.inject('b', 'a', message);
     }
-    a.peers.last.channel.sink.add('current');
+    a.peers.last.channel.sink.add(utf8.encode('current'));
     await flushMessages();
     expect(received, ['current']);
     expect(b.peers, hasLength(2));
@@ -292,6 +312,10 @@ void main() {
     var closed = false;
     unawaited(a.peers.single.channel.sink.done.then((_) => closed = true));
     await clock.elapse(beforeTimeout);
+    final handshake = proxy.sent
+        .map((sent) => sent.message)
+        .whereType<TransportMessageHandshake>()
+        .single;
     for (final bad in [
       42,
       '{bad',
@@ -299,6 +323,15 @@ void main() {
         'actor': 'b',
         'type': 'direct',
         'data': '{"type":"data","sessionId":7}',
+      }),
+      jsonEncode({
+        'actor': 'b',
+        'type': 'direct',
+        'data': jsonEncode({
+          'type': 'data',
+          'sessionId': handshake.sessionId,
+          'data': '!',
+        }),
       }),
     ]) {
       proxy.injectRaw('a', bad);
@@ -397,13 +430,15 @@ void main() {
 
   test('closing a peer cancels an in-progress outgoing stream', () async {
     await connect();
-    final source = StreamController<String>();
-    final received = <String>[];
+    final source = StreamController<Uint8List>();
+    final received = <Uint8List>[];
     b.peers.single.channel.stream.listen(received.add);
     final adding = a.peers.single.channel.sink.addStream(source.stream);
-    source.add('first');
+    source.add(Uint8List.fromList([255]));
     await flushMessages();
-    expect(received, ['first']);
+    expect(received, [
+      [255],
+    ]);
     await a.peers.single.channel.sink.close();
     await adding;
     expect(source.hasListener, isFalse);

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:sync/sync.dart';
@@ -23,18 +24,7 @@ void main() {
     });
   }
 
-  test('stream conversion preserves messages and order', () async {
-    final decoded = await Stream.fromIterable(messages)
-        .transform(codec.encoder)
-        .transform(codec.decoder)
-        .toList();
-    expect(
-      decoded.map((message) => message.toJson()),
-      messages.map((message) => message.toJson()),
-    );
-  });
-
   test('malformed JSON throws FormatException', () {
-    expect(() => codec.decode('{'), throwsFormatException);
+    expect(() => codec.decode(utf8.encode('{')), throwsFormatException);
   });
 }

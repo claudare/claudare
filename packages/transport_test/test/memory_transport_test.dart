@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
@@ -20,12 +21,15 @@ void main() {
 
     expect(firstPeers.map((peer) => peer.actor), ['second']);
     expect(secondPeers.map((peer) => peer.actor), ['first']);
-    final received = <String>[];
+    final received = <Uint8List>[];
     secondPeers.single.channel.stream.listen(received.add);
-    firstPeers.single.channel.sink.add('one');
-    firstPeers.single.channel.sink.add('two');
+    firstPeers.single.channel.sink.add(Uint8List.fromList([1]));
+    firstPeers.single.channel.sink.add(Uint8List.fromList([255]));
     await _flush();
-    expect(received, ['one', 'two']);
+    expect(received, [
+      [1],
+      [255],
+    ]);
   });
 
   test('a new transport discovers every active peer once', () async {

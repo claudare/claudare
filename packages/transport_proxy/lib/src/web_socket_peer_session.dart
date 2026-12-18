@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:stream_channel/stream_channel.dart';
 
@@ -11,23 +12,23 @@ class WebSocketPeerSession {
   Timer? expiryTimer;
   bool established = false;
   bool closed = false;
-  late final StreamController<String> _incoming;
+  late final StreamController<Uint8List> _incoming;
   late final _PeerSink _sink;
-  late final StreamChannel<String> channel;
+  late final StreamChannel<Uint8List> channel;
 
   WebSocketPeerSession({
     required this.actor,
     required this.id,
     required this.lastReceived,
-    required void Function(String) send,
+    required void Function(Uint8List) send,
     required void Function() onClose,
   }) {
-    _incoming = StreamController<String>(onCancel: onClose);
+    _incoming = StreamController<Uint8List>(onCancel: onClose);
     _sink = _PeerSink(send, onClose);
     channel = StreamChannel.withCloseGuarantee(_incoming.stream, _sink);
   }
 
-  void receive(String data) {
+  void receive(Uint8List data) {
     if (!closed) _incoming.add(data);
   }
 
@@ -41,12 +42,12 @@ class WebSocketPeerSession {
   }
 }
 
-class _PeerSink implements StreamSink<String> {
-  final void Function(String) _send;
+class _PeerSink implements StreamSink<Uint8List> {
+  final void Function(Uint8List) _send;
   final void Function() _onClose;
   final _done = Completer<void>();
   bool _closed = false;
-  StreamSubscription<String>? _source;
+  StreamSubscription<Uint8List>? _source;
   Completer<void>? _adding;
 
   _PeerSink(this._send, this._onClose);
@@ -55,7 +56,7 @@ class _PeerSink implements StreamSink<String> {
   Future<void> get done => _done.future;
 
   @override
-  void add(String data) {
+  void add(Uint8List data) {
     if (_done.isCompleted) throw StateError('Peer session is closed');
     if (_adding != null) throw StateError('Already adding a stream');
     _send(data);
@@ -70,7 +71,7 @@ class _PeerSink implements StreamSink<String> {
   }
 
   @override
-  Future<void> addStream(Stream<String> stream) {
+  Future<void> addStream(Stream<Uint8List> stream) {
     if (_done.isCompleted) throw StateError('Peer session is closed');
     if (_adding != null) throw StateError('Already adding a stream');
     final adding = _adding = Completer<void>();

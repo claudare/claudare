@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
-import 'package:sync/src/sync_coordinator.dart' show commandReplicationBytes;
 import 'package:sync/sync.dart';
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
@@ -35,7 +34,7 @@ void main() {
         multiplexer.sessions('commands').listen((channel) {
           if (!identical(channel, multiplexer.channel('commands'))) return;
           final replicator = CommandReplicator(
-            channel: commandReplicationBytes(channel),
+            channel: channel,
             eventStore: store,
             logger: const NoopLogger(),
           );

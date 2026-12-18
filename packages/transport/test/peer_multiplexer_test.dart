@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
@@ -7,16 +8,19 @@ import 'package:transport/transport.dart';
 
 Future<void> flush() => Future<void>.delayed(Duration.zero);
 
-String frame(String protocol, String data, {int generation = 0}) => jsonEncode({
-  'protocol': protocol,
-  'type': 'data',
-  'generation': generation,
-  'data': data,
-});
+Uint8List frame(String protocol, String data, {int generation = 0}) =>
+    utf8.encode(
+      jsonEncode({
+        'protocol': protocol,
+        'type': 'data',
+        'generation': generation,
+        'data': base64Encode(utf8.encode(data)),
+      }),
+    );
 
 void main() {
   test('custom protocols reset independently over one connection', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final left = PeerMultiplexer(wire.local);
     final right = PeerMultiplexer(wire.foreign);
     const names = ['chat', 'presence', 'files'];
@@ -31,10 +35,11 @@ void main() {
       expect(right.channel(name), same(channels[name]));
     }
     final received = {
-      for (final name in names) name: right.channel(name).stream.toList(),
+      for (final name in names)
+        name: right.channel(name).stream.map(utf8.decode).toList(),
     };
     for (final name in names) {
-      left.channel(name).sink.add(name);
+      left.channel(name).sink.add(utf8.encode(name));
     }
     await flush();
     await left.close();
@@ -48,7 +53,7 @@ void main() {
     test(
       'registration is reused with sessions first: $sessionsFirst',
       () async {
-        final wire = StreamChannelController<String>();
+        final wire = StreamChannelController<Uint8List>();
         final mux = PeerMultiplexer(wire.local);
         wire.foreign.stream.listen(null);
         if (sessionsFirst) mux.sessions('custom');
@@ -67,7 +72,7 @@ void main() {
 
   for (final name in ['', ' \t\n']) {
     test('blank name ${jsonEncode(name)} is rejected', () async {
-      final wire = StreamChannelController<String>();
+      final wire = StreamChannelController<Uint8List>();
       final mux = PeerMultiplexer(wire.local);
       wire.foreign.stream.listen(null);
       expect(() => mux.channel(name), throwsArgumentError);
@@ -77,7 +82,7 @@ void main() {
   }
 
   test('new registrations after closure are rejected', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final mux = PeerMultiplexer(wire.local);
     wire.foreign.stream.listen(null);
     await mux.close();
@@ -88,16 +93,18 @@ void main() {
   test(
     'unregistered data and resets are discarded before registration',
     () async {
-      final wire = StreamChannelController<String>();
+      final wire = StreamChannelController<Uint8List>();
       final mux = PeerMultiplexer(wire.local);
       wire.foreign.stream.listen(null);
       wire.foreign.sink.add(frame('custom', 'discarded'));
       wire.foreign.sink.add(
-        jsonEncode({'protocol': 'custom', 'type': 'reset', 'generation': 5}),
+        utf8.encode(
+          jsonEncode({'protocol': 'custom', 'type': 'reset', 'generation': 5}),
+        ),
       );
       await flush();
       final channel = mux.channel('custom');
-      final received = channel.stream.toList();
+      final received = channel.stream.map(utf8.decode).toList();
       wire.foreign.sink.add(frame('custom', 'delivered'));
       await flush();
       await mux.close();
@@ -109,10 +116,10 @@ void main() {
   test(
     'interleaved payloads retain exact content and order both ways',
     () async {
-      final wire = StreamChannelController<String>();
+      final wire = StreamChannelController<Uint8List>();
       final first = PeerMultiplexer(wire.local);
       final second = PeerMultiplexer(wire.foreign);
-      final received = [<String>[], <String>[], <String>[], <String>[]];
+      final received = List.generate(4, (_) => <Uint8List>[]);
       final channels = [
         first.channel('commands'),
         first.channel('blobs'),
@@ -122,7 +129,11 @@ void main() {
       for (var i = 0; i < channels.length; i++) {
         channels[i].stream.listen(received[i].add);
       }
-      const payloads = ['', '"quoted"\n雪', '{"data":"unchanged"}'];
+      final payloads = [
+        Uint8List(0),
+        Uint8List.fromList([0, 128, 255]),
+        utf8.encode('雪'),
+      ];
       for (final payload in payloads) {
         first.channel('commands').sink.add(payload);
         second.channel('blobs').sink.add(payload);
@@ -139,7 +150,7 @@ void main() {
   );
 
   test('buffers each channel until its delayed subscription', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final mux = PeerMultiplexer(wire.local);
     wire.foreign.stream.listen(null);
     for (final protocol in ['commands', 'blobs']) {
@@ -150,19 +161,33 @@ void main() {
     }
     await flush();
     await mux.close();
-    expect(await mux.channel('commands').stream.toList(), ['first', 'second']);
-    expect(await mux.channel('blobs').stream.toList(), ['first', 'second']);
+    expect(await mux.channel('commands').stream.map(utf8.decode).toList(), [
+      'first',
+      'second',
+    ]);
+    expect(await mux.channel('blobs').stream.map(utf8.decode).toList(), [
+      'first',
+      'second',
+    ]);
   });
 
   for (final pausedProtocol in ['commands', 'blobs']) {
     test('pausing $pausedProtocol does not pause the other channel', () async {
-      final wire = StreamChannelController<String>();
+      final wire = StreamChannelController<Uint8List>();
       final mux = PeerMultiplexer(wire.local);
       wire.foreign.stream.listen(null);
       final commands = <String>[];
       final blobs = <String>[];
-      final commandSub = mux.channel('commands').stream.listen(commands.add);
-      final blobSub = mux.channel('blobs').stream.listen(blobs.add);
+      final commandSub = mux
+          .channel('commands')
+          .stream
+          .map(utf8.decode)
+          .listen(commands.add);
+      final blobSub = mux
+          .channel('blobs')
+          .stream
+          .map(utf8.decode)
+          .listen(blobs.add);
       final paused = pausedProtocol == 'commands' ? commandSub : blobSub;
       paused.pause();
       for (final protocol in ['commands', 'blobs']) {
@@ -183,7 +208,7 @@ void main() {
     test(
       'closing $protocol replaces only that protocol on both peers',
       () async {
-        final wire = StreamChannelController<String>();
+        final wire = StreamChannelController<Uint8List>();
         final left = PeerMultiplexer(wire.local);
         final right = PeerMultiplexer(wire.foreign);
         final old = protocol == 'commands'
@@ -199,7 +224,7 @@ void main() {
             ? right.channel('blobs')
             : right.channel('commands');
         final received = <String>[];
-        remoteOther.stream.listen(received.add);
+        remoteOther.stream.map(utf8.decode).listen(received.add);
         await old.sink.close();
         await flush();
         await remoteOld.sink.done;
@@ -217,14 +242,14 @@ void main() {
               : left.channel('commands'),
           same(other),
         );
-        other.sink.add('uninterrupted');
+        other.sink.add(utf8.encode('uninterrupted'));
         final restarted = <String>[];
-        remoteReplacement.stream.listen(restarted.add);
-        replacement.sink.add('restarted');
+        remoteReplacement.stream.map(utf8.decode).listen(restarted.add);
+        replacement.sink.add(utf8.encode('restarted'));
         await flush();
         expect(received, ['uninterrupted']);
         expect(restarted, ['restarted']);
-        expect(() => old.sink.add('late'), throwsStateError);
+        expect(() => old.sink.add(utf8.encode('late')), throwsStateError);
         await old.sink.close();
         expect(
           protocol == 'commands'
@@ -239,11 +264,11 @@ void main() {
   }
 
   test('simultaneous resets converge on one replacement session', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final left = PeerMultiplexer(wire.local);
     final right = PeerMultiplexer(wire.foreign);
-    final leftSessions = <StreamChannel<String>>[];
-    final rightSessions = <StreamChannel<String>>[];
+    final leftSessions = <StreamChannel<Uint8List>>[];
+    final rightSessions = <StreamChannel<Uint8List>>[];
     left.sessions('commands').listen(leftSessions.add);
     right.sessions('commands').listen(rightSessions.add);
     final leftClosing = left.channel('commands').sink.close();
@@ -253,8 +278,8 @@ void main() {
     expect(leftSessions, hasLength(2));
     expect(rightSessions, hasLength(2));
     final received = <String>[];
-    right.channel('commands').stream.listen(received.add);
-    left.channel('commands').sink.add('new session');
+    right.channel('commands').stream.map(utf8.decode).listen(received.add);
+    left.channel('commands').sink.add(utf8.encode('new session'));
     await flush();
     expect(received, ['new session']);
     await left.close();
@@ -264,19 +289,31 @@ void main() {
   test(
     'stale payloads and reset markers cannot affect a replacement',
     () async {
-      final wire = StreamChannelController<String>();
+      final wire = StreamChannelController<Uint8List>();
       final mux = PeerMultiplexer(wire.local);
       wire.foreign.stream.listen(null);
       await mux.channel('commands').sink.close();
       final replacement = mux.channel('commands');
       final received = <String>[];
-      replacement.stream.listen(received.add);
+      replacement.stream.map(utf8.decode).listen(received.add);
       wire.foreign.sink.add(frame('commands', 'stale'));
       wire.foreign.sink.add(
-        jsonEncode({'protocol': 'commands', 'type': 'reset', 'generation': 0}),
+        utf8.encode(
+          jsonEncode({
+            'protocol': 'commands',
+            'type': 'reset',
+            'generation': 0,
+          }),
+        ),
       );
       wire.foreign.sink.add(
-        jsonEncode({'protocol': 'commands', 'type': 'reset', 'generation': 1}),
+        utf8.encode(
+          jsonEncode({
+            'protocol': 'commands',
+            'type': 'reset',
+            'generation': 1,
+          }),
+        ),
       );
       wire.foreign.sink.add(frame('commands', 'current', generation: 1));
       await flush();
@@ -288,7 +325,7 @@ void main() {
 
   for (final protocol in ['commands', 'blobs']) {
     test('a $protocol sink error leaves the other protocol running', () async {
-      final wire = StreamChannelController<String>();
+      final wire = StreamChannelController<Uint8List>();
       final left = PeerMultiplexer(wire.local);
       final right = PeerMultiplexer(wire.foreign);
       final failed = protocol == 'commands'
@@ -306,9 +343,9 @@ void main() {
         emitsInOrder([emitsError(same(failure)), emitsDone]),
       );
       final received = <String>[];
-      remoteOther.stream.listen(received.add);
+      remoteOther.stream.map(utf8.decode).listen(received.add);
       failed.sink.addError(failure);
-      other.sink.add('still running');
+      other.sink.add(utf8.encode('still running'));
       await errors;
       await flush();
       expect(received, ['still running']);
@@ -324,23 +361,26 @@ void main() {
   }
 
   test('replacement sessions buffer until their consumer starts', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final left = PeerMultiplexer(wire.local);
     final right = PeerMultiplexer(wire.foreign);
     right.sessions('commands');
     await left.channel('commands').sink.close();
-    left.channel('commands').sink.add('first');
-    left.channel('commands').sink.add('second');
+    left.channel('commands').sink.add(utf8.encode('first'));
+    left.channel('commands').sink.add(utf8.encode('second'));
     await flush();
     await left.close();
     final sessions = await right.sessions('commands').toList();
     expect(sessions, hasLength(2));
-    expect(await sessions.last.stream.toList(), ['first', 'second']);
+    expect(await sessions.last.stream.map(utf8.decode).toList(), [
+      'first',
+      'second',
+    ]);
     await right.close();
   });
 
   test('cleanup completes with an unused blob channel', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final mux = PeerMultiplexer(wire.local);
     mux.channel('blobs');
     wire.foreign.stream.listen(null);
@@ -351,11 +391,14 @@ void main() {
         .close()
         .timeout(const Duration(seconds: 1));
     await mux.close();
-    expect(await mux.channel('blobs').stream.toList(), isEmpty);
+    expect(
+      await mux.channel('blobs').stream.map(utf8.decode).toList(),
+      isEmpty,
+    );
   });
 
   test('cancelling a consumer restarts only its protocol', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final mux = PeerMultiplexer(wire.local);
     wire.foreign.stream.listen(null);
     final commands = mux.channel('commands');
@@ -369,22 +412,24 @@ void main() {
   test(
     'addStream routes payloads while the other sink remains writable',
     () async {
-      final wire = StreamChannelController<String>();
+      final wire = StreamChannelController<Uint8List>();
       final mux = PeerMultiplexer(wire.local);
-      final frames = <String>[];
-      wire.foreign.stream.listen(frames.add);
-      final source = StreamController<String>();
+      final frames = <Object?>[];
+      wire.foreign.stream.listen(
+        (bytes) => frames.add(jsonDecode(utf8.decode(bytes))),
+      );
+      final source = StreamController<Uint8List>();
       final adding = mux.channel('commands').sink.addStream(source.stream);
-      source.add('command');
-      mux.channel('blobs').sink.add('blob');
+      source.add(utf8.encode('command'));
+      mux.channel('blobs').sink.add(utf8.encode('blob'));
       await source.close();
       await adding;
       await flush();
       expect(
-        frames.map(jsonDecode),
+        frames,
         unorderedEquals([
-          jsonDecode(frame('commands', 'command')),
-          jsonDecode(frame('blobs', 'blob')),
+          jsonDecode(utf8.decode(frame('commands', 'command'))),
+          jsonDecode(utf8.decode(frame('blobs', 'blob'))),
         ]),
       );
       await mux.close();
@@ -392,11 +437,13 @@ void main() {
   );
 
   test('shared shutdown cancels an ongoing addStream', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final mux = PeerMultiplexer(wire.local);
     wire.foreign.stream.listen(null);
     var cancelled = false;
-    final source = StreamController<String>(onCancel: () => cancelled = true);
+    final source = StreamController<Uint8List>(
+      onCancel: () => cancelled = true,
+    );
     final adding = mux.channel('commands').sink.addStream(source.stream);
     await mux.close();
     await adding;
@@ -405,11 +452,11 @@ void main() {
   });
 
   test('transport closure ends both channels', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final mux = PeerMultiplexer(wire.local);
     wire.foreign.stream.listen(null);
-    final commands = mux.channel('commands').stream.toList();
-    final blobs = mux.channel('blobs').stream.toList();
+    final commands = mux.channel('commands').stream.map(utf8.decode).toList();
+    final blobs = mux.channel('blobs').stream.map(utf8.decode).toList();
     await wire.foreign.sink.close();
     expect(await commands, isEmpty);
     expect(await blobs, isEmpty);
@@ -417,7 +464,7 @@ void main() {
   });
 
   test('transport errors fail both channels and close the peer', () async {
-    final wire = StreamChannelController<String>();
+    final wire = StreamChannelController<Uint8List>();
     final mux = PeerMultiplexer(wire.local);
     final remoteDone = wire.foreign.stream.drain<void>();
     final error = Exception('transport failed');
@@ -439,17 +486,18 @@ void main() {
     '{}',
     '{"protocol":"other","data":"x"}',
     '{"protocol":"commands","type":"data","generation":0,"data":1}',
+    '{"protocol":"commands","type":"data","generation":0,"data":"!"}',
     '{"protocol":"commands","type":"reset","generation":-1}',
   ]) {
     test('malformed envelope $message is discarded', () async {
-      final wire = StreamChannelController<String>();
+      final wire = StreamChannelController<Uint8List>();
       final mux = PeerMultiplexer(wire.local);
       wire.foreign.stream.listen(null);
       final commands = mux.channel('commands');
       final blobs = mux.channel('blobs');
       final received = <String>[];
-      commands.stream.listen(received.add);
-      wire.foreign.sink.add(message);
+      commands.stream.map(utf8.decode).listen(received.add);
+      wire.foreign.sink.add(utf8.encode(message));
       wire.foreign.sink.add(frame('commands', 'valid'));
       await flush();
       expect(mux.channel('commands'), same(commands));

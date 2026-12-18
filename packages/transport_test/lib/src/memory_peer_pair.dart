@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:stream_channel/stream_channel.dart';
 import 'package:transport/transport.dart';
 
@@ -6,7 +8,7 @@ import 'package:transport/transport.dart';
   required String firstActor,
   required String secondActor,
 }) {
-  final channel = StreamChannelController<String>();
+  final channel = StreamChannelController<Uint8List>();
   return (
     first: PeerTransport(actor: secondActor, channel: channel.local),
     second: PeerTransport(actor: firstActor, channel: channel.foreign),

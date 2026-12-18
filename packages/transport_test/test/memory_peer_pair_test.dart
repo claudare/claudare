@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:transport_test/transport_test.dart';
@@ -9,20 +10,25 @@ void main() {
       firstActor: 'first',
       secondActor: 'second',
     );
-    final firstMessages = <String>[];
-    final secondMessages = <String>[];
+    final firstMessages = <Uint8List>[];
+    final secondMessages = <Uint8List>[];
     pair.first.channel.stream.listen(firstMessages.add);
     pair.second.channel.stream.listen(secondMessages.add);
 
-    pair.first.channel.sink.add('one');
-    pair.first.channel.sink.add('two');
-    pair.second.channel.sink.add('three');
+    pair.first.channel.sink.add(Uint8List(0));
+    pair.first.channel.sink.add(Uint8List.fromList([1]));
+    pair.second.channel.sink.add(Uint8List.fromList([255]));
     await _flush();
 
     expect(pair.first.actor, 'second');
     expect(pair.second.actor, 'first');
-    expect(firstMessages, ['three']);
-    expect(secondMessages, ['one', 'two']);
+    expect(firstMessages, [
+      [255],
+    ]);
+    expect(secondMessages, [
+      [],
+      [1],
+    ]);
   });
 
   test('closing one endpoint closes both directions', () async {

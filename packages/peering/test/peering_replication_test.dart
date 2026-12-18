@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:peering/peering.dart';
@@ -22,21 +24,23 @@ void main() {
 
   test('the codec rejects invalid snapshot bytes', () {
     expect(
-      () => codec.decode('{"type":"state","state":"!"}'),
+      () => codec.decode(utf8.encode('{"type":"state","state":"!"}')),
       throwsFormatException,
     );
   });
 
   test(
-    'a typed session publishes the initial state and merges remote changes',
+    'a session publishes the initial state and merges remote changes',
     () async {
       final peering = await Peering.create(MemoryPeeringStore(), local);
       final other = await Peering.create(MemoryPeeringStore(), remote);
       await peering.mergeReplicationData(other.getReplicationData());
       await other.changeName('Tablet');
-      final wire = StreamChannelController<PeeringReplicationMessage>();
+      final wire = StreamChannelController<Uint8List>();
       final initial = Completer<PeeringReplicationMessage>();
-      final messages = wire.foreign.stream.listen(initial.complete);
+      final messages = wire.foreign.stream.listen(
+        (bytes) => initial.complete(codec.decode(bytes)),
+      );
       addTearDown(messages.cancel);
       final session = PeeringReplicationSession(
         peering: peering,
@@ -48,7 +52,9 @@ void main() {
       expect(await initial.future, isA<PeeringReplicationMessageState>());
       final committed = peering.changes.first;
       wire.foreign.sink.add(
-        PeeringReplicationMessageState(other.getReplicationData()),
+        codec.encode(
+          PeeringReplicationMessageState(other.getReplicationData()),
+        ),
       );
       expect(await committed, remote);
       expect(peering.activePeers.single.name, 'Tablet');

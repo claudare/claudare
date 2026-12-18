@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:stream_channel/stream_channel.dart';
 
 /// Peer transport is a link of communication with another peer.
@@ -6,7 +8,7 @@ import 'package:stream_channel/stream_channel.dart';
 /// Closing the channel sink or cancelling its stream ends the peer session.
 class PeerTransport {
   final String actor;
-  final StreamChannel<String> channel;
+  final StreamChannel<Uint8List> channel;
 
   const PeerTransport({required this.actor, required this.channel});
 }
