@@ -5,6 +5,7 @@ import 'package:cqrs/src/cqrs/command/command_changes.dart';
 import 'package:cqrs/src/cqrs/command/command_id.dart';
 import 'package:cqrs/src/cqrs/command/stored_command.dart';
 import 'package:cqrs/src/cqrs/event/stored_event.dart';
+import 'package:cqrs/src/cqrs/exception/out_of_order_exception.dart';
 
 class StreamInfo {
   final int version;
@@ -77,11 +78,10 @@ abstract interface class EventStoreReplication {
   /// A small summary of the current state of the event store.
   Future<EventDatabaseState> getState();
 
-  /// Adds (appends) a command with events. Returns true on successful save.
-  /// Returns false when the command's dependencies are not satisfied or the
-  /// command is out of order.
-  /// This accepts commands received from other actors.
-  Future<bool> addStoredCommand(StoredCommand command);
+  /// Appends a received command and publishes changes after it is saved.
+  /// An already committed command ID completes without publishing changes.
+  /// Throws [OutOfOrderException] for a gap or unmet dependencies.
+  Future<void> addStoredCommand(StoredCommand command);
 
   /// Returns a stored command by command ID, or null when absent.
   /// This is used for retrieving commands for syncing.

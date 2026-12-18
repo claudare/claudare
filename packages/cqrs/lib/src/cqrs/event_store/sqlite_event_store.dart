@@ -17,6 +17,7 @@ import 'package:cqrs/src/cqrs/event/system_event_kinds.dart';
 import 'package:cqrs/src/cqrs/event_store/event_store.dart';
 import 'package:cqrs/src/cqrs/exception/concurrency_problem.dart';
 import 'package:cqrs/src/cqrs/exception/event_store_exception.dart';
+import 'package:cqrs/src/cqrs/exception/out_of_order_exception.dart';
 import 'package:cqrs/src/cqrs/exception/stream_deleted_exception.dart';
 import 'package:cqrs/src/cqrs/log_filter.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
@@ -119,6 +120,8 @@ class SqliteEventStore implements EventStore {
     } on ConcurrencyProblem {
       rethrow;
     } on StreamDeletedException {
+      rethrow;
+    } on OutOfOrderException {
       rethrow;
     } on Exception catch (cause, stackTrace) {
       Error.throwWithStackTrace(
@@ -405,16 +408,18 @@ class SqliteEventStore implements EventStore {
   }
 
   @override
-  Future<bool> addStoredCommand(StoredCommand command) async {
+  Future<void> addStoredCommand(StoredCommand command) async {
     final added = await _transaction('Failed to add stored command', (tx) {
+      final frontier = _getState(tx).logVersion;
+      final id = command.commandId;
+      final sequence = frontier.value(id.actor);
+      if (id.sequence > 0 && id.sequence <= sequence) return false;
       if (command.events.isEmpty) {
         throw ArgumentError('stored command must contain events');
       }
-      final frontier = _getState(tx).logVersion;
       if (!frontier.contains(command.dependency) ||
-          frontier.value(command.commandId.actor) + 1 !=
-              command.commandId.sequence) {
-        return false;
+          id.sequence != sequence + 1) {
+        throw OutOfOrderException(id);
       }
       _append(
         tx,
@@ -442,7 +447,6 @@ class SqliteEventStore implements EventStore {
         for (final event in command.events) event.streamPath,
       ]);
     }
-    return added;
   }
 }
 

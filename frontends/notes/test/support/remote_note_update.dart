@@ -19,9 +19,7 @@ Future<void> addRemoteTitleUpdate(
   );
   for (final id in ids) {
     final command = await store.getStoredCommand(id);
-    if (!await remoteStore.addStoredCommand(command!)) {
-      throw StateError('Could not copy note history');
-    }
+    await remoteStore.addStoredCommand(command!);
   }
 
   final remote = NotesApp(
@@ -38,7 +36,5 @@ Future<void> addRemoteTitleUpdate(
   final command = await remoteStore.getStoredCommand(
     const CommandId('remote', 1),
   );
-  if (!await store.addStoredCommand(command!)) {
-    throw StateError('Could not deliver remote note update');
-  }
+  await store.addStoredCommand(command!);
 }

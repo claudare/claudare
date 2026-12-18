@@ -19,8 +19,8 @@ void main() {
       test(
         'retains its marker and permanently erases application payloads',
         () async {
-          expect(await store.addStoredCommand(_event('actor', 1)), isTrue);
-          expect(await store.addStoredCommand(_deleted('other', 1)), isTrue);
+          await store.addStoredCommand(_event('actor', 1));
+          await store.addStoredCommand(_deleted('other', 1));
 
           final info = await store.getStreamInfo('one');
           expect(info.isDeleted, isTrue);
@@ -35,9 +35,9 @@ void main() {
       );
 
       test('erases application events received after deletion', () async {
-        expect(await store.addStoredCommand(_event('actor', 1)), isTrue);
-        expect(await store.addStoredCommand(_deleted('other', 1)), isTrue);
-        expect(await store.addStoredCommand(_event('actor', 2)), isTrue);
+        await store.addStoredCommand(_event('actor', 1));
+        await store.addStoredCommand(_deleted('other', 1));
+        await store.addStoredCommand(_event('actor', 2));
 
         final command = await store.getStoredCommand(
           const CommandId('actor', 2),

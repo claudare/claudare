@@ -122,7 +122,7 @@ Future<void> appendProjectionEvent(
   final state = await store.getState();
   final sequence = state.logVersion.value(actor) + 1;
   final time = occuredAt ?? projectionTime;
-  final accepted = await store.addStoredCommand(
+  await store.addStoredCommand(
     StoredCommand(
       blobs: const [],
       commandId: CommandId(actor, sequence),
@@ -144,5 +144,4 @@ Future<void> appendProjectionEvent(
       ],
     ),
   );
-  if (!accepted) throw StateError('Test command was rejected');
 }

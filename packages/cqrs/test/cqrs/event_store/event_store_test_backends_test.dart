@@ -31,17 +31,11 @@ void main() {
       tearDown(() => session.close());
 
       test('reconstructs interleaved stream paths', () async {
-        expect(
-          await database.addStoredCommand(
-            _bundle(CommandId('actor-1', 1), ['one', 'two', 'one']),
-          ),
-          isTrue,
+        await database.addStoredCommand(
+          _bundle(CommandId('actor-1', 1), ['one', 'two', 'one']),
         );
-        expect(
-          await database.addStoredCommand(
-            _bundle(CommandId('actor-1', 2), ['two', 'one']),
-          ),
-          isTrue,
+        await database.addStoredCommand(
+          _bundle(CommandId('actor-1', 2), ['two', 'one']),
         );
 
         expect((await database.getStreamInfo('one')).version, 2);
@@ -76,7 +70,7 @@ void main() {
           occuredAt: bundle.occuredAt,
           events: [bundle.events.last, bundle.events.first],
         );
-        expect(await database.addStoredCommand(reordered), isTrue);
+        await database.addStoredCommand(reordered);
         expect(
           (await database.getStoredCommand(CommandId('actor-1', 1)))!.toJson(),
           reordered.toJson(),

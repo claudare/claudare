@@ -619,7 +619,7 @@ void main() {
       final h = await _Harness.create();
       final peer = h.discover();
       await flushMessages();
-      final saving = Completer<bool>();
+      final saving = Completer<void>();
       h.store.save = (_) => saving.future;
       peer.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
@@ -789,7 +789,7 @@ void main() {
 
   test('close during a blocked store write prevents a late ACK', () async {
     final h = await _Harness.create();
-    final save = Completer<bool>();
+    final save = Completer<void>();
     h.store.save = (_) => save.future;
     final peer = h.discover();
     await flushMessages();
@@ -799,14 +799,14 @@ void main() {
     await _closePromptly(h);
     await flushMessages();
     expect(peer.closed, isTrue);
-    save.complete(true);
+    save.complete();
     await flushMessages();
     expect(peer.messages, hasLength(1));
   });
 
   test('replacement proceeds while the old store write is blocked', () async {
     final h = await _Harness.create();
-    final save = Completer<bool>();
+    final save = Completer<void>();
     h.store.save = (_) => save.future;
     final old = h.discover();
     await flushMessages();
@@ -820,7 +820,7 @@ void main() {
       replacement.messages.single,
       isA<CommandReplicationMessageDependency>(),
     );
-    save.complete(true);
+    save.complete();
     await flushMessages();
     expect(old.messages, hasLength(1));
     expect(replacement.closed, isFalse);
@@ -888,7 +888,7 @@ void main() {
     await h.coordinator.close();
     expect(h.transports.single.closes, 1);
     expect(h.identities.activePeers, hasLength(2));
-    expect(await h.store.addStoredCommand(_command()), isTrue);
+    await h.store.addStoredCommand(_command());
   });
 
   test('repeated startup throws', () async {
@@ -1057,7 +1057,7 @@ class _Peer {
 
 class _Store extends MemoryEventStore {
   Future<EventDatabaseState> Function()? readState;
-  Future<bool> Function(StoredCommand)? save;
+  Future<void> Function(StoredCommand)? save;
   int stateReads = 0;
   int saves = 0;
 
@@ -1068,7 +1068,7 @@ class _Store extends MemoryEventStore {
   }
 
   @override
-  Future<bool> addStoredCommand(StoredCommand command) {
+  Future<void> addStoredCommand(StoredCommand command) {
     saves++;
     return save?.call(command) ?? super.addStoredCommand(command);
   }

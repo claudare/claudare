@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
@@ -145,21 +144,7 @@ class CommandReplicator {
         // Record knowledge before saving can publish a store change.
         _peerKnowledge = _peerKnowledge.merge(command.dependency);
         _remember(command.commandId);
-        if (!await _eventStore.addStoredCommand(command)) {
-          if (_closed) return;
-          final stored = await _eventStore.getStoredCommand(command.commandId);
-          if (stored == null) {
-            throw const CommandReplicationException(
-              'Command sequence or dependencies are ahead of local history',
-            );
-          }
-          if (jsonEncode(stored.toJson()) != jsonEncode(command.toJson())) {
-            throw const CommandReplicationException(
-              'Command ID conflicts with different stored content',
-            );
-          }
-          _logger.debug('Acknowledging an already committed command');
-        }
+        await _eventStore.addStoredCommand(command);
         if (_closed) return;
         _send(CommandReplicationMessageCommandAck(command.commandId));
       case CommandReplicationMessageCommandAck(:final commandId):

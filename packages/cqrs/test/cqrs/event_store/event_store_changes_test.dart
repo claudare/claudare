@@ -84,7 +84,7 @@ void main() {
           'test',
         ]);
 
-        expect(await store.addStoredCommand(stored), isTrue);
+        await store.addStoredCommand(stored);
 
         final change = await command;
         expect(change.origin, ChangeOrigin.remote);
@@ -155,22 +155,42 @@ void main() {
         addTearDown(commandSubscription.cancel);
         addTearDown(eventSubscription.cancel);
 
-        expect(
-          await store.addStoredCommand(
+        await expectLater(
+          store.addStoredCommand(
             _storedCommand(CommandId('remote', 2), ['test']),
           ),
-          isFalse,
+          throwsA(isA<OutOfOrderException>()),
         );
-        expect(
-          await store.addStoredCommand(
-            _storedCommand(CommandId('remote', 1), ['test']),
-          ),
-          isTrue,
+        await store.addStoredCommand(
+          _storedCommand(CommandId('remote', 1), ['test']),
         );
         await Future<void>.delayed(Duration.zero);
 
         expect(commands, hasLength(1));
         expect(events, hasLength(1));
+      });
+
+      test('a duplicate remote command emits no changes', () async {
+        final command = _storedCommand(
+          CommandId('remote', 1),
+          ['test'],
+          blobs: const [BlobCreated(blobId: 'b')],
+        );
+        await store.addStoredCommand(command);
+
+        final commands = <CommandChange>[];
+        final events = <EventChange>[];
+        final blobs = <BlobChange>[];
+        addTearDown(store.commandChanges.listen(commands.add).cancel);
+        addTearDown(store.eventChanges.listen(events.add).cancel);
+        addTearDown(store.blobChanges.listen(blobs.add).cancel);
+
+        await store.addStoredCommand(command);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(commands, isEmpty);
+        expect(events, isEmpty);
+        expect(blobs, isEmpty);
       });
 
       test('both channels broadcast to concurrent listeners', () async {

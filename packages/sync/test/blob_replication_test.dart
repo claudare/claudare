@@ -175,7 +175,7 @@ class _Session {
   }
 
   Future<void> append(List<BlobMetadata> blobs) async {
-    expect(await events.addStoredCommand(_command(++sequence, blobs)), isTrue);
+    await events.addStoredCommand(_command(++sequence, blobs));
   }
 
   void send(BlobReplicationMessage message) =>

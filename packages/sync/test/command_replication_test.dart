@@ -131,7 +131,7 @@ void main() {
         second.save = (command) async {
           saving.complete();
           await release.future;
-          return second.store.addStoredCommand(command);
+          await second.store.addStoredCommand(command);
         };
         await _append(first.store, 'left');
         final link = _Link(first, second);
@@ -243,7 +243,7 @@ void main() {
       store.save = (command) async {
         saving.complete();
         await release.future;
-        return store.store.addStoredCommand(command);
+        await store.store.addStoredCommand(command);
       };
       final peer = _Peer(store);
       await peer.next<CommandReplicationMessageDependency>();
@@ -348,8 +348,24 @@ void main() {
       },
     );
 
+    test(
+      'a conflicting duplicate is acknowledged without advancing the log',
+      () async {
+        final store = MemoryEventStore();
+        await _seed(store, [_command('local', 1)]);
+        final peer = _Peer(store);
+        await peer.next<CommandReplicationMessageDependency>();
+        final duplicate = _command('local', 1, dependency: {'other': 1});
+
+        peer.send(CommandReplicationMessageCommand(duplicate));
+        final ack = await peer.next<CommandReplicationMessageCommandAck>();
+
+        expect(ack.commandId, duplicate.commandId);
+        expect((await store.getState()).lastCommandLogPosition, 0);
+      },
+    );
+
     for (final (name, command) in [
-      ('conflicting duplicate', _command('local', 1, dependency: {'other': 1})),
       ('sequence gap', _command('remote', 2)),
       ('missing dependency', _command('remote', 1, dependency: {'missing': 1})),
     ]) {
@@ -362,7 +378,7 @@ void main() {
         peer.send(CommandReplicationMessageCommand(command));
         await peer.finished;
 
-        expect(peer.failure, isA<CommandReplicationException>());
+        expect(peer.failure, isA<OutOfOrderException>());
         expect(
           peer.messages.whereType<CommandReplicationMessageCommandAck>(),
           isEmpty,
@@ -378,7 +394,7 @@ void main() {
       test('save failure $failure reaches the caller with its stack', () async {
         final store = _ControlledStore();
         final stack = StackTrace.current;
-        store.save = (_) => Future<bool>.error(failure, stack);
+        store.save = (_) => Future<void>.error(failure, stack);
         final peer = _Peer(store);
         await peer.next<CommandReplicationMessageDependency>();
 
@@ -526,7 +542,7 @@ void main() {
       store.save = (command) async {
         saving.complete();
         await release.future;
-        return store.store.addStoredCommand(command);
+        await store.store.addStoredCommand(command);
       };
       final peer = _Peer(store);
       await peer.next<CommandReplicationMessageDependency>();
@@ -739,7 +755,7 @@ class _ControlledStore implements EventStoreReplication {
 
   final store = MemoryEventStore();
   int listeners = 0;
-  Future<bool> Function(StoredCommand)? save;
+  Future<void> Function(StoredCommand)? save;
   Future<EventDatabaseState> Function()? readState;
   Future<List<CommandId>> Function(CommandDependency, int)? readNext;
   Future<StoredCommand?> Function(CommandId)? readCommand;
@@ -759,7 +775,7 @@ class _ControlledStore implements EventStoreReplication {
   });
 
   @override
-  Future<bool> addStoredCommand(StoredCommand command) =>
+  Future<void> addStoredCommand(StoredCommand command) =>
       save?.call(command) ?? store.addStoredCommand(command);
 
   @override
@@ -828,7 +844,7 @@ class _TestSink implements StreamSink<Uint8List> {
 
 Future<void> _seed(EventStore store, List<StoredCommand> commands) async {
   for (final command in commands) {
-    expect(await store.addStoredCommand(command), isTrue);
+    await store.addStoredCommand(command);
   }
 }
 

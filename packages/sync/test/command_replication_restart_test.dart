@@ -47,7 +47,7 @@ void main() {
     startReplication(a, stores[0], aPeers);
     startReplication(b, stores[1], bPeers);
     final first = command('a', 1);
-    expect(await stores[0].addStoredCommand(first), isTrue);
+    await stores[0].addStoredCommand(first);
     await Future.wait([a.start(), b.start()]);
     await flushMessages();
     expect(aPeers, hasLength(1));
@@ -63,7 +63,7 @@ void main() {
     expect(aPeers, hasLength(1));
     expect(bPeers, hasLength(1));
     final second = command('b', 1);
-    expect(await stores[1].addStoredCommand(second), isTrue);
+    await stores[1].addStoredCommand(second);
     await flushMessages();
     expect(
       (await stores[0].getStoredCommand(second.commandId))!.toJson(),

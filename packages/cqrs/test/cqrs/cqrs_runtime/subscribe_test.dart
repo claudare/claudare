@@ -24,24 +24,21 @@ void main() {
     addTearDown(allSubscription.cancel);
     final time = DateTime.utc(2026);
 
-    expect(
-      await store.addStoredCommand(
-        StoredCommand(
-          blobs: const [],
-          commandId: const CommandId('actor', 1),
-          dependency: CommandDependency(),
-          occuredAt: time,
-          events: [
-            for (final path in ['other', 'notes/one', 'notes/one', 'notes/two'])
-              StoredCommandEvent(
-                streamPath: path,
-                encodedEvent: EncodedEvent(kind: 'test', bytes: Uint8List(0)),
-                occuredAt: time,
-              ),
-          ],
-        ),
+    await store.addStoredCommand(
+      StoredCommand(
+        blobs: const [],
+        commandId: const CommandId('actor', 1),
+        dependency: CommandDependency(),
+        occuredAt: time,
+        events: [
+          for (final path in ['other', 'notes/one', 'notes/one', 'notes/two'])
+            StoredCommandEvent(
+              streamPath: path,
+              encodedEvent: EncodedEvent(kind: 'test', bytes: Uint8List(0)),
+              occuredAt: time,
+            ),
+        ],
       ),
-      isTrue,
     );
 
     await Future<void>.delayed(Duration.zero);

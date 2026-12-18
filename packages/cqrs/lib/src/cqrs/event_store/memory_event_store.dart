@@ -13,6 +13,7 @@ import 'package:cqrs/src/cqrs/event/stored_event.dart';
 import 'package:cqrs/src/cqrs/event_store/event_store.dart';
 import 'package:cqrs/src/cqrs/exception/concurrency_problem.dart';
 import 'package:cqrs/src/cqrs/exception/event_store_exception.dart';
+import 'package:cqrs/src/cqrs/exception/out_of_order_exception.dart';
 import 'package:cqrs/src/cqrs/exception/stream_deleted_exception.dart';
 import 'package:cqrs/src/cqrs/log_filter.dart';
 import 'package:mutex/mutex.dart';
@@ -77,6 +78,8 @@ class MemoryEventStore implements EventStore {
     } on ConcurrencyProblem {
       rethrow;
     } on StreamDeletedException {
+      rethrow;
+    } on OutOfOrderException {
       rethrow;
     } on Exception catch (cause, stackTrace) {
       Error.throwWithStackTrace(
@@ -380,16 +383,18 @@ class MemoryEventStore implements EventStore {
   }
 
   @override
-  Future<bool> addStoredCommand(StoredCommand command) =>
+  Future<void> addStoredCommand(StoredCommand command) =>
       _write('Failed to add stored command', () {
+        final frontier = _logVersion();
+        final id = command.commandId;
+        final sequence = frontier.value(id.actor);
+        if (id.sequence > 0 && id.sequence <= sequence) return;
         if (command.events.isEmpty) {
           throw ArgumentError('stored command must contain events');
         }
-        final frontier = _logVersion();
         if (!frontier.contains(command.dependency) ||
-            frontier.value(command.commandId.actor) + 1 !=
-                command.commandId.sequence) {
-          return false;
+            id.sequence != sequence + 1) {
+          throw OutOfOrderException(id);
         }
         final events = [
           for (final event in command.events)
@@ -411,7 +416,6 @@ class MemoryEventStore implements EventStore {
           _blobChanges.add(const BlobChange(origin: ChangeOrigin.remote));
         }
         _publishChanges(ChangeOrigin.remote, command.commandId, events);
-        return true;
       });
 
   @override
