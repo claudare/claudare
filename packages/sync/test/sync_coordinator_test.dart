@@ -1018,7 +1018,7 @@ class _Transport implements Transport {
 }
 
 class _Peer {
-  static const _commandCodec = CommandReplicationMessageCodec();
+  static final _commandCodec = CommandReplicationMessageCodec();
 
   final peeringMessages = <PeeringReplicationMessageState>[];
   final blobMessages = <BlobReplicationMessage>[];
@@ -1050,14 +1050,14 @@ class _Peer {
     multiplexer.sessions('commands').listen((session) {
       if (!identical(multiplexer.channel('commands'), session)) return;
       session.stream.listen(
-        (value) => messages.add(_commandCodec.decode(value)),
+        (value) => messages.add(_commandCodec.fromBinary(value)),
       );
     });
     addTearDown(multiplexer.close);
   }
 
   void send(CommandReplicationMessage message) =>
-      multiplexer.channel('commands').sink.add(_commandCodec.encode(message));
+      multiplexer.channel('commands').sink.add(_commandCodec.toBinary(message));
 
   void sendBlob(BlobReplicationMessage message) => multiplexer
       .channel('blobs')

@@ -37,8 +37,10 @@ void main() {
           CommandId('actor-1', bundle.commandId.sequence),
         );
         expect(restored, isNotNull);
-        expect(restored!.toJson(), bundle.toJson());
-        expect(restored.events, isNotEmpty);
+        expect(
+          EventStoreTestUtils.commandFields(restored),
+          EventStoreTestUtils.commandFields(bundle),
+        );
         final logged = await logPlayer
             .logReader(const LogFilter.all())
             .toList();

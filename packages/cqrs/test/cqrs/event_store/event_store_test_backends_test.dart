@@ -72,8 +72,10 @@ void main() {
         );
         await database.addStoredCommand(reordered);
         expect(
-          (await database.getStoredCommand(CommandId('actor-1', 1)))!.toJson(),
-          reordered.toJson(),
+          EventStoreTestUtils.commandFields(
+            await database.getStoredCommand(CommandId('actor-1', 1)),
+          ),
+          EventStoreTestUtils.commandFields(reordered),
         );
         final logged = (await database.getLogEvents(
           const LogFilter.all(),

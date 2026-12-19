@@ -26,7 +26,10 @@ void main() {
         await store.saveChanges(_changes(version: 1, blobs: [deleted]));
 
         final page = await store.getNextBlobMetadatas(0, 3);
-        expect(page.data.single.toJson(), deleted.toJson());
+        expect(
+          page.data.single,
+          isA<BlobDeleted>().having((blob) => blob.blobId, 'blobId', 'b'),
+        );
         expect(page.next, 3);
       });
 

@@ -4,7 +4,6 @@ import 'package:cqrs/src/cqrs/blob_metadata.dart';
 
 import 'dart:typed_data';
 
-import 'package:common/common.dart';
 import 'package:cqrs/src/cqrs/command/stored_command.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
@@ -21,6 +20,7 @@ import 'package:cqrs/src/cqrs/exception/out_of_order_exception.dart';
 import 'package:cqrs/src/cqrs/exception/stream_deleted_exception.dart';
 import 'package:cqrs/src/cqrs/log_filter.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
+import 'package:pro_binary/pro_binary.dart';
 
 final eventDatabaseMigrations =
     SqliteMigrations(migrationTable: 'migrations_event_database')..add(
@@ -671,10 +671,13 @@ void _eraseStream(SyncContext tx, String streamPath) {
 DateTime _date(int value) =>
     DateTime.fromMillisecondsSinceEpoch(value, isUtc: true);
 
-Uint8List _encodeDependency(CommandDependency vector) =>
-    JsonConverter.encode(vector.toJson());
+Uint8List _encodeDependency(CommandDependency vector) {
+  final w = BinaryWriter();
+  vector.encode(w);
+  return w.takeBytes();
+}
 
-CommandDependency _decodeDependency(Uint8List value) =>
-    CommandDependency.fromJson(
-      JsonConverter.decode<Map<String, dynamic>>(value),
-    );
+CommandDependency _decodeDependency(Uint8List value) {
+  final r = BinaryReader(value);
+  return CommandDependency.decode(r);
+}

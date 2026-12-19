@@ -1,4 +1,5 @@
 import 'package:cqrs/src/cqrs/command/command_id.dart';
+import 'package:pro_binary/pro_binary.dart';
 
 class EventId extends CommandId {
   final int index;
@@ -12,16 +13,14 @@ class EventId extends CommandId {
   CommandId get commandId => CommandId(actor, sequence);
 
   @override
-  List<dynamic> toJson() => [actor, sequence, index];
-
-  factory EventId.fromJson(List<dynamic> json) {
-    if (json.length != 3) {
-      throw const FormatException(
-        'event id must contain actor, sequence, and index',
-      );
-    }
-    return EventId(json[0] as String, json[1] as int, json[2] as int);
+  void encode(BinaryWriter w) {
+    w.writeVarString(actor);
+    w.writeVarUint(sequence);
+    w.writeVarUint(index);
   }
+
+  factory decode(BinaryReader r) =>
+      EventId(r.readVarString(), r.readVarUint(), r.readVarUint());
 
   @override
   bool operator ==(Object other) =>
@@ -36,5 +35,5 @@ class EventId extends CommandId {
   int get hashCode => Object.hash(actor, sequence, index);
 
   @override
-  String toString() => 'EventId($actor,$sequence,$index)';
+  String toString() => 'EventId($actor, $sequence, $index)';
 }

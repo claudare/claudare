@@ -1,4 +1,5 @@
 import 'package:cqrs/src/cqrs/command/command_id.dart';
+import 'package:pro_binary/pro_binary.dart';
 
 /// A compact contiguous causal history indexed by actor.
 class CommandDependency {
@@ -16,6 +17,23 @@ class CommandDependency {
       }
     }
     return Map.of(values)..removeWhere((_, value) => value == 0);
+  }
+
+  void encode(BinaryWriter w) {
+    w.writeVarUint(_values.length);
+    for (final entry in _values.entries) {
+      w.writeVarString(entry.key);
+      w.writeVarUint(entry.value);
+    }
+  }
+
+  factory decode(BinaryReader r) {
+    final count = r.readVarUint();
+    final values = <String, int>{};
+    for (var i = 0; i < count; i++) {
+      values[r.readVarString()] = r.readVarUint();
+    }
+    return CommandDependency(values);
   }
 
   int value(String actor) => _values[actor] ?? 0;
@@ -56,18 +74,6 @@ class CommandDependency {
     return CommandDependency({..._values, commandId.actor: commandId.sequence});
   }
 
-  Map<String, int> toJson() {
-    final entries = _values.entries.toList()
-      ..sort((a, b) => a.key.compareTo(b.key));
-    return {for (final entry in entries) entry.key: entry.value};
-  }
-
-  factory CommandDependency.fromJson(Map<String, dynamic> json) {
-    return CommandDependency({
-      for (final entry in json.entries) entry.key: entry.value as int,
-    });
-  }
-
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
@@ -79,15 +85,21 @@ class CommandDependency {
     );
   }
 
+  Map<String, int> toJsonTodoRemoveMe() {
+    final entries = _values.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return {for (final entry in entries) entry.key: entry.value};
+  }
+
   @override
   int get hashCode {
     var result = 0;
-    for (final entry in toJson().entries) {
+    for (final entry in toJsonTodoRemoveMe().entries) {
       result = Object.hash(result, entry.key, entry.value);
     }
     return result;
   }
 
   @override
-  String toString() => 'CommandDependency(${toJson()})';
+  String toString() => 'CommandDependency(${toJsonTodoRemoveMe()})';
 }

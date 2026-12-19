@@ -7,6 +7,7 @@ import 'package:cqrs/cqrs.dart';
 import 'package:cqrs/cqrs_test_utils.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
 import 'package:cqrs/src/cqrs/event/event_append.dart';
+import 'package:pro_binary/pro_binary.dart';
 import 'package:test/test.dart';
 import 'package:time_provider/time_provider.dart';
 
@@ -136,8 +137,10 @@ void main() {
           await store.addStoredCommand(_stored('alice', sequence: 2));
           await store.addStoredCommand(pending);
           expect(
-            (await store.getStoredCommand(pending.commandId))!.toJson(),
-            pending.toJson(),
+            EventStoreTestUtils.commandFields(
+              await store.getStoredCommand(pending.commandId),
+            ),
+            EventStoreTestUtils.commandFields(pending),
           );
         },
       );
@@ -179,8 +182,10 @@ void main() {
         );
         await store.addStoredCommand(command);
         expect(
-          (await store.getStoredCommand(command.commandId))!.toJson(),
-          command.toJson(),
+          EventStoreTestUtils.commandFields(
+            await store.getStoredCommand(command.commandId),
+          ),
+          EventStoreTestUtils.commandFields(command),
         );
       });
     });
@@ -212,13 +217,17 @@ void main() {
           final original = (await source.store.getStoredCommand(
             const CommandId('writer/actor', 1),
           ))!;
-          final transferred = StoredCommand.fromJson(
-            jsonDecode(jsonEncode(original.toJson())) as Map<String, dynamic>,
+          final writer = BinaryWriter();
+          original.encode(writer);
+          final transferred = StoredCommand.decode(
+            BinaryReader(writer.takeBytes()),
           );
           await target.store.addStoredCommand(transferred);
           expect(
-            (await target.store.getStoredCommand(original.commandId))!.toJson(),
-            original.toJson(),
+            EventStoreTestUtils.commandFields(
+              await target.store.getStoredCommand(original.commandId),
+            ),
+            EventStoreTestUtils.commandFields(original),
           );
           expect(
             (await target.store.getState()).logVersion,

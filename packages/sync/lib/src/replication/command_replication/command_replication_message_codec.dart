@@ -1,16 +1,21 @@
 import 'dart:typed_data';
 
-import 'package:common/common.dart';
+import 'package:pro_binary/pro_binary.dart';
 
 import 'command_replication_message.dart';
 
-/// Encodes and decodes [CommandReplicationMessage]s as UTF-8 JSON.
 class CommandReplicationMessageCodec {
-  const CommandReplicationMessageCodec();
+  CommandReplicationMessageCodec();
 
-  Uint8List encode(CommandReplicationMessage message) =>
-      JsonConverter.encode(message.toJson());
+  Uint8List toBinary(CommandReplicationMessage message) {
+    return BinaryWriterPool.withWriter((writer) {
+      message.encode(writer);
+      return writer.takeBytes();
+    });
+  }
 
-  CommandReplicationMessage decode(Uint8List bytes) =>
-      CommandReplicationMessage.fromJson(JsonConverter.decode<Object?>(bytes));
+  CommandReplicationMessage fromBinary(Uint8List bytes) {
+    final r = BinaryReader(bytes);
+    return CommandReplicationMessage.decode(r);
+  }
 }

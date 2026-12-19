@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:cqrs/src/cqrs/blob_metadata.dart';
 import 'package:cqrs/src/cqrs/command/command_id.dart';
 import 'package:cqrs/src/cqrs/event/encoded_event.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
+import 'package:pro_binary/pro_binary.dart';
 
 /// A command with its ordered events for replication.
 class StoredCommand {
@@ -42,28 +41,26 @@ class StoredCommand {
     return events;
   }
 
-  Map<String, dynamic> toJson() => {
-    'commandId': commandId.toJson(),
-    'dependency': dependency.toJson(),
-    'occuredAt': occuredAt.toUtc().toIso8601String(),
-    'events': [for (final event in events) event.toJson()],
-    'blobs': [for (final blob in blobs) blob.toJson()],
-  };
+  void encode(BinaryWriter w) {
+    commandId.encode(w);
+    dependency.encode(w);
+    w.writeInt64(occuredAt.millisecondsSinceEpoch);
+    w.writeVarUint(events.length);
+    for (final event in events) {
+      event.encode(w);
+    }
+    w.writeVarUint(blobs.length);
+    for (final blob in blobs) {
+      blob.encode(w);
+    }
+  }
 
-  factory StoredCommand.fromJson(Map<String, dynamic> json) => StoredCommand(
-    commandId: CommandId.fromJson(json['commandId'] as List<dynamic>),
-    dependency: CommandDependency.fromJson(
-      json['dependency'] as Map<String, dynamic>,
-    ),
-    occuredAt: DateTime.parse(json['occuredAt'] as String),
-    events: [
-      for (final event in json['events'] as List<dynamic>)
-        StoredCommandEvent.fromJson(event as Map<String, dynamic>),
-    ],
-    blobs: [
-      for (final blob in json['blobs'] as List<dynamic>)
-        BlobMetadata.fromJson(blob as Map<String, dynamic>),
-    ],
+  factory decode(BinaryReader r) => StoredCommand(
+    commandId: CommandId.decode(r),
+    dependency: CommandDependency.decode(r),
+    occuredAt: DateTime.fromMillisecondsSinceEpoch(r.readInt64()),
+    events: List.generate(r.readVarUint(), (_) => StoredCommandEvent.decode(r)),
+    blobs: List.generate(r.readVarUint(), (_) => BlobMetadata.decode(r)),
   );
 
   @override
@@ -84,22 +81,21 @@ class StoredCommandEvent {
     required this.occuredAt,
   });
 
-  Map<String, dynamic> toJson() => {
-    'streamPath': streamPath,
-    'kind': encodedEvent.kind,
-    'bytes': base64Encode(encodedEvent.bytes),
-    'occuredAt': occuredAt.toUtc().toIso8601String(),
-  };
+  void encode(BinaryWriter w) {
+    w.writeVarString(streamPath);
+    w.writeVarString(encodedEvent.kind);
+    w.writeVarBytes(encodedEvent.bytes);
+    w.writeVarUint(occuredAt.millisecondsSinceEpoch);
+  }
 
-  factory StoredCommandEvent.fromJson(Map<String, dynamic> json) =>
-      StoredCommandEvent(
-        streamPath: json['streamPath'] as String,
-        encodedEvent: EncodedEvent(
-          kind: json['kind'] as String,
-          bytes: base64Decode(json['bytes'] as String),
-        ),
-        occuredAt: DateTime.parse(json['occuredAt'] as String),
-      );
+  factory decode(BinaryReader r) => StoredCommandEvent(
+    streamPath: r.readVarString(),
+    encodedEvent: EncodedEvent(
+      kind: r.readVarString(),
+      bytes: r.readVarBytes(),
+    ),
+    occuredAt: DateTime.fromMillisecondsSinceEpoch(r.readVarUint()),
+  );
 
   @override
   String toString() =>

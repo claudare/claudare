@@ -10,7 +10,7 @@ import 'package:sync/sync.dart';
 /// Each writer must own a unique actor ID. Observe [run] for session failures
 /// and use [close] to stop. A replicator cannot be restarted.
 class CommandReplicator {
-  static const _codec = CommandReplicationMessageCodec();
+  static final _codec = CommandReplicationMessageCodec();
 
   final StreamChannel<Uint8List> _channel;
   final EventStoreReplication _eventStore;
@@ -124,7 +124,7 @@ class CommandReplicator {
   void _onData(Uint8List data) {
     if (_closed) return;
     try {
-      switch (_codec.decode(data)) {
+      switch (_codec.fromBinary(data)) {
         case CommandReplicationMessageDependency(:final version):
           if (_peerSubscribed) {
             throw const CommandReplicationException('Repeated subscription');
@@ -220,7 +220,7 @@ class CommandReplicator {
   }
 
   void _send(CommandReplicationMessage message) =>
-      _channel.sink.add(_codec.encode(message));
+      _channel.sink.add(_codec.toBinary(message));
 
   void _recordFailure(Object error, StackTrace stackTrace, String operation) {
     if (_failure != null) return;

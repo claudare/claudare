@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
+import 'package:cqrs/cqrs_test_utils.dart';
 import 'package:sync/sync.dart';
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
@@ -53,8 +54,10 @@ void main() {
     expect(aPeers, hasLength(1));
     expect(bPeers, hasLength(1));
     expect(
-      (await stores[1].getStoredCommand(first.commandId))!.toJson(),
-      first.toJson(),
+      EventStoreTestUtils.commandFields(
+        await stores[1].getStoredCommand(first.commandId),
+      ),
+      EventStoreTestUtils.commandFields(first),
     );
     await replicators.first.close();
     await Future.wait(running.take(2));
@@ -66,8 +69,10 @@ void main() {
     await stores[1].addStoredCommand(second);
     await flushMessages();
     expect(
-      (await stores[0].getStoredCommand(second.commandId))!.toJson(),
-      second.toJson(),
+      EventStoreTestUtils.commandFields(
+        await stores[0].getStoredCommand(second.commandId),
+      ),
+      EventStoreTestUtils.commandFields(second),
     );
     await Future.wait([a.close(), b.close()]);
     await Future.wait(running);

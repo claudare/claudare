@@ -393,12 +393,12 @@ void main() {
       firstActor: _actor(1),
       secondActor: _actor(2),
     );
-    final codec = const CommandReplicationMessageCodec();
+    final codec = CommandReplicationMessageCodec();
     final commands = PeerMultiplexer(pair.second.channel).channel('commands');
     final subscribed = Completer<void>();
     final messages = <CommandReplicationMessage>[];
     final subscription = commands.stream.listen((message) {
-      final decoded = codec.decode(message);
+      final decoded = codec.fromBinary(message);
       messages.add(decoded);
       if (decoded is CommandReplicationMessageDependency) subscribed.complete();
     });
@@ -414,7 +414,9 @@ void main() {
       CommandId(sourceSystem.identity.publicKey.toString(), 1),
     );
     sqlite.holdNextTransaction = true;
-    commands.sink.add(codec.encode(CommandReplicationMessageCommand(command!)));
+    commands.sink.add(
+      codec.toBinary(CommandReplicationMessageCommand(command!)),
+    );
     await sqlite.transactionHeld.future.timeout(const Duration(seconds: 5));
     await bootstrap.close();
     await support.delete();

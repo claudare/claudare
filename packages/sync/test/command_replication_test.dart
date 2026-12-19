@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
+import 'package:cqrs/cqrs_test_utils.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
 import 'package:cqrs/src/cqrs/event/event_append.dart';
 import 'package:sync/sync.dart';
@@ -32,12 +33,16 @@ void main() {
       await _flush();
 
       expect(
-        (await first.getStoredCommand(right.commandId))!.toJson(),
-        right.toJson(),
+        EventStoreTestUtils.commandFields(
+          await first.getStoredCommand(right.commandId),
+        ),
+        EventStoreTestUtils.commandFields(right),
       );
       expect(
-        (await second.getStoredCommand(left.commandId))!.toJson(),
-        left.toJson(),
+        EventStoreTestUtils.commandFields(
+          await second.getStoredCommand(left.commandId),
+        ),
+        EventStoreTestUtils.commandFields(left),
       );
       expect((await first.getState()).lastCommandLogPosition, 2);
       expect((await second.getState()).lastCommandLogPosition, 2);
@@ -727,7 +732,7 @@ class _Link extends _Session {
 }
 
 class _Peer extends _Session {
-  static const _codec = CommandReplicationMessageCodec();
+  static final _codec = CommandReplicationMessageCodec();
 
   final channel = StreamChannelController<Uint8List>();
   final messages = <CommandReplicationMessage>[];
@@ -743,7 +748,7 @@ class _Peer extends _Session {
   }) {
     final subscription = channel.foreign.stream.listen(
       (data) {
-        messages.add(_codec.decode(data));
+        messages.add(_codec.fromBinary(data));
         _notify();
       },
       onDone: () {
@@ -779,7 +784,7 @@ class _Peer extends _Session {
   );
 
   void send(CommandReplicationMessage message) =>
-      channel.foreign.sink.add(_codec.encode(message));
+      channel.foreign.sink.add(_codec.toBinary(message));
 
   void _notify() {
     _changed.complete();
