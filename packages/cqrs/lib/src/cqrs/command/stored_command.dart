@@ -46,22 +46,16 @@ class StoredCommand {
     commandId.encode(w);
     dependency.encode(w);
     w.writeDateTime(occuredAt);
-    w.writeVarUint(events.length);
-    for (final event in events) {
-      event.encode(w);
-    }
-    w.writeVarUint(blobs.length);
-    for (final blob in blobs) {
-      blob.encode(w);
-    }
+    w.writeList(events, (e) => e.encode(w));
+    w.writeList(blobs, (b) => b.encode(w));
   }
 
   factory decode(BinaryReader r) => StoredCommand(
     commandId: CommandId.decode(r),
     dependency: CommandDependency.decode(r),
     occuredAt: r.readDateTime(),
-    events: List.generate(r.readVarUint(), (_) => StoredCommandEvent.decode(r)),
-    blobs: List.generate(r.readVarUint(), (_) => BlobMetadata.decode(r)),
+    events: r.readList(StoredCommandEvent.decode),
+    blobs: r.readList(BlobMetadata.decode),
   );
 
   @override
