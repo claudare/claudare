@@ -65,45 +65,6 @@ void main() {
       );
     });
 
-    for (final (leftReceives, rightReceives) in [
-      (true, false),
-      (false, true),
-      (false, false),
-    ]) {
-      test(
-        'subscriptions control receiving: $leftReceives, $rightReceives',
-        () async {
-          final first = MemoryEventStore();
-          final second = MemoryEventStore();
-          await _append(first, 'left');
-          await _append(second, 'right');
-          final link = _Link(
-            first,
-            second,
-            peer1Receives: leftReceives,
-            peer2Receives: rightReceives,
-          );
-          if (leftReceives) {
-            await _whenKnown(first, CommandDependency({'right': 1}));
-          }
-          if (rightReceives) {
-            await _whenKnown(second, CommandDependency({'left': 1}));
-          }
-          await _flush();
-
-          expect(
-            (await first.getState()).logVersion.value('right'),
-            leftReceives ? 1 : 0,
-          );
-          expect(
-            (await second.getState()).logVersion.value('left'),
-            rightReceives ? 1 : 0,
-          );
-          expect(link.stopped, isFalse);
-        },
-      );
-    }
-
     test(
       'a save failure stops both peers and surfaces the original failure',
       () async {
@@ -122,7 +83,7 @@ void main() {
     );
 
     test(
-      'closing either peer ends the session while an ACK is pending',
+      'closing either peer ends the session while an advancement is pending',
       () async {
         final first = _ControlledStore();
         final second = _ControlledStore();
@@ -160,19 +121,146 @@ void main() {
       expect(message.version, CommandDependency({'local': 1}));
     });
 
-    test('sends only one command until its matching ACK', () async {
-      final store = MemoryEventStore();
-      await _seed(store, [_command('local', 1), _command('local', 2)]);
-      final peer = _Peer(store, receive: false);
+    for (final (window, limit) in [(null, 5), (2, 2)]) {
+      test('limits outstanding commands to $limit in causal order', () async {
+        final store = _ControlledStore();
+        await _seed(store.store, [
+          for (var i = 1; i <= limit + 2; i++) _command('local', i),
+        ]);
+        final reads = <CommandId>[];
+        store.readCommand = (id) {
+          reads.add(id);
+          return store.store.getStoredCommand(id);
+        };
+        final peer = _Peer(store, inFlight: window);
+        await peer.next<CommandReplicationMessageDependency>();
+        peer.send(CommandReplicationMessageDependency(CommandDependency()));
+        for (var i = 1; i <= limit; i++) {
+          final sent = await peer.next<CommandReplicationMessageCommand>();
+          expect(sent.command.commandId, CommandId('local', i));
+        }
+        await _flush();
+        expect(reads, hasLength(limit));
+        peer.advance(1);
+        peer.advance(1);
+        final next = await peer.next<CommandReplicationMessageCommand>();
+        expect(next.command.commandId, CommandId('local', limit + 1));
+        await _flush();
+        expect(reads, hasLength(limit + 1));
+      });
+    }
+
+    test(
+      'a blocked refill allows buffered sends without overlapping reads',
+      () async {
+        final store = _ControlledStore();
+        await _seed(store.store, [
+          for (var i = 1; i <= 56; i++) _command('local', i),
+        ]);
+        final calls = <(int, int)>[];
+        final release = Completer<void>();
+        store.readNext = (dependency, count) async {
+          calls.add((dependency.value('local'), count));
+          if (calls.length == 2) await release.future;
+          return store.store.getNextCommandIds(dependency, count);
+        };
+        final peer = _Peer(store);
+        await peer.next<CommandReplicationMessageDependency>();
+        peer.send(CommandReplicationMessageDependency(CommandDependency()));
+        await _flush();
+        expect(calls, [(0, 50)]);
+        peer.advance(39);
+        await _flush();
+        expect(calls, hasLength(1));
+        peer.advance(40);
+        await _flush();
+        expect(calls, [(0, 50), (50, 5)]);
+        peer.advance(45);
+        await _flush();
+        expect(
+          peer.messages
+              .whereType<CommandReplicationMessageCommand>()
+              .last
+              .command
+              .commandId,
+          const CommandId('local', 50),
+        );
+        expect(calls, hasLength(2));
+        release.complete();
+        await _flush();
+        expect(calls, [(0, 50), (50, 5), (55, 5)]);
+      },
+    );
+
+    test('a short batch stops reads until the next commit', () async {
+      final store = _ControlledStore();
+      await _append(store.store, 'local');
+      final calls = <(int, int)>[];
+      store.readNext = (dependency, count) {
+        calls.add((dependency.value('local'), count));
+        return store.store.getNextCommandIds(dependency, count);
+      };
+      final peer = _Peer(store, inFlight: 2);
+      await peer.next<CommandReplicationMessageDependency>();
       peer.send(CommandReplicationMessageDependency(CommandDependency()));
-      final first = await peer.next<CommandReplicationMessageCommand>();
+      await peer.next<CommandReplicationMessageCommand>();
+      peer.advance(1);
       await _flush();
-      expect(peer.messages, hasLength(1));
+      expect(calls, [(0, 20)]);
+      await _append(store.store, 'local');
+      await peer.next<CommandReplicationMessageCommandAdvanced>();
+      final sent = await peer.next<CommandReplicationMessageCommand>();
+      expect(sent.command.commandId, const CommandId('local', 2));
+      expect(calls, [(0, 20), (1, 2)]);
+    });
 
-      peer.send(CommandReplicationMessageCommandAck(first.command.commandId));
+    test(
+      'advancement during a payload read skips the covered command',
+      () async {
+        final store = _ControlledStore();
+        await _seed(store.store, [_command('local', 1), _command('local', 2)]);
+        final release = Completer<StoredCommand?>();
+        store.readCommand = (id) {
+          store.readCommand = null;
+          return release.future;
+        };
+        final peer = _Peer(store);
+        await peer.next<CommandReplicationMessageDependency>();
+        peer.send(CommandReplicationMessageDependency(CommandDependency()));
+        await _flush();
+        peer.advance(1);
+        await _flush();
+        release.complete(_command('local', 1));
+        final next = await peer.next<CommandReplicationMessageCommand>();
+        expect(next.command.commandId, const CommandId('local', 2));
+      },
+    );
 
-      final second = await peer.next<CommandReplicationMessageCommand>();
-      expect(second.command.commandId, const CommandId('local', 2));
+    test('two concurrent senders both learn of the single commit', () async {
+      final store = _ControlledStore();
+      final bothWriting = Completer<void>();
+      var writes = 0;
+      store.save = (command) async {
+        if (++writes == 2) bothWriting.complete();
+        await bothWriting.future;
+        await store.store.addStoredCommand(command);
+      };
+      final peers = [_Peer(store), _Peer(store)];
+      final command = _command('remote', 1);
+      for (final peer in peers) {
+        await peer.next<CommandReplicationMessageDependency>();
+        peer.send(CommandReplicationMessageCommand(command));
+      }
+      for (final peer in peers) {
+        final change = await peer
+            .next<CommandReplicationMessageCommandAdvanced>();
+        expect(change.commandId, command.commandId);
+      }
+      await _flush();
+      expect((await store.getState()).lastCommandLogPosition, 0);
+      for (final peer in peers) {
+        expect(peer.messages, hasLength(2));
+      }
     });
 
     test('receiving a command does not subscribe the peer', () async {
@@ -183,12 +271,12 @@ void main() {
 
       peer.send(CommandReplicationMessageCommand(command));
       expect(
-        (await peer.next<CommandReplicationMessageCommandAck>()).commandId,
+        (await peer.next<CommandReplicationMessageCommandAdvanced>()).commandId,
         command.commandId,
       );
       await _append(store, 'local');
       await _flush();
-      expect(peer.messages, hasLength(2));
+      expect(peer.messages, hasLength(3));
       expect(peer.stopped, isFalse);
     });
 
@@ -197,46 +285,51 @@ void main() {
       final peer = _Peer(store);
       await peer.next<CommandReplicationMessageDependency>();
       peer.send(CommandReplicationMessageCommand(_command('remote', 1)));
-      await peer.next<CommandReplicationMessageCommandAck>();
+      await peer.next<CommandReplicationMessageCommandAdvanced>();
       await _append(store, 'local');
+      await peer.next<CommandReplicationMessageCommandAdvanced>();
 
       // A late, older snapshot must not erase knowledge of the remote command.
       peer.send(CommandReplicationMessageDependency(CommandDependency()));
       final next = await peer.next<CommandReplicationMessageCommand>();
       expect(next.command.commandId, const CommandId('local', 1));
-      peer.send(CommandReplicationMessageCommandAck(next.command.commandId));
+      peer.send(
+        CommandReplicationMessageCommandAdvanced(next.command.commandId),
+      );
       await _flush();
-      expect(peer.messages, hasLength(3));
+      expect(peer.messages, hasLength(4));
       expect(peer.stopped, isFalse);
     });
 
-    test('received dependencies do not replace an outstanding ACK', () async {
+    test('incoming dependencies leave other actors pending', () async {
       final store = MemoryEventStore();
       await _seed(store, [
         _command('local', 1),
         _command('local', 2),
         _command('other', 1),
       ]);
-      final peer = _Peer(store);
+      final peer = _Peer(store, inFlight: 1);
       await peer.next<CommandReplicationMessageDependency>();
       peer.send(CommandReplicationMessageDependency(CommandDependency()));
-      final pending = await peer.next<CommandReplicationMessageCommand>();
+      await peer.next<CommandReplicationMessageCommand>();
       peer.send(
         CommandReplicationMessageCommand(
           _command('remote', 1, dependency: {'local': 2}),
         ),
       );
-      await peer.next<CommandReplicationMessageCommandAck>();
+      await peer.next<CommandReplicationMessageCommandAdvanced>();
       await _flush();
-      expect(peer.messages, hasLength(3));
+      expect(
+        peer.messages.whereType<CommandReplicationMessageCommand>(),
+        hasLength(1),
+      );
 
-      peer.send(CommandReplicationMessageCommandAck(pending.command.commandId));
-
+      peer.advance(2);
       final next = await peer.next<CommandReplicationMessageCommand>();
       expect(next.command.commandId, const CommandId('other', 1));
     });
 
-    test('ACK is emitted only after saving succeeds', () async {
+    test('advancement is emitted only after saving succeeds', () async {
       final store = _ControlledStore();
       final saving = Completer<void>();
       final release = Completer<void>();
@@ -254,27 +347,10 @@ void main() {
 
       release.complete();
 
-      final ack = await peer.next<CommandReplicationMessageCommandAck>();
-      expect(ack.commandId, command.commandId);
+      final change = await peer
+          .next<CommandReplicationMessageCommandAdvanced>();
+      expect(change.commandId, command.commandId);
       expect(await store.getStoredCommand(command.commandId), isNotNull);
-    });
-
-    test('changes during an ACK wait are delivered afterwards', () async {
-      final store = MemoryEventStore();
-      await _append(store, 'local');
-      final peer = _Peer(store, receive: false);
-      peer.send(CommandReplicationMessageDependency(CommandDependency()));
-      final pending = await peer.next<CommandReplicationMessageCommand>();
-      await _append(store, 'local');
-      await _flush();
-      expect(peer.messages, hasLength(1));
-
-      peer.send(CommandReplicationMessageCommandAck(pending.command.commandId));
-
-      expect(
-        (await peer.next<CommandReplicationMessageCommand>()).command.commandId,
-        const CommandId('local', 2),
-      );
     });
 
     test('a change during an empty catch-up read is not lost', () async {
@@ -286,12 +362,14 @@ void main() {
         reading.complete();
         return release.future;
       };
-      final peer = _Peer(store, receive: false);
+      final peer = _Peer(store);
+      await peer.next<CommandReplicationMessageDependency>();
       peer.send(CommandReplicationMessageDependency(CommandDependency()));
       await reading.future;
       await _append(store.store, 'local');
 
       release.complete([]);
+      await peer.next<CommandReplicationMessageCommandAdvanced>();
 
       expect(
         (await peer.next<CommandReplicationMessageCommand>()).command.commandId,
@@ -318,6 +396,7 @@ void main() {
         release.complete(snapshot);
 
         await peer.next<CommandReplicationMessageDependency>();
+        await peer.next<CommandReplicationMessageCommandAdvanced>();
         expect(
           (await peer.next<CommandReplicationMessageCommand>())
               .command
@@ -327,49 +406,25 @@ void main() {
       },
     );
 
-    test(
-      'a command committed during catch-up is acknowledged once received',
-      () async {
-        final store = MemoryEventStore();
-        final peer = _Peer(store);
-        await peer.next<CommandReplicationMessageDependency>();
-        await _seed(store, [_command('remote', 1)]);
-        peer.send(CommandReplicationMessageCommand(_command('remote', 1)));
-        expect(
-          (await peer.next<CommandReplicationMessageCommandAck>()).commandId,
-          const CommandId('remote', 1),
-        );
-        expect((await store.getState()).lastCommandLogPosition, 0);
-        peer.send(CommandReplicationMessageCommand(_command('remote', 2)));
-        expect(
-          (await peer.next<CommandReplicationMessageCommandAck>()).commandId,
-          const CommandId('remote', 2),
-        );
-      },
-    );
+    test('a duplicate produces no additional advancement', () async {
+      final store = MemoryEventStore();
+      await _seed(store, [_command('local', 1)]);
+      final peer = _Peer(store);
+      await peer.next<CommandReplicationMessageDependency>();
+      final duplicate = _command('local', 1, dependency: {'other': 1});
 
-    test(
-      'a conflicting duplicate is acknowledged without advancing the log',
-      () async {
-        final store = MemoryEventStore();
-        await _seed(store, [_command('local', 1)]);
-        final peer = _Peer(store);
-        await peer.next<CommandReplicationMessageDependency>();
-        final duplicate = _command('local', 1, dependency: {'other': 1});
+      peer.send(CommandReplicationMessageCommand(duplicate));
+      await _flush();
+      expect(peer.messages, hasLength(1));
 
-        peer.send(CommandReplicationMessageCommand(duplicate));
-        final ack = await peer.next<CommandReplicationMessageCommandAck>();
-
-        expect(ack.commandId, duplicate.commandId);
-        expect((await store.getState()).lastCommandLogPosition, 0);
-      },
-    );
+      expect((await store.getState()).lastCommandLogPosition, 0);
+    });
 
     for (final (name, command) in [
       ('sequence gap', _command('remote', 2)),
       ('missing dependency', _command('remote', 1, dependency: {'missing': 1})),
     ]) {
-      test('$name closes without an ACK', () async {
+      test('$name closes without an advancement', () async {
         final store = MemoryEventStore();
         await _seed(store, [_command('local', 1)]);
         final peer = _Peer(store);
@@ -380,7 +435,7 @@ void main() {
 
         expect(peer.failure, isA<OutOfOrderException>());
         expect(
-          peer.messages.whereType<CommandReplicationMessageCommandAck>(),
+          peer.messages.whereType<CommandReplicationMessageCommandAdvanced>(),
           isEmpty,
         );
         expect((await store.getState()).lastCommandLogPosition, 0);
@@ -405,24 +460,11 @@ void main() {
         expect(peer.failureStack, same(stack));
         expect(store.listeners, 0);
         expect(
-          peer.messages.whereType<CommandReplicationMessageCommandAck>(),
+          peer.messages.whereType<CommandReplicationMessageCommandAdvanced>(),
           isEmpty,
         );
       });
     }
-
-    test(
-      'commands without a local subscription close the connection',
-      () async {
-        final peer = _Peer(MemoryEventStore(), receive: false);
-
-        peer.send(CommandReplicationMessageCommand(_command('remote', 1)));
-        await peer.finished;
-
-        expect(peer.failure, isA<CommandReplicationException>());
-        expect(peer.messages, isEmpty);
-      },
-    );
 
     test(
       'a command arriving before the initial subscription is rejected',
@@ -448,7 +490,7 @@ void main() {
       },
     );
 
-    test('an ACK arriving before its command is sent is rejected', () async {
+    test('advancement during prefetch filters the returned IDs', () async {
       final store = _ControlledStore();
       await _append(store.store, 'local');
       final reading = Completer<void>();
@@ -457,23 +499,22 @@ void main() {
         reading.complete();
         return release.future;
       };
-      final peer = _Peer(store, receive: false);
+      final peer = _Peer(store);
       peer.send(CommandReplicationMessageDependency(CommandDependency()));
       await reading.future;
 
       peer.send(
-        const CommandReplicationMessageCommandAck(CommandId('local', 1)),
+        const CommandReplicationMessageCommandAdvanced(CommandId('local', 1)),
       );
       await _flush();
       release.complete([const CommandId('local', 1)]);
-      await peer.finished;
-
-      expect(peer.failure, isA<CommandReplicationException>());
-      expect(peer.messages, isEmpty);
+      await _flush();
+      expect(peer.stopped, isFalse);
+      expect(peer.messages, hasLength(1));
     });
 
     test('a repeated subscription closes the connection', () async {
-      final peer = _Peer(MemoryEventStore(), receive: false);
+      final peer = _Peer(MemoryEventStore());
       peer.send(CommandReplicationMessageDependency(CommandDependency()));
       peer.send(CommandReplicationMessageDependency(CommandDependency()));
 
@@ -481,25 +522,6 @@ void main() {
 
       expect(peer.failure, isA<CommandReplicationException>());
     });
-
-    for (final pending in [false, true]) {
-      test('unexpected ACK closes with pending command: $pending', () async {
-        final store = MemoryEventStore();
-        await _append(store, 'local');
-        final peer = _Peer(store, receive: false);
-        if (pending) {
-          peer.send(CommandReplicationMessageDependency(CommandDependency()));
-          await peer.next<CommandReplicationMessageCommand>();
-        }
-
-        peer.send(
-          const CommandReplicationMessageCommandAck(CommandId('unknown', 1)),
-        );
-        await peer.finished;
-
-        expect(peer.failure, isA<CommandReplicationException>());
-      });
-    }
 
     test(
       'channel errors stop the session and surface the original error',
@@ -516,11 +538,12 @@ void main() {
     );
 
     test(
-      'remote closure releases a pending ACK and store subscription',
+      'remote closure releases outstanding commands and store subscription',
       () async {
         final store = _ControlledStore();
         await _append(store.store, 'local');
-        final peer = _Peer(store, receive: false);
+        final peer = _Peer(store);
+        await peer.next<CommandReplicationMessageDependency>();
         peer.send(CommandReplicationMessageDependency(CommandDependency()));
         await peer.next<CommandReplicationMessageCommand>();
 
@@ -531,11 +554,37 @@ void main() {
 
         expect(peer.failure, isNull);
         expect(store.listeners, 0);
+        expect(peer.messages, hasLength(2));
+      },
+    );
+
+    test(
+      'closing waits for an active payload read and drops queued commands',
+      () async {
+        final store = _ControlledStore();
+        await _seed(store.store, [_command('local', 1), _command('local', 2)]);
+        final reading = Completer<void>();
+        final release = Completer<StoredCommand?>();
+        store.readCommand = (id) {
+          reading.complete();
+          return release.future;
+        };
+        final peer = _Peer(store);
+        await peer.next<CommandReplicationMessageDependency>();
+        peer.send(CommandReplicationMessageDependency(CommandDependency()));
+        await reading.future;
+        final closing = peer.replicator.close();
+        await _flush();
+        expect(peer.stopped, isFalse);
+        release.complete(_command('local', 1));
+        await closing;
+        await peer.finished;
+        expect(peer.failure, isNull);
         expect(peer.messages, hasLength(1));
       },
     );
 
-    test('closing during a save emits no late ACK', () async {
+    test('closing during a save emits no late advancement', () async {
       final store = _ControlledStore();
       final saving = Completer<void>();
       final release = Completer<void>();
@@ -549,6 +598,8 @@ void main() {
       peer.send(CommandReplicationMessageCommand(_command('remote', 1)));
       await saving.future;
 
+      peer.send(CommandReplicationMessageCommand(_command('remote', 2)));
+      await _flush();
       final closing = peer.replicator.close();
       release.complete();
       await closing;
@@ -556,7 +607,7 @@ void main() {
 
       expect(peer.failure, isNull);
       expect(
-        peer.messages.whereType<CommandReplicationMessageCommandAck>(),
+        peer.messages.whereType<CommandReplicationMessageCommandAdvanced>(),
         isEmpty,
       );
     });
@@ -660,23 +711,14 @@ class _Session {
 class _Link extends _Session {
   late final InMemoryCommandReplication replication;
 
-  _Link(
-    EventStoreReplication first,
-    EventStoreReplication second, {
-    bool peer1Receives = true,
-    bool peer2Receives = true,
-  }) {
+  _Link(EventStoreReplication first, EventStoreReplication second) {
     replication = InMemoryCommandReplication(
       store1: first,
       store2: second,
       logger: const NoopLogger(),
     );
-    observe(
-      replication.run(
-        peer1Receives: peer1Receives,
-        peer2Receives: peer2Receives,
-      ),
-    );
+    observe(replication.run());
+
     addTearDown(() async {
       await replication.close();
       await finished;
@@ -696,7 +738,7 @@ class _Peer extends _Session {
 
   _Peer(
     EventStoreReplication store, {
-    bool receive = true,
+    int? inFlight,
     StreamSink<Uint8List> Function(StreamSink<Uint8List>)? wrapSink,
   }) {
     final subscription = channel.foreign.stream.listen(
@@ -709,20 +751,32 @@ class _Peer extends _Session {
         _notify();
       },
     );
-    replicator = CommandReplicator(
-      channel: wrapSink == null
-          ? channel.local
-          : StreamChannel(channel.local.stream, wrapSink(channel.local.sink)),
-      eventStore: store,
-      logger: const NoopLogger(),
-    );
-    observe(replicator.run(receive: receive));
+    final local = wrapSink == null
+        ? channel.local
+        : StreamChannel(channel.local.stream, wrapSink(channel.local.sink));
+    replicator = inFlight == null
+        ? CommandReplicator(
+            channel: local,
+            eventStore: store,
+            logger: const NoopLogger(),
+          )
+        : CommandReplicator(
+            channel: local,
+            eventStore: store,
+            logger: const NoopLogger(),
+            inFlight: inFlight,
+          );
+    observe(replicator.run());
     addTearDown(() async {
       await replicator.close();
       await finished;
       await subscription.cancel();
     });
   }
+
+  void advance(int sequence) => send(
+    CommandReplicationMessageCommandAdvanced(CommandId('local', sequence)),
+  );
 
   void send(CommandReplicationMessage message) =>
       channel.foreign.sink.add(_codec.encode(message));

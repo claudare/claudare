@@ -40,6 +40,12 @@ class CommandDependency {
     return CommandDependency(values);
   }
 
+  /// Includes [commandId] without moving the actor's sequence backwards.
+  CommandDependency mergeVector(CommandId commandId) {
+    if (value(commandId.actor) >= commandId.sequence) return this;
+    return CommandDependency({..._values, commandId.actor: commandId.sequence});
+  }
+
   CommandDependency advance(CommandId commandId) {
     final expected = value(commandId.actor) + 1;
     if (commandId.sequence != expected) {

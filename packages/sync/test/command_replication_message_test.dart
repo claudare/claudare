@@ -17,9 +17,9 @@ void main() {
       },
     ),
     (
-      'invalid ACK fields',
+      'invalid advancement fields',
       {
-        'type': 'commandAck',
+        'type': 'commandAdvanced',
         'commandId': ['a', null],
       },
     ),
@@ -138,14 +138,17 @@ void main() {
     );
   });
 
-  test('command ACK preserves its ID through JSON', () {
-    const original = CommandReplicationMessageCommandAck(CommandId('local', 3));
+  test('command advancement preserves its ID through JSON', () {
+    const original = CommandReplicationMessageCommandAdvanced(
+      CommandId('local', 3),
+    );
 
     expect(original.toJson(), {
-      'type': 'commandAck',
+      'type': 'commandAdvanced',
       'commandId': ['local', 3],
     });
-    final decoded = _roundTrip(original) as CommandReplicationMessageCommandAck;
+    final decoded =
+        _roundTrip(original) as CommandReplicationMessageCommandAdvanced;
 
     expect(decoded.commandId, original.commandId);
   });

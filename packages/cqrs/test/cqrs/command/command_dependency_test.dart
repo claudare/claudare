@@ -4,6 +4,17 @@ import 'package:cqrs/cqrs.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('mergeVector retains the highest sequence for each actor', () {
+    final history = CommandDependency({'a': 2, 'b': 4});
+    final merged = history
+        .mergeVector(const CommandId('a', 5))
+        .mergeVector(const CommandId('b', 1))
+        .mergeVector(const CommandId('c', 3));
+
+    expect(merged.values, {'a': 5, 'b': 4, 'c': 3});
+    expect(history.values, {'a': 2, 'b': 4});
+  });
+
   test('command IDs reject malformed JSON length', () {
     expect(() => CommandId.fromJson(['alice']), throwsFormatException);
   });

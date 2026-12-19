@@ -272,7 +272,7 @@ void main() {
     await flushMessages();
 
     expect(await h.store.getStoredCommand(command.commandId), isNotNull);
-    expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+    expect(peer.messages.last, isA<CommandReplicationMessageCommandAdvanced>());
     await h.store.addStoredCommand(_command(actor: 'local'));
     peer.send(CommandReplicationMessageDependency(CommandDependency()));
     await flushMessages();
@@ -387,7 +387,10 @@ void main() {
       );
       peer.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+      expect(
+        peer.messages.last,
+        isA<CommandReplicationMessageCommandAdvanced>(),
+      );
       await h.clock.elapse(h.coordinator.reconnectInterval);
       expect(peer.peeringMessages, hasLength(2));
     },
@@ -542,7 +545,10 @@ void main() {
       expect(h.clock.activeTimers, 1);
       second.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      expect(second.messages.last, isA<CommandReplicationMessageCommandAck>());
+      expect(
+        second.messages.last,
+        isA<CommandReplicationMessageCommandAdvanced>(),
+      );
       _expectSafeLogs(h.logger);
     });
   }
@@ -568,7 +574,10 @@ void main() {
       );
       peer.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+      expect(
+        peer.messages.last,
+        isA<CommandReplicationMessageCommandAdvanced>(),
+      );
       _expectSafeLogs(h.logger);
     },
   );
@@ -638,7 +647,10 @@ void main() {
       h.store.save = null;
       peer.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+      expect(
+        peer.messages.last,
+        isA<CommandReplicationMessageCommandAdvanced>(),
+      );
     },
   );
 
@@ -702,7 +714,7 @@ void main() {
     expect(h.clock.activeTimers, 0);
     peer.send(CommandReplicationMessageCommand(_command()));
     await flushMessages();
-    expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+    expect(peer.messages.last, isA<CommandReplicationMessageCommandAdvanced>());
   });
 
   for (final cause in [
@@ -787,22 +799,25 @@ void main() {
     expect(h.clock.activeTimers, 0);
   });
 
-  test('close during a blocked store write prevents a late ACK', () async {
-    final h = await _Harness.create();
-    final save = Completer<void>();
-    h.store.save = (_) => save.future;
-    final peer = h.discover();
-    await flushMessages();
-    peer.send(CommandReplicationMessageCommand(_command()));
-    await flushMessages();
-    expect(h.store.saves, 1);
-    await _closePromptly(h);
-    await flushMessages();
-    expect(peer.closed, isTrue);
-    save.complete();
-    await flushMessages();
-    expect(peer.messages, hasLength(1));
-  });
+  test(
+    'close during a blocked store write prevents late advancement',
+    () async {
+      final h = await _Harness.create();
+      final save = Completer<void>();
+      h.store.save = (_) => save.future;
+      final peer = h.discover();
+      await flushMessages();
+      peer.send(CommandReplicationMessageCommand(_command()));
+      await flushMessages();
+      expect(h.store.saves, 1);
+      await _closePromptly(h);
+      await flushMessages();
+      expect(peer.closed, isTrue);
+      save.complete();
+      await flushMessages();
+      expect(peer.messages, hasLength(1));
+    },
+  );
 
   test('replacement proceeds while the old store write is blocked', () async {
     final h = await _Harness.create();

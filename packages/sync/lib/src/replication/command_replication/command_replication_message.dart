@@ -13,8 +13,8 @@ sealed class CommandReplicationMessage {
       'type': 'command',
       'command': command.toJson(),
     },
-    CommandReplicationMessageCommandAck(:final commandId) => {
-      'type': 'commandAck',
+    CommandReplicationMessageCommandAdvanced(:final commandId) => {
+      'type': 'commandAdvanced',
       'commandId': commandId.toJson(),
     },
   };
@@ -32,7 +32,7 @@ sealed class CommandReplicationMessage {
         'command' => CommandReplicationMessageCommand(
           StoredCommand.fromJson(json['command'] as Map<String, dynamic>),
         ),
-        'commandAck' => CommandReplicationMessageCommandAck(
+        'commandAdvanced' => CommandReplicationMessageCommandAdvanced(
           CommandId.fromJson(json['commandId'] as List<dynamic>),
         ),
         _ => throw FormatException(
@@ -56,16 +56,17 @@ class CommandReplicationMessageDependency extends CommandReplicationMessage {
   const CommandReplicationMessageDependency(this.version);
 }
 
-/// A complete command to save before acknowledging.
+/// A complete command to replicate.
 class CommandReplicationMessageCommand extends CommandReplicationMessage {
   final StoredCommand command;
 
   const CommandReplicationMessageCommand(this.command);
 }
 
-/// Confirms that saving the outstanding command succeeded.
-class CommandReplicationMessageCommandAck extends CommandReplicationMessage {
+/// Announces a committed command from any source.
+class CommandReplicationMessageCommandAdvanced
+    extends CommandReplicationMessage {
   final CommandId commandId;
 
-  const CommandReplicationMessageCommandAck(this.commandId);
+  const CommandReplicationMessageCommandAdvanced(this.commandId);
 }

@@ -37,7 +37,7 @@ void main() {
         ],
       ),
     ),
-    const CommandReplicationMessageCommandAck(CommandId('local', 2)),
+    const CommandReplicationMessageCommandAdvanced(CommandId('local', 2)),
   ]) {
     final type = message.toJson()['type'];
 

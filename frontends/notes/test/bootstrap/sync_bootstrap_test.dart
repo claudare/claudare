@@ -423,7 +423,10 @@ void main() {
     final published = system.eventStore.commandChanges.first;
     sqlite.releaseTransaction.complete();
     await published.timeout(const Duration(seconds: 5));
-    expect(messages.whereType<CommandReplicationMessageCommandAck>(), isEmpty);
+    expect(
+      messages.whereType<CommandReplicationMessageCommandAdvanced>(),
+      isEmpty,
+    );
     expect(bootstrap.syncCoordinator!.snapshot.activePeers, isEmpty);
   });
 }

@@ -33,14 +33,8 @@ class InMemoryCommandReplication {
   InMemoryCommandReplication._(this.peer1, this.peer2);
 
   /// Runs both peers until disconnection, surfacing either peer's failure.
-  Future<void> run({
-    bool peer1Receives = true,
-    bool peer2Receives = true,
-  }) async {
-    await Future.wait([
-      peer1.run(receive: peer1Receives),
-      peer2.run(receive: peer2Receives),
-    ]);
+  Future<void> run() async {
+    await Future.wait([peer1.run(), peer2.run()]);
   }
 
   /// Closes the running connection and waits for both peers to stop.
