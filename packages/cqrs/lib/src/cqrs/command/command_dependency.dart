@@ -1,5 +1,6 @@
 import 'package:cqrs/src/cqrs/command/command_id.dart';
 import 'package:pro_binary/pro_binary.dart';
+import 'package:pro_binary_ext/pro_binary_ext.dart';
 
 /// A compact contiguous causal history indexed by actor.
 class CommandDependency {
@@ -20,21 +21,15 @@ class CommandDependency {
   }
 
   void encode(BinaryWriter w) {
-    w.writeVarUint(_values.length);
-    for (final entry in _values.entries) {
+    w.writeMap(_values, (entry) {
       w.writeVarString(entry.key);
       w.writeVarUint(entry.value);
-    }
+    });
   }
 
-  factory decode(BinaryReader r) {
-    final count = r.readVarUint();
-    final values = <String, int>{};
-    for (var i = 0; i < count; i++) {
-      values[r.readVarString()] = r.readVarUint();
-    }
-    return CommandDependency(values);
-  }
+  factory decode(BinaryReader r) => CommandDependency(
+    r.readMap((r) => MapEntry(r.readVarString(), r.readVarUint())),
+  );
 
   int value(String actor) => _values[actor] ?? 0;
 
