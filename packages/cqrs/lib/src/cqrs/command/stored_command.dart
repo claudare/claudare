@@ -3,6 +3,7 @@ import 'package:cqrs/src/cqrs/command/command_id.dart';
 import 'package:cqrs/src/cqrs/event/encoded_event.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
 import 'package:pro_binary/pro_binary.dart';
+import 'package:pro_binary_ext/pro_binary_ext.dart';
 
 /// A command with its ordered events for replication.
 class StoredCommand {
@@ -44,7 +45,7 @@ class StoredCommand {
   void encode(BinaryWriter w) {
     commandId.encode(w);
     dependency.encode(w);
-    w.writeInt64(occuredAt.millisecondsSinceEpoch);
+    w.writeDateTime(occuredAt);
     w.writeVarUint(events.length);
     for (final event in events) {
       event.encode(w);
@@ -58,7 +59,7 @@ class StoredCommand {
   factory decode(BinaryReader r) => StoredCommand(
     commandId: CommandId.decode(r),
     dependency: CommandDependency.decode(r),
-    occuredAt: DateTime.fromMillisecondsSinceEpoch(r.readInt64()),
+    occuredAt: r.readDateTime(),
     events: List.generate(r.readVarUint(), (_) => StoredCommandEvent.decode(r)),
     blobs: List.generate(r.readVarUint(), (_) => BlobMetadata.decode(r)),
   );
