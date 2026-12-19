@@ -35,10 +35,9 @@ sealed class CommandReplicationMessage {
         ),
         _ => throw FormatException('Unknown type $type'),
       };
-    } on Exception catch (_) {
-      rethrow;
-    } catch (_, stack) {
-      // all reads can throw errors... Catch them here
+    } catch (error, stack) {
+      // Binary reads and command validation can reject malformed input.
+      if (error is! ArgumentError && error is! StateError) rethrow;
       Error.throwWithStackTrace(
         const FormatException('Invalid replication message'),
         stack,

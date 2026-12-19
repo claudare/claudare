@@ -1,21 +1,13 @@
-import 'dart:typed_data';
-
-import 'package:pro_binary/pro_binary.dart';
+import 'package:pro_binary_ext/pro_binary_ext.dart';
 
 import 'command_replication_message.dart';
 
-class CommandReplicationMessageCodec {
-  CommandReplicationMessageCodec();
-
-  Uint8List toBinary(CommandReplicationMessage message) {
-    return BinaryWriterPool.withWriter((writer) {
-      message.encode(writer);
-      return writer.takeBytes();
-    });
-  }
-
-  CommandReplicationMessage fromBinary(Uint8List bytes) {
-    final r = BinaryReader(bytes);
-    return CommandReplicationMessage.decode(r);
-  }
+/// Encodes and decodes command replication frames.
+class CommandReplicationMessageCodec
+    extends BinaryCodec<CommandReplicationMessage> {
+  CommandReplicationMessageCodec()
+    : super(
+        encode: (message, writer) => message.encode(writer),
+        decode: CommandReplicationMessage.decode,
+      );
 }
