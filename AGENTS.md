@@ -37,8 +37,8 @@ These instructions apply to the entire repository.
 
 ## Editing files
 
-- Use `apply_patch` for file edits instead of ad hoc Python, shell, or other
-  scripts that rewrite files.
+- Use tools to edit files instead of ad hoc Python, shell, or other scripts
+  that rewrite files.
 - Format Markdown with lines no wider than 80 characters.
 - Do not apply unrelated changes or bug fixes unless asked. Leave unexpected
   issues unedited and report them to the user. During planning, you may ask
