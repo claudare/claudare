@@ -5,14 +5,14 @@ import 'dart:typed_data';
 import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:stream_channel/stream_channel.dart';
-import 'package:sync/src/peer_protocol.dart';
+import 'package:sync/src/replication_session.dart';
 import 'package:test/test.dart';
 
-import 'echo_protocol_factory.dart';
+import 'echo_replicator.dart';
 
 void main() {
   late StreamController<Uint8List> incoming;
-  late PeerProtocolContext ctx;
+  late ReplicationSessionContext ctx;
   late List<String> sent;
 
   setUp(() {
@@ -20,7 +20,7 @@ void main() {
     final outgoing = StreamController<Uint8List>();
     sent = [];
     outgoing.stream.listen((data) => sent.add(utf8.decode(data)));
-    ctx = PeerProtocolContext(
+    ctx = ReplicationSessionContext(
       peer: PublicKey.staticValue(1),
       channel: StreamChannel(incoming.stream, outgoing.sink),
     );
@@ -91,7 +91,7 @@ void main() {
   });
 
   test('echo replies to pings and ignores pongs', () async {
-    EchoProtocolFactory(const NoopLogger(), 'hello').create(ctx);
+    EchoReplicationFactory(const NoopLogger(), 'hello').create(ctx);
     incoming.add(utf8.encode('ping'));
     incoming.add(utf8.encode('pong "hello"'));
     await incoming.close();

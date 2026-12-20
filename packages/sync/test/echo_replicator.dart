@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
-import 'package:sync/src/peer_protocol.dart';
+import 'package:sync/src/replication_session.dart';
 
 /// Example factory with shared logging and ping configuration.
-class EchoProtocolFactory implements ProtocolFactory {
+class EchoReplicationFactory implements ReplicationSessionFactory {
   final Logger logger;
   final String sendValue;
 
@@ -16,15 +16,15 @@ class EchoProtocolFactory implements ProtocolFactory {
   String get name => 'echo';
 
   @override
-  void create(PeerProtocolContext ctx) {
-    EchoProtocol(ctx, logger, sendValue);
+  void create(ReplicationSessionContext ctx) {
+    EchoReplicator(ctx, logger, sendValue);
   }
 }
 
 /// Sends periodic pings and replies once to each incoming ping.
-class EchoProtocol {
+class EchoReplicator {
   final Logger _logger;
-  final PeerProtocolContext _ctx;
+  final ReplicationSessionContext _ctx;
   final String _sendValue;
 
   new(this._ctx, this._logger, this._sendValue) {

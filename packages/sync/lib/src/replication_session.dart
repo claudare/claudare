@@ -5,7 +5,7 @@ import 'package:claudare_crypto/crypto.dart';
 import 'package:stream_channel/stream_channel.dart';
 
 /// Owns the channel and cleanup for one protocol session with [peer].
-class PeerProtocolContext {
+class ReplicationSessionContext {
   final PublicKey peer;
   final StreamChannel<Uint8List> _channel;
   final _done = Completer<void>();
@@ -102,9 +102,9 @@ class PeerProtocolContext {
 }
 
 /// Starts a protocol for each new peer session.
-abstract interface class ProtocolFactory {
+abstract interface class ReplicationSessionFactory {
   /// Protocol name on the wire.
   String get name;
 
-  void create(PeerProtocolContext ctx);
+  void create(ReplicationSessionContext ctx);
 }
