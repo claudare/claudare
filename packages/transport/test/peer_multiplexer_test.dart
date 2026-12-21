@@ -8,15 +8,20 @@ import 'package:transport/transport.dart';
 
 Future<void> flush() => Future<void>.delayed(Duration.zero);
 
+final codec = MultiplexMessage.codec;
+
 Uint8List frame(String protocol, String data, {int generation = 0}) =>
-    utf8.encode(
-      jsonEncode({
-        'protocol': protocol,
-        'type': 'data',
-        'generation': generation,
-        'data': base64Encode(utf8.encode(data)),
-      }),
+    codec.toBinary(
+      MultiplexMessageData(
+        protocol: protocol,
+        generation: generation,
+        data: utf8.encode(data),
+      ),
     );
+
+Uint8List resetFrame(String protocol, int generation) => codec.toBinary(
+  MultiplexMessageReset(protocol: protocol, generation: generation),
+);
 
 void main() {
   test('custom protocols reset independently over one connection', () async {
@@ -97,11 +102,7 @@ void main() {
       final mux = PeerMultiplexer(wire.local);
       wire.foreign.stream.listen(null);
       wire.foreign.sink.add(frame('custom', 'discarded'));
-      wire.foreign.sink.add(
-        utf8.encode(
-          jsonEncode({'protocol': 'custom', 'type': 'reset', 'generation': 5}),
-        ),
-      );
+      wire.foreign.sink.add(resetFrame('custom', 5));
       await flush();
       final channel = mux.channel('custom');
       final received = channel.stream.map(utf8.decode).toList();
@@ -297,24 +298,8 @@ void main() {
       final received = <String>[];
       replacement.stream.map(utf8.decode).listen(received.add);
       wire.foreign.sink.add(frame('commands', 'stale'));
-      wire.foreign.sink.add(
-        utf8.encode(
-          jsonEncode({
-            'protocol': 'commands',
-            'type': 'reset',
-            'generation': 0,
-          }),
-        ),
-      );
-      wire.foreign.sink.add(
-        utf8.encode(
-          jsonEncode({
-            'protocol': 'commands',
-            'type': 'reset',
-            'generation': 1,
-          }),
-        ),
-      );
+      wire.foreign.sink.add(resetFrame('commands', 0));
+      wire.foreign.sink.add(resetFrame('commands', 1));
       wire.foreign.sink.add(frame('commands', 'current', generation: 1));
       await flush();
       expect(mux.channel('commands'), same(replacement));
@@ -414,10 +399,8 @@ void main() {
     () async {
       final wire = StreamChannelController<Uint8List>();
       final mux = PeerMultiplexer(wire.local);
-      final frames = <Object?>[];
-      wire.foreign.stream.listen(
-        (bytes) => frames.add(jsonDecode(utf8.decode(bytes))),
-      );
+      final frames = <Uint8List>[];
+      wire.foreign.stream.listen(frames.add);
       final source = StreamController<Uint8List>();
       final adding = mux.channel('commands').sink.addStream(source.stream);
       source.add(utf8.encode('command'));
@@ -427,10 +410,7 @@ void main() {
       await flush();
       expect(
         frames,
-        unorderedEquals([
-          jsonDecode(utf8.decode(frame('commands', 'command'))),
-          jsonDecode(utf8.decode(frame('blobs', 'blob'))),
-        ]),
+        unorderedEquals([frame('commands', 'command'), frame('blobs', 'blob')]),
       );
       await mux.close();
     },
@@ -480,16 +460,12 @@ void main() {
     await Future.wait([commands, blobs, remoteDone]);
   });
 
-  for (final message in [
-    '{',
-    '[]',
-    '{}',
-    '{"protocol":"other","data":"x"}',
-    '{"protocol":"commands","type":"data","generation":0,"data":1}',
-    '{"protocol":"commands","type":"data","generation":0,"data":"!"}',
-    '{"protocol":"commands","type":"reset","generation":-1}',
+  for (final (description, bytes) in <(String, List<int>)>[
+    ('empty', []),
+    ('truncated data', [1, 1, 0x61, 0, 1]),
+    ('trailing reset bytes', [...resetFrame('commands', 1), 0xff]),
   ]) {
-    test('malformed envelope $message is discarded', () async {
+    test('malformed envelope with $description is discarded', () async {
       final wire = StreamChannelController<Uint8List>();
       final mux = PeerMultiplexer(wire.local);
       wire.foreign.stream.listen(null);
@@ -497,7 +473,7 @@ void main() {
       final blobs = mux.channel('blobs');
       final received = <String>[];
       commands.stream.map(utf8.decode).listen(received.add);
-      wire.foreign.sink.add(utf8.encode(message));
+      wire.foreign.sink.add(Uint8List.fromList(bytes));
       wire.foreign.sink.add(frame('commands', 'valid'));
       await flush();
       expect(mux.channel('commands'), same(commands));

@@ -1,8 +1,18 @@
-import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:pro_binary/pro_binary.dart';
+import 'package:pro_binary_ext/pro_binary_ext.dart';
 
 /// A payload or reset for one protocol session on a peer connection.
 sealed class MultiplexMessage {
+  static final codec = BinaryCodec<MultiplexMessage>(
+    encode: (v, w) => v.encode(w),
+    decode: MultiplexMessage.decode,
+  );
+
+  static const _data = 1;
+  static const _reset = 2;
+
   /// Wire protocol name. Blank names are rejected with [ArgumentError].
   final String protocol;
   final int generation;
@@ -17,47 +27,46 @@ sealed class MultiplexMessage {
     }
   }
 
-  Map<String, dynamic> toJson() => switch (this) {
-    MultiplexMessageData(:final data) => {
-      'protocol': protocol,
-      'type': 'data',
-      'generation': generation,
-      'data': base64Encode(data),
-    },
-    MultiplexMessageReset() => {
-      'protocol': protocol,
-      'type': 'reset',
-      'generation': generation,
-    },
-  };
-
-  /// Rejects malformed envelopes with [FormatException].
-  factory MultiplexMessage.fromJson(Object? value) {
-    if (value is! Map<String, dynamic>) {
-      throw const FormatException('Multiplex message must be an object');
+  void encode(BinaryWriter w) {
+    final type = switch (this) {
+      MultiplexMessageData() => _data,
+      MultiplexMessageReset() => _reset,
+    };
+    w.writeUint8(type);
+    w.writeVarString(protocol);
+    w.writeVarUint(generation);
+    if (this case MultiplexMessageData(:final data)) {
+      w.writeVarBytes(data);
     }
-    final protocol = value['protocol'];
-    if (protocol is! String || protocol.trim().isEmpty) {
-      throw const FormatException(
-        'Multiplex protocol must be a nonblank string',
+  }
+
+  /// Rejects malformed messages with [FormatException].
+  factory MultiplexMessage.decode(BinaryReader r) {
+    try {
+      final type = r.readUint8();
+      final protocol = r.readVarString();
+      final generation = r.readVarUint();
+      if (generation < 0) {
+        throw const FormatException('Multiplex generation must be positive');
+      }
+      return switch (type) {
+        _data => MultiplexMessageData(
+          protocol: protocol,
+          generation: generation,
+          data: Uint8List.fromList(r.readVarBytes()),
+        ),
+        _reset => MultiplexMessageReset(
+          protocol: protocol,
+          generation: generation,
+        ),
+        _ => throw FormatException('Unknown multiplex message type $type'),
+      };
+    } on ArgumentError catch (_, stackTrace) {
+      Error.throwWithStackTrace(
+        const FormatException('Invalid multiplex message'),
+        stackTrace,
       );
     }
-    final generation = value['generation'];
-    if (generation is! int || generation < 0) {
-      throw const FormatException('Multiplex generation must be nonnegative');
-    }
-    return switch (value['type']) {
-      'reset' => MultiplexMessageReset(
-        protocol: protocol,
-        generation: generation,
-      ),
-      'data' when value['data'] is String => MultiplexMessageData(
-        protocol: protocol,
-        generation: generation,
-        data: base64Decode(value['data'] as String),
-      ),
-      _ => throw const FormatException('Invalid multiplex message fields'),
-    };
   }
 }
 

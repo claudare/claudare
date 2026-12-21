@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:common/common.dart';
 import 'package:stream_channel/stream_channel.dart';
 
 import 'multiplex_message.dart';
@@ -65,9 +64,7 @@ class PeerMultiplexer {
     if (_closed) return;
     final MultiplexMessage envelope;
     try {
-      envelope = MultiplexMessage.fromJson(
-        JsonConverter.decode<Object?>(message),
-      );
+      envelope = MultiplexMessage.codec.fromBinary(message);
     } on FormatException {
       return;
     }
@@ -88,7 +85,7 @@ class PeerMultiplexer {
   void _send(MultiplexMessage message) {
     if (_closed) throw StateError('Peer connection is closed');
     try {
-      _peer.sink.add(JsonConverter.encode(message.toJson()));
+      _peer.sink.add(MultiplexMessage.codec.toBinary(message));
     } catch (error, stack) {
       _fail(error, stack);
       rethrow;
