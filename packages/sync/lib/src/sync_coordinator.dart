@@ -99,11 +99,7 @@ class SyncCoordinator {
     _snapshot = SyncSnapshot(
       connection: connection ?? _snapshot.connection,
       activePeers: _sessions.values
-          .where(
-            (session) =>
-                !session.closed &&
-                (session.commands.running || session.blobs.running),
-          )
+          .where((session) => !session.closed && session.multiplexer != null)
           .map((session) => session.peer.actor),
       lastFailure: failure ?? _snapshot.lastFailure,
       lastFailureAt: failure == null
@@ -314,6 +310,7 @@ class SyncCoordinator {
         _replicate(generation, session, session.blobs, _blobs);
       }
       _replicate(generation, session, session.peering, _peering);
+      _publish();
     } catch (error, stack) {
       logger.error(
         'Peer session ${session.number} admission failed (${error.runtimeType})',
@@ -377,26 +374,21 @@ class SyncCoordinator {
           channel: channel,
           factory: factory,
         );
-        void ended([Object? error, StackTrace? stack]) {
+        void failed(Object error, StackTrace stack) {
           if (!_admitted(generation, session) ||
               !identical(replication.context, ctx)) {
             return;
           }
-          if (error != null) {
-            logger.error(
-              'Peer session ${session.number} $label replication failed (${error.runtimeType})',
-              null,
-              stack,
-            );
-            _publish(failure: 'Sync $label replication failed');
-          } else if (replication != session.peering) {
-            _publish();
-          }
+          logger.error(
+            'Peer session ${session.number} $label replication failed (${error.runtimeType})',
+            null,
+            stack,
+          );
+          _publish(failure: 'Sync $label replication failed');
         }
 
-        unawaited(ctx.done.then<void>((_) => ended(), onError: ended));
+        unawaited(ctx.done.then<void>((_) {}, onError: failed));
         ctx.start();
-        if (replication != session.peering) _publish();
       }
 
       final previous = replication.context;
@@ -406,7 +398,6 @@ class SyncCoordinator {
         previous.close();
         replication.restart?.cancel();
         replication.restart = timerFactory(reconnectInterval, start);
-        if (replication != session.peering) _publish();
       }
     });
   }
@@ -473,6 +464,4 @@ class _Replication<Message> {
   Timer? restart;
 
   new(this.label);
-
-  bool get running => context?.closed == false;
 }

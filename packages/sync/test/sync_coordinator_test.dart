@@ -46,7 +46,7 @@ void main() {
     expect(peer.blobMessages.last, isA<BlobReplicationMessageMissing>());
   });
 
-  test('blob replication keeps a peer active during command failure', () async {
+  test('a command failure keeps a peer with blob storage active', () async {
     final h = await _Harness.create(blobStore: MemoryBlobStore());
     h.store.readState = () async => throw Exception('unavailable');
     h.discover();
@@ -252,7 +252,7 @@ void main() {
       h.coordinator.snapshot.lastFailure,
       'Sync command replication failed',
     );
-    expect(h.coordinator.snapshot.activePeers, isEmpty);
+    expect(h.coordinator.snapshot.activePeers, hasLength(1));
   });
 
   test('close publishes a final snapshot and closes diagnostics', () async {
@@ -569,7 +569,7 @@ void main() {
       await flushMessages();
       expect(peer.closed, isFalse);
       expect(h.transports.single.closes, 0);
-      expect(h.coordinator.snapshot.activePeers, isEmpty);
+      expect(h.coordinator.snapshot.activePeers, hasLength(1));
       await h.clock.elapse(SyncDefaults.reconnectInterval);
       expect(
         peer.messages.whereType<CommandReplicationMessageDependency>(),
