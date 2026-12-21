@@ -20,10 +20,4 @@ void main() {
       ),
     );
   });
-
-  test('allows trailing bytes when full consumption is disabled', () {
-    final bytes = Uint8List.fromList([42, 0]);
-
-    expect(codec.fromBinary(bytes, ensureAllRead: false), 42);
-  });
 }

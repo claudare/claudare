@@ -30,13 +30,12 @@ class BinaryCodec<T> {
 
   /// Decodes one value from [bytes].
   ///
-  /// Throws [FormatException] if bytes remain. Set [ensureAllRead] to false
-  /// to allow trailing bytes.
-  T fromBinary(Uint8List bytes, {bool ensureAllRead = true}) {
+  /// Throws [FormatException] if bytes remain.
+  T fromBinary(Uint8List bytes) {
     final reader = BinaryReader(bytes);
     final value = _decode(reader);
     final remaining = reader.availableBytes;
-    if (ensureAllRead && remaining > 0) {
+    if (remaining > 0) {
       throw FormatException(
         'Unexpected trailing bytes ($remaining)',
         null,
