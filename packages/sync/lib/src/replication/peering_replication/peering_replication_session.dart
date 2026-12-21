@@ -5,6 +5,7 @@ import 'package:peering/peering.dart';
 
 import '../../replication_session.dart';
 import 'peering_replication_message.dart';
+import 'peering_replication_message_codec.dart';
 
 /// Starts a snapshot exchange for each admitted peer.
 class PeeringReplicationFactory implements ReplicationSessionFactory {

@@ -20,4 +20,5 @@ export 'src/replication/command_replication/command_replicator.dart';
 
 // peering replication
 export 'src/replication/peering_replication/peering_replication_message.dart';
+export 'src/replication/peering_replication/peering_replication_message_codec.dart';
 export 'src/replication/peering_replication/peering_replication_session.dart';
