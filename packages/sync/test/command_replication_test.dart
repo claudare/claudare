@@ -717,7 +717,7 @@ class _Peer extends _Session {
 
   final channel = StreamChannelController<Uint8List>();
   final messages = <CommandReplicationMessage>[];
-  late final ReplicationSessionContext ctx;
+  late final ReplicationSessionContext<CommandReplicationMessage> ctx;
   Completer<void> _changed = Completer<void>();
   int _index = 0;
   bool _channelClosed = false;
@@ -743,10 +743,7 @@ class _Peer extends _Session {
     ctx = ReplicationSessionContext(
       peer: PublicKey.staticValue(1),
       channel: local,
-    );
-    observe(ctx.done);
-    ctx.start(
-      inFlight == null
+      factory: inFlight == null
           ? CommandReplicationFactory(
               eventStore: store,
               logger: const NoopLogger(),
@@ -757,6 +754,8 @@ class _Peer extends _Session {
               inFlight: inFlight,
             ),
     );
+    observe(ctx.done);
+    ctx.start();
     addTearDown(() async {
       ctx.close();
       await finished;

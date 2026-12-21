@@ -25,17 +25,21 @@ void main() {
     final first = ReplicationSessionContext(
       peer: PublicKey.staticValue(2),
       channel: channel.local,
+      factory: BlobReplicationFactory(
+        eventStore: firstEvents,
+        blobStore: firstBlobs,
+      ),
     );
     final second = ReplicationSessionContext(
       peer: PublicKey.staticValue(1),
       channel: channel.foreign,
+      factory: BlobReplicationFactory(
+        eventStore: secondEvents,
+        blobStore: secondBlobs,
+      ),
     );
-    first.start(
-      BlobReplicationFactory(eventStore: firstEvents, blobStore: firstBlobs),
-    );
-    second.start(
-      BlobReplicationFactory(eventStore: secondEvents, blobStore: secondBlobs),
-    );
+    first.start();
+    second.start();
     addTearDown(() async {
       commands.close();
       first.close();
@@ -155,18 +159,18 @@ class _Session {
     final ctx = ReplicationSessionContext(
       peer: PublicKey.staticValue(1),
       channel: channel.local,
-    );
-    final factory = BlobReplicationFactory(
-      eventStore: events,
-      blobStore: blobs,
-      timerFactory: clock.schedule,
+      factory: BlobReplicationFactory(
+        eventStore: events,
+        blobStore: blobs,
+        timerFactory: clock.schedule,
+      ),
     );
     final sub = channel.foreign.stream.listen(
       (data) => requests.add(
         (_codec.fromBinary(data) as BlobReplicationMessageRequest).blobId,
       ),
     );
-    ctx.start(factory);
+    ctx.start();
     addTearDown(() async {
       ctx.close();
       await ctx.done;

@@ -29,16 +29,17 @@ sealed class BlobReplicationMessage {
   factory decode(BinaryReader r) {
     try {
       final type = r.readUint8();
+      final blobId = r.readVarString();
       return switch (type) {
-        _request => BlobReplicationMessageRequest(blobId: r.readVarString()),
+        _request => BlobReplicationMessageRequest(blobId: blobId),
         _data => BlobReplicationMessageData(
-          blobId: r.readVarString(),
+          blobId: blobId,
           bytes: r.readVarBytes(),
         ),
-        _missing => BlobReplicationMessageMissing(blobId: r.readVarString()),
+        _missing => BlobReplicationMessageMissing(blobId: blobId),
         _ => throw FormatException('Unknown blob message type $type'),
       };
-    } on RangeError catch (_, stackTrace) {
+    } catch (_, stackTrace) {
       Error.throwWithStackTrace(
         const FormatException('Invalid blob replication message'),
         stackTrace,

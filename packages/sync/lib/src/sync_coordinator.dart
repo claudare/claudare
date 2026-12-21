@@ -10,8 +10,11 @@ import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
+import 'replication/blob_replication/blob_replication_message.dart';
 import 'replication/blob_replication/blob_replicator.dart';
+import 'replication/command_replication/command_replication_message.dart';
 import 'replication/command_replication/command_replicator.dart';
+import 'replication/peering_replication/peering_replication_message.dart';
 import 'replication/peering_replication/peering_replication_session.dart';
 import 'replication_session.dart';
 import 'sync_defaults.dart';
@@ -353,11 +356,11 @@ class SyncCoordinator {
     }
   }
 
-  void _replicate(
+  void _replicate<Message>(
     int generation,
     _PeerSession session,
-    _Replication replication,
-    ReplicationSessionFactory factory,
+    _Replication<Message> replication,
+    ReplicationSessionFactory<Message> factory,
   ) {
     final multiplexer = session.multiplexer!;
     final label = replication.label;
@@ -372,6 +375,7 @@ class SyncCoordinator {
         final ctx = replication.context = ReplicationSessionContext(
           peer: session.key,
           channel: channel,
+          factory: factory,
         );
         void ended([Object? error, StackTrace? stack]) {
           if (!_admitted(generation, session) ||
@@ -391,7 +395,7 @@ class SyncCoordinator {
         }
 
         unawaited(ctx.done.then<void>((_) => ended(), onError: ended));
-        ctx.start(factory);
+        ctx.start();
         if (replication != session.peering) _publish();
       }
 
@@ -453,19 +457,19 @@ class _PeerSession {
   late final PublicKey key;
   final incoming = StreamController<Uint8List>();
   StreamSubscription<Uint8List>? messages;
-  final commands = _Replication('command');
-  final blobs = _Replication('blob');
-  final peering = _Replication('peering');
+  final commands = _Replication<CommandReplicationMessage>('command');
+  final blobs = _Replication<BlobReplicationMessage>('blob');
+  final peering = _Replication<PeeringReplicationMessage>('peering');
   PeerMultiplexer? multiplexer;
   bool closed = false;
 
   _PeerSession(this.peer, this.number);
 }
 
-class _Replication {
+class _Replication<Message> {
   final String label;
   StreamSubscription<StreamChannel<Uint8List>>? sessions;
-  ReplicationSessionContext? context;
+  ReplicationSessionContext<Message>? context;
   Timer? restart;
 
   new(this.label);

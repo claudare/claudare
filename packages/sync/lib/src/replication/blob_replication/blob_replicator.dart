@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:cqrs/cqrs.dart';
 
@@ -10,11 +9,15 @@ import 'blob_replication_message.dart';
 import 'blob_replication_message_codec.dart';
 
 /// Starts a fresh pending blob scan for each peer. Stores remain caller-owned.
-class BlobReplicationFactory implements ReplicationSessionFactory {
+class BlobReplicationFactory
+    implements ReplicationSessionFactory<BlobReplicationMessage> {
   final EventStoreBlobReplication eventStore;
   final BlobStore blobStore;
   final Timer Function(Duration delay, void Function() callback) timerFactory;
   final Duration retryInterval;
+
+  @override
+  final codec = BlobReplicationMessageCodec();
 
   new({
     required this.eventStore,
@@ -31,16 +34,14 @@ class BlobReplicationFactory implements ReplicationSessionFactory {
   String get name => 'blobs';
 
   @override
-  void create(ReplicationSessionContext ctx) {
+  void create(ctx) {
     BlobReplicator(ctx, this);
   }
 }
 
 /// Pulls pending blobs and serves complete bytes over one protocol session.
 class BlobReplicator {
-  static final _codec = BlobReplicationMessageCodec();
-
-  final ReplicationSessionContext _ctx;
+  final ReplicationSessionContext<BlobReplicationMessage> _ctx;
   final BlobReplicationFactory _factory;
   final EventStoreBlobReplication _eventStore;
   final BlobStore _blobStore;
@@ -136,12 +137,11 @@ class BlobReplicator {
   Future<BlobReplicationMessage?> _request(String blobId) {
     final response = _response = Completer<BlobReplicationMessage?>();
     _requested = blobId;
-    _send(BlobReplicationMessageRequest(blobId: blobId));
+    _ctx.send(BlobReplicationMessageRequest(blobId: blobId));
     return response.future;
   }
 
-  FutureOr<void> _receive(Uint8List data) {
-    final message = _codec.fromBinary(data);
+  FutureOr<void> _receive(BlobReplicationMessage message) {
     if (message is BlobReplicationMessageRequest) {
       if (_serving) {
         throw const BlobReplicationException('Overlapping blob request');
@@ -163,15 +163,12 @@ class BlobReplicator {
     final bytes = await _blobStore.get(blobId);
     if (_ctx.closed) return;
     _serving = false;
-    _send(
+    _ctx.send(
       bytes == null
           ? BlobReplicationMessageMissing(blobId: blobId)
           : BlobReplicationMessageData(blobId: blobId, bytes: bytes),
     );
   }
-
-  void _send(BlobReplicationMessage message) =>
-      _ctx.send(_codec.toBinary(message));
 }
 
 // Peer-supplied IDs also serve as filenames in FileBlobStore.

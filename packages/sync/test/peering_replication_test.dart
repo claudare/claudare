@@ -43,8 +43,12 @@ void main() {
         (bytes) => initial.complete(codec.fromBinary(bytes)),
       );
       addTearDown(messages.cancel);
-      final ctx = ReplicationSessionContext(peer: remote, channel: wire.local);
-      ctx.start(PeeringReplicationFactory(peering));
+      final ctx = ReplicationSessionContext(
+        peer: remote,
+        channel: wire.local,
+        factory: PeeringReplicationFactory(peering),
+      );
+      ctx.start();
       addTearDown(() {
         ctx.close();
         return ctx.done;

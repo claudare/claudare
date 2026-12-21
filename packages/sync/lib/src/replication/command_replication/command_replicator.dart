@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
@@ -11,10 +10,14 @@ import 'command_replication_message.dart';
 import 'command_replication_message_codec.dart';
 
 /// Starts command exchanges with at most [inFlight] outstanding commands per peer.
-class CommandReplicationFactory implements ReplicationSessionFactory {
+class CommandReplicationFactory
+    implements ReplicationSessionFactory<CommandReplicationMessage> {
   final EventStoreReplication eventStore;
   final Logger logger;
   final int inFlight;
+
+  @override
+  final codec = CommandReplicationMessageCodec();
 
   new({required this.eventStore, required this.logger, this.inFlight = 5}) {
     if (inFlight <= 0) throw ArgumentError.value(inFlight, 'inFlight');
@@ -24,16 +27,14 @@ class CommandReplicationFactory implements ReplicationSessionFactory {
   String get name => 'commands';
 
   @override
-  void create(ReplicationSessionContext ctx) {
+  void create(ctx) {
     CommandReplicator(ctx, this);
   }
 }
 
 /// Exchanges commands with one peer. Each writer must own a unique actor ID.
 class CommandReplicator {
-  static final _codec = CommandReplicationMessageCodec();
-
-  final ReplicationSessionContext _ctx;
+  final ReplicationSessionContext<CommandReplicationMessage> _ctx;
   final EventStoreReplication _eventStore;
   final int _limit;
   final _queue = Queue<CommandId>();
@@ -53,12 +54,12 @@ class CommandReplicator {
   new(this._ctx, CommandReplicationFactory factory)
     : _eventStore = factory.eventStore,
       _limit = factory.inFlight {
-    _ctx.listen(_onData);
+    _ctx.listen(_receive);
     if (_ctx.closed) return;
     final changes = _eventStore.commandChanges.listen((change) {
       unawaited(
         _ctx.guard(() {
-          _send(CommandReplicationMessageCommandAdvanced(change.commandId));
+          _ctx.send(CommandReplicationMessageCommandAdvanced(change.commandId));
           _hasMore = true;
           _pump();
         }),
@@ -82,7 +83,7 @@ class CommandReplicator {
       final state = await _eventStore.getState();
       if (_ctx.closed) return;
       _receiving = true;
-      _send(CommandReplicationMessageDependency(state.logVersion));
+      _ctx.send(CommandReplicationMessageDependency(state.logVersion));
       if (_ctx.closed) return;
       changes.resume();
       _pump();
@@ -93,8 +94,8 @@ class CommandReplicator {
     });
   }
 
-  void _onData(Uint8List data) {
-    switch (_codec.fromBinary(data)) {
+  void _receive(CommandReplicationMessage message) {
+    switch (message) {
       case CommandReplicationMessageDependency(:final version):
         if (_peerSubscribed) {
           throw const CommandReplicationException('Repeated subscription');
@@ -182,10 +183,7 @@ class CommandReplicator {
         );
       }
       _inFlight.add(id);
-      _send(CommandReplicationMessageCommand(command));
+      _ctx.send(CommandReplicationMessageCommand(command));
     }
   }
-
-  void _send(CommandReplicationMessage message) =>
-      _ctx.send(_codec.toBinary(message));
 }

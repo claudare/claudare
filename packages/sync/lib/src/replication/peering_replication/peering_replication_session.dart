@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:peering/peering.dart';
 
@@ -8,8 +7,12 @@ import 'peering_replication_message.dart';
 import 'peering_replication_message_codec.dart';
 
 /// Starts a snapshot exchange for each admitted peer.
-class PeeringReplicationFactory implements ReplicationSessionFactory {
+class PeeringReplicationFactory
+    implements ReplicationSessionFactory<PeeringReplicationMessage> {
   final Peering peering;
+
+  @override
+  final codec = PeeringReplicationMessageCodec();
 
   new(this.peering);
 
@@ -17,15 +20,14 @@ class PeeringReplicationFactory implements ReplicationSessionFactory {
   String get name => 'peering';
 
   @override
-  void create(ReplicationSessionContext ctx) {
+  void create(ctx) {
     PeeringReplicationSession(ctx, peering);
   }
 }
 
 /// Merges snapshots in order and forwards changes from other sources.
 class PeeringReplicationSession {
-  final _codec = PeeringReplicationMessageCodec();
-  final ReplicationSessionContext _ctx;
+  final ReplicationSessionContext<PeeringReplicationMessage> _ctx;
   final Peering _peering;
 
   new(this._ctx, this._peering) {
@@ -40,13 +42,9 @@ class PeeringReplicationSession {
 
   void _send() {
     final message = PeeringReplicationMessage(_peering.getReplicationData());
-    _ctx.send(_codec.toBinary(message));
+    _ctx.send(message);
   }
 
-  Future<void> _receive(Uint8List bytes) async {
-    switch (_codec.fromBinary(bytes)) {
-      case PeeringReplicationMessage(:final state):
-        await _peering.mergeReplicationData(state, source: _ctx.peer);
-    }
-  }
+  Future<void> _receive(PeeringReplicationMessage message) =>
+      _peering.mergeReplicationData(message.state, source: _ctx.peer);
 }

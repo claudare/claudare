@@ -8,8 +8,8 @@ import 'package:sync/sync.dart';
 
 /// Connects two [CommandReplicator]s through an asynchronous in-memory channel.
 class InMemoryCommandReplication {
-  final ReplicationSessionContext peer1;
-  final ReplicationSessionContext peer2;
+  final ReplicationSessionContext<CommandReplicationMessage> peer1;
+  final ReplicationSessionContext<CommandReplicationMessage> peer2;
 
   /// Completes when both peers stop, surfacing either peer's failure.
   final Future<void> done;
@@ -23,13 +23,15 @@ class InMemoryCommandReplication {
     final first = ReplicationSessionContext(
       peer: PublicKey.staticValue(2),
       channel: channel.local,
+      factory: CommandReplicationFactory(eventStore: store1, logger: logger),
     );
     final second = ReplicationSessionContext(
       peer: PublicKey.staticValue(1),
       channel: channel.foreign,
+      factory: CommandReplicationFactory(eventStore: store2, logger: logger),
     );
-    first.start(CommandReplicationFactory(eventStore: store1, logger: logger));
-    second.start(CommandReplicationFactory(eventStore: store2, logger: logger));
+    first.start();
+    second.start();
     return InMemoryCommandReplication._(first, second);
   }
 

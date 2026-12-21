@@ -22,7 +22,7 @@ void main() {
     final aPeers = <PeerTransport>[];
     final bPeers = <PeerTransport>[];
     final stores = [MemoryEventStore(), MemoryEventStore()];
-    final sessions = <ReplicationSessionContext>[];
+    final sessions = <ReplicationSessionContext<CommandReplicationMessage>>[];
 
     void startReplication(
       MemoryTransport transport,
@@ -37,13 +37,12 @@ void main() {
           final ctx = ReplicationSessionContext(
             peer: PublicKey.staticValue(peer.actor == 'a' ? 1 : 2),
             channel: channel,
-          );
-          ctx.start(
-            CommandReplicationFactory(
+            factory: CommandReplicationFactory(
               eventStore: store,
               logger: const NoopLogger(),
             ),
           );
+          ctx.start();
           sessions.add(ctx);
         });
       });
