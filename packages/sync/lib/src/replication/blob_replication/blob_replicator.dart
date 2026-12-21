@@ -39,7 +39,7 @@ class BlobReplicationFactory implements ReplicationSessionFactory {
 /// Pulls pending blobs and serves complete bytes over one protocol session.
 /// Null storage disables downloads and responds to requests with missing.
 class BlobReplicator {
-  static const _codec = BlobReplicationMessageCodec();
+  static final _codec = BlobReplicationMessageCodec();
 
   final ReplicationSessionContext _ctx;
   final BlobReplicationFactory _factory;
@@ -142,7 +142,7 @@ class BlobReplicator {
   }
 
   FutureOr<void> _receive(Uint8List data) {
-    final message = _codec.decode(data);
+    final message = _codec.fromBinary(data);
     if (message is BlobReplicationMessageRequest) {
       if (_serving) {
         throw const BlobReplicationException('Overlapping blob request');
@@ -172,7 +172,7 @@ class BlobReplicator {
   }
 
   void _send(BlobReplicationMessage message) =>
-      _ctx.send(_codec.encode(message));
+      _ctx.send(_codec.toBinary(message));
 }
 
 // Peer-supplied IDs also serve as filenames in FileBlobStore.

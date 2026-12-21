@@ -1,37 +1,49 @@
-import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:pro_binary/pro_binary.dart';
 
 /// A request or response exchanged within one blob replication session.
 sealed class BlobReplicationMessage {
+  static const _request = 1;
+  static const _data = 2;
+  static const _missing = 3;
+
   final String blobId;
 
   const BlobReplicationMessage({required this.blobId});
 
-  Map<String, dynamic> toJson() => switch (this) {
-    BlobReplicationMessageRequest() => {'type': 'request', 'blobId': blobId},
-    BlobReplicationMessageData(:final bytes) => {
-      'type': 'data',
-      'blobId': blobId,
-      'bytes': base64Encode(bytes),
-    },
-    BlobReplicationMessageMissing() => {'type': 'missing', 'blobId': blobId},
-  };
-
-  /// Rejects malformed messages and invalid base64 with [FormatException].
-  factory BlobReplicationMessage.fromJson(Object? value) {
-    if (value is! Map<String, dynamic> || value['blobId'] is! String) {
-      throw const FormatException('Blob message requires a string blobId');
-    }
-    final blobId = value['blobId'] as String;
-    return switch (value['type']) {
-      'request' => BlobReplicationMessageRequest(blobId: blobId),
-      'data' when value['bytes'] is String => BlobReplicationMessageData(
-        blobId: blobId,
-        bytes: base64Decode(value['bytes'] as String),
-      ),
-      'missing' => BlobReplicationMessageMissing(blobId: blobId),
-      _ => throw const FormatException('Invalid blob message fields'),
+  void encode(BinaryWriter w) {
+    final type = switch (this) {
+      BlobReplicationMessageRequest() => _request,
+      BlobReplicationMessageData() => _data,
+      BlobReplicationMessageMissing() => _missing,
     };
+    w.writeUint8(type);
+    w.writeVarString(blobId);
+    if (this case BlobReplicationMessageData(:final bytes)) {
+      w.writeVarBytes(bytes);
+    }
+  }
+
+  /// Rejects malformed messages with [FormatException].
+  factory decode(BinaryReader r) {
+    try {
+      final type = r.readUint8();
+      return switch (type) {
+        _request => BlobReplicationMessageRequest(blobId: r.readVarString()),
+        _data => BlobReplicationMessageData(
+          blobId: r.readVarString(),
+          bytes: r.readVarBytes(),
+        ),
+        _missing => BlobReplicationMessageMissing(blobId: r.readVarString()),
+        _ => throw FormatException('Unknown blob message type $type'),
+      };
+    } on RangeError catch (_, stackTrace) {
+      Error.throwWithStackTrace(
+        const FormatException('Invalid blob replication message'),
+        stackTrace,
+      );
+    }
   }
 }
 

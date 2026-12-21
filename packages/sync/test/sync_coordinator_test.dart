@@ -1017,6 +1017,7 @@ class _Transport implements Transport {
 
 class _Peer {
   static final _commandCodec = CommandReplicationMessageCodec();
+  static final _blobCodec = BlobReplicationMessageCodec();
 
   final peeringMessages = <PeeringReplicationMessage>[];
   final blobMessages = <BlobReplicationMessage>[];
@@ -1037,8 +1038,7 @@ class _Peer {
     multiplexer.sessions('blobs').listen((session) {
       blobSessions++;
       session.stream.listen(
-        (value) =>
-            blobMessages.add(const BlobReplicationMessageCodec().decode(value)),
+        (value) => blobMessages.add(_blobCodec.fromBinary(value)),
       );
     });
     unawaited(channel.foreign.sink.done.then((_) => closed = true));
@@ -1054,10 +1054,8 @@ class _Peer {
   void send(CommandReplicationMessage message) =>
       multiplexer.channel('commands').sink.add(_commandCodec.toBinary(message));
 
-  void sendBlob(BlobReplicationMessage message) => multiplexer
-      .channel('blobs')
-      .sink
-      .add(const BlobReplicationMessageCodec().encode(message));
+  void sendBlob(BlobReplicationMessage message) =>
+      multiplexer.channel('blobs').sink.add(_blobCodec.toBinary(message));
 
   void sendPeering(PeeringReplicationMessage message) => multiplexer
       .channel('peering')

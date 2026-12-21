@@ -140,7 +140,7 @@ StoredCommand _command(
 );
 
 class _Session {
-  static const _codec = BlobReplicationMessageCodec();
+  static final _codec = BlobReplicationMessageCodec();
 
   final channel = StreamChannelController<Uint8List>();
   final events = MemoryEventStore();
@@ -163,7 +163,7 @@ class _Session {
     );
     final sub = channel.foreign.stream.listen(
       (data) => requests.add(
-        (_codec.decode(data) as BlobReplicationMessageRequest).blobId,
+        (_codec.fromBinary(data) as BlobReplicationMessageRequest).blobId,
       ),
     );
     ctx.start(factory);
@@ -180,7 +180,7 @@ class _Session {
   }
 
   void send(BlobReplicationMessage message) =>
-      channel.foreign.sink.add(_codec.encode(message));
+      channel.foreign.sink.add(_codec.toBinary(message));
 
   void respond(String id) => send(
     BlobReplicationMessageData(blobId: id, bytes: Uint8List.fromList([1])),

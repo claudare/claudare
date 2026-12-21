@@ -1,16 +1,12 @@
-import 'dart:typed_data';
-
-import 'package:common/common.dart';
+import 'package:pro_binary_ext/pro_binary_ext.dart';
 
 import 'blob_replication_message.dart';
 
-/// Encodes and decodes [BlobReplicationMessage]s as UTF-8 JSON.
-class BlobReplicationMessageCodec {
-  const BlobReplicationMessageCodec();
-
-  Uint8List encode(BlobReplicationMessage message) =>
-      JsonConverter.encode(message.toJson());
-
-  BlobReplicationMessage decode(Uint8List bytes) =>
-      BlobReplicationMessage.fromJson(JsonConverter.decode<Object?>(bytes));
+/// Encodes and decodes blob replication frames.
+class BlobReplicationMessageCodec extends BinaryCodec<BlobReplicationMessage> {
+  BlobReplicationMessageCodec()
+    : super(
+        encode: (message, writer) => message.encode(writer),
+        decode: BlobReplicationMessage.decode,
+      );
 }
