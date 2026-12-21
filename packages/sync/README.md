@@ -8,8 +8,9 @@ For direct use, create a `ReplicationSessionContext` for each peer channel.
 Start it with the matching replication factory and observe `done` for failures
 and cleanup. Reuse the factory across connections.
 
-Use the `transport` package for peer connections and multiplexing. Injected
-stores remain caller-owned, and connection status does not indicate
+Use the `transport` package for peer connections.
+
+Injected stores remain caller-owned, and connection status does not indicate
 synchronization progress.
 
 The coordinator reapplies saved proxy settings as they change. A transport

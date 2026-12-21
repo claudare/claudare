@@ -1,5 +1,5 @@
 name: transport
-description: Peer transport contracts and multiplexing.
+description: Peer transport contracts for binary channels.
 version: 1.0.0
 publish_to: none
 resolution: workspace
@@ -8,10 +8,7 @@ environment:
   sdk: ^3.13.4
 
 dependencies:
-  pro_binary: ^6.1.1
-  pro_binary_ext: ^1.0.0
   stream_channel: ^2.1.4
 
 dev_dependencies:
   lints: ^6.0.0
-  test: ^1.25.6

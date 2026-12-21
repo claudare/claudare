@@ -10,6 +10,7 @@ import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
+import 'multiplexer/protocol_multiplexer.dart';
 import 'replication/blob_replication/blob_replication_message.dart';
 import 'replication/blob_replication/blob_replicator.dart';
 import 'replication/command_replication/command_replication_message.dart';
@@ -299,7 +300,7 @@ class SyncCoordinator {
         return;
       }
       logger.debug('Peer session ${session.number} admitted');
-      session.multiplexer = PeerMultiplexer(
+      session.multiplexer = ProtocolMultiplexer(
         StreamChannel<Uint8List>(
           session.incoming.stream,
           session.peer.channel.sink,
@@ -451,7 +452,7 @@ class _PeerSession {
   final commands = _Replication<CommandReplicationMessage>('command');
   final blobs = _Replication<BlobReplicationMessage>('blob');
   final peering = _Replication<PeeringReplicationMessage>('peering');
-  PeerMultiplexer? multiplexer;
+  ProtocolMultiplexer? multiplexer;
   bool closed = false;
 
   _PeerSession(this.peer, this.number);

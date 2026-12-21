@@ -31,7 +31,7 @@ void main() {
     ) {
       transport.peerTransports.listen((peer) {
         peers.add(peer);
-        final multiplexer = PeerMultiplexer(peer.channel);
+        final multiplexer = ProtocolMultiplexer(peer.channel);
         multiplexer.sessions('commands').listen((channel) {
           if (!identical(channel, multiplexer.channel('commands'))) return;
           final ctx = ReplicationSessionContext(

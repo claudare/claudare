@@ -11,7 +11,6 @@ import 'package:notes/application/note_system.dart';
 import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
 import 'package:time_provider/time_provider.dart';
-import 'package:transport/transport.dart';
 import 'package:transport_test/transport_test.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 import 'package:support_directory/support_directory.dart';
@@ -237,7 +236,7 @@ void main() {
           firstActor: system.identity.publicKey.toString(),
           secondActor: remote.ownPublicKey.toString(),
         );
-        final mux = PeerMultiplexer(pair.second.channel);
+        final mux = ProtocolMultiplexer(pair.second.channel);
         addTearDown(mux.close);
         final channel = mux.channel('peering');
         final initial = Completer<void>();
@@ -249,7 +248,7 @@ void main() {
           firstActor: system.identity.publicKey.toString(),
           secondActor: observer.ownPublicKey.toString(),
         );
-        final observerMux = PeerMultiplexer(observerPair.second.channel);
+        final observerMux = ProtocolMultiplexer(observerPair.second.channel);
         addTearDown(observerMux.close);
         final observerMessages = StreamIterator(
           observerMux.channel('peering').stream,
@@ -390,7 +389,8 @@ void main() {
       secondActor: _actor(2),
     );
     final codec = CommandReplicationMessageCodec();
-    final commands = PeerMultiplexer(pair.second.channel).channel('commands');
+    final commands = ProtocolMultiplexer(pair.second.channel)
+        .channel('commands');
     final subscribed = Completer<void>();
     final messages = <CommandReplicationMessage>[];
     final subscription = commands.stream.listen((message) {

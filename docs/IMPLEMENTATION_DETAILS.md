@@ -13,8 +13,8 @@ Important workspace packages are listed below.
 | `cqrs` | Commands, events, blobs, projections, and runtime |
 | `crdt` | Text CRDT, editor binding, and timestamp helpers |
 | `peering` | Actor identities, pairing, and peer membership |
-| `sync` | Command and blob replication |
-| `transport` | Peer discovery, channels, and protocol multiplexing |
+| `sync` | Command and blob replication, protocol multiplexing |
+| `transport` | Peer discovery and binary channels |
 | `id_generator` | ID generation |
 | `time_provider` | System and deterministic clocks |
 | `claudare_logging` | Explicit logging contracts and implementations |

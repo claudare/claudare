@@ -1,5 +1,6 @@
 library;
 
+export 'src/multiplexer/protocol_multiplexer.dart';
 export 'src/replication_session.dart';
 export 'src/sync_coordinator.dart';
 export 'src/sync_defaults.dart';

@@ -11,14 +11,14 @@ import 'multiplex_message.dart';
 /// connection's keepalive and timeout remain shared. Transport failure or
 /// [close] ends all protocols. Malformed envelopes and messages for
 /// unregistered protocols are discarded.
-class PeerMultiplexer {
+class ProtocolMultiplexer {
   final StreamChannel<Uint8List> _peer;
   final _done = Completer<void>();
   final Map<String, _Protocol> _protocols = {};
   late final StreamSubscription<Uint8List> _subscription;
   bool _closed = false;
 
-  PeerMultiplexer(this._peer) {
+  ProtocolMultiplexer(this._peer) {
     unawaited(
       _done.future.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
     );
@@ -119,7 +119,7 @@ class PeerMultiplexer {
 }
 
 class _Protocol {
-  final PeerMultiplexer owner;
+  final ProtocolMultiplexer owner;
   final String name;
   final sessions = StreamController<StreamChannel<Uint8List>>();
   late _ProtocolSession current;

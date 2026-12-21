@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
-import 'package:transport/transport.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
 import 'proxy_transport_test_helper.dart';
@@ -60,41 +59,19 @@ void main() {
     });
   }
 
-  test('logical channels share one session, keepalive, and timeout', () async {
+  test('keepalives leave the original peer channel usable', () async {
     await connect();
-    final left = PeerMultiplexer(a.peers.single.channel);
-    final right = PeerMultiplexer(b.peers.single.channel);
-    final commands = <Uint8List>[];
-    final blobs = <Uint8List>[];
-    final commandsDone = Completer<void>();
-    final blobsDone = Completer<void>();
-    right
-        .channel('commands')
-        .stream
-        .listen(commands.add, onDone: commandsDone.complete);
-    right.channel('blobs').stream.listen(blobs.add, onDone: blobsDone.complete);
-    left.channel('commands').sink.add(Uint8List(0));
-    left.channel('blobs').sink.add(Uint8List.fromList([0, 128, 255]));
-    await flushMessages();
-    expect(commands, [[]]);
-    expect(blobs, [
-      [0, 128, 255],
-    ]);
-    final frames = proxy.sent
-        .map((sent) => sent.message)
-        .whereType<TransportMessageData>();
-    expect(frames.map((frame) => frame.sessionId).toSet(), hasLength(1));
+    final left = a.peers.single.channel;
+    final right = b.peers.single.channel;
+    final received = <Uint8List>[];
+    right.stream.listen(received.add);
+
     await clock.elapse(ProxyTransportDefaults.sessionTimeout * 2);
-    expect(a.peers, hasLength(1));
-    expect(b.peers, hasLength(1));
-    expect(commandsDone.isCompleted, isFalse);
-    expect(blobsDone.isCompleted, isFalse);
-    proxy.drop = (sent) => sent.message is TransportMessageKeepalive;
-    await clock.elapse(ProxyTransportDefaults.sessionTimeout);
-    await Future.wait([commandsDone.future, blobsDone.future]);
-    expect(proxy.connections.keys, unorderedEquals(['a', 'b']));
-    await left.close();
-    await right.close();
+    final payload = Uint8List.fromList([0, 128, 255]);
+    left.sink.add(payload);
+    await flushMessages();
+
+    expect(received, [payload]);
   });
 
   test('ignores its own discovery and isolates groups', () async {

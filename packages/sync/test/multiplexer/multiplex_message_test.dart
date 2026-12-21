@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:sync/src/multiplexer/multiplex_message.dart';
 import 'package:test/test.dart';
-import 'package:transport/transport.dart';
 
 void main() {
   final codec = MultiplexMessage.codec;

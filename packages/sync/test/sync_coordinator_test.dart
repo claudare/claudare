@@ -1030,10 +1030,10 @@ class _Peer {
   final channel = StreamChannelController<Uint8List>();
   final messages = <CommandReplicationMessage>[];
   bool closed = false;
-  late final PeerMultiplexer multiplexer;
+  late final ProtocolMultiplexer multiplexer;
 
   _Peer() {
-    multiplexer = PeerMultiplexer(channel.foreign);
+    multiplexer = ProtocolMultiplexer(channel.foreign);
     multiplexer.sessions('peering').listen((session) {
       if (!identical(multiplexer.channel('peering'), session)) return;
       session.stream.listen((value) {
