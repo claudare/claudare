@@ -4,6 +4,10 @@ Command, blob, and peering replication. Use a coordinator for background
 operation, or combine a transport and replicator directly when the application
 needs to control them.
 
+For direct use, create a `ReplicationSessionContext` for each peer channel.
+Start it with the matching replication factory and observe `done` for failures
+and cleanup. Reuse the factory across connections.
+
 Use the `transport` package for peer connections and multiplexing. Injected
 stores remain caller-owned, and connection status does not indicate
 synchronization progress.

@@ -26,6 +26,13 @@ void main() {
     );
   });
 
+  test('a setup failure survives a cleanup failure', () async {
+    final error = Exception('startup');
+    final result = expectLater(ctx.done, throwsA(same(error)));
+    ctx.start(_FailingFactory(error));
+    await result;
+  });
+
   test('failure before listening preserves the first error', () async {
     final error = Exception('startup');
     final result = expectLater(ctx.done, throwsA(same(error)));
@@ -91,7 +98,7 @@ void main() {
   });
 
   test('echo replies to pings and ignores pongs', () async {
-    EchoReplicationFactory(const NoopLogger(), 'hello').create(ctx);
+    ctx.start(EchoReplicationFactory(const NoopLogger(), 'hello'));
     incoming.add(utf8.encode('ping'));
     incoming.add(utf8.encode('pong "hello"'));
     await incoming.close();
@@ -105,4 +112,19 @@ void main() {
     ctx.close();
     await ctx.done;
   });
+}
+
+class _FailingFactory implements ReplicationSessionFactory {
+  final Exception error;
+
+  new(this.error);
+
+  @override
+  String get name => 'failing';
+
+  @override
+  void create(ReplicationSessionContext ctx) {
+    ctx.onClose(() => throw Exception('cleanup'));
+    throw error;
+  }
 }

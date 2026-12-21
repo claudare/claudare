@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:cqrs/cqrs_test_utils.dart';
@@ -103,9 +104,9 @@ void main() {
         final link = _Link(first, second);
         await saving.future;
 
-        final closing = link.replication.peer1.close();
+        link.replication.peer1.close();
         release.complete();
-        await closing;
+        await link.replication.peer1.done;
         await link.finished;
 
         expect(link.failure, isNull);
@@ -578,11 +579,10 @@ void main() {
         await peer.next<CommandReplicationMessageDependency>();
         peer.send(CommandReplicationMessageDependency(CommandDependency()));
         await reading.future;
-        final closing = peer.replicator.close();
+        peer.ctx.close();
         await _flush();
         expect(peer.stopped, isFalse);
         release.complete(_command('local', 1));
-        await closing;
         await peer.finished;
         expect(peer.failure, isNull);
         expect(peer.messages, hasLength(1));
@@ -605,9 +605,8 @@ void main() {
 
       peer.send(CommandReplicationMessageCommand(_command('remote', 2)));
       await _flush();
-      final closing = peer.replicator.close();
+      peer.ctx.close();
       release.complete();
-      await closing;
       await peer.finished;
 
       expect(peer.failure, isNull);
@@ -665,7 +664,7 @@ void main() {
           if (operation == 'done') {
             sink.completion.completeError(failure);
           } else {
-            await peer.replicator.close();
+            peer.ctx.close();
           }
         }
 
@@ -674,24 +673,6 @@ void main() {
         expect(peer.failure, same(failure));
       });
     }
-
-    test('a replicator cannot run twice', () async {
-      final peer = _Peer(MemoryEventStore());
-      await peer.next<CommandReplicationMessageDependency>();
-
-      expect(peer.replicator.run, throwsStateError);
-    });
-
-    test('close can be called repeatedly', () async {
-      final peer = _Peer(MemoryEventStore());
-      await peer.next<CommandReplicationMessageDependency>();
-
-      await Future.wait([peer.replicator.close(), peer.replicator.close()]);
-      await peer.replicator.close();
-      await peer.finished;
-
-      expect(peer.failure, isNull);
-    });
   });
 }
 
@@ -722,10 +703,10 @@ class _Link extends _Session {
       store2: second,
       logger: const NoopLogger(),
     );
-    observe(replication.run());
+    observe(replication.done);
 
     addTearDown(() async {
-      await replication.close();
+      replication.close();
       await finished;
     });
   }
@@ -736,7 +717,7 @@ class _Peer extends _Session {
 
   final channel = StreamChannelController<Uint8List>();
   final messages = <CommandReplicationMessage>[];
-  late final CommandReplicator replicator;
+  late final ReplicationSessionContext ctx;
   Completer<void> _changed = Completer<void>();
   int _index = 0;
   bool _channelClosed = false;
@@ -759,21 +740,25 @@ class _Peer extends _Session {
     final local = wrapSink == null
         ? channel.local
         : StreamChannel(channel.local.stream, wrapSink(channel.local.sink));
-    replicator = inFlight == null
-        ? CommandReplicator(
-            channel: local,
-            eventStore: store,
-            logger: const NoopLogger(),
-          )
-        : CommandReplicator(
-            channel: local,
-            eventStore: store,
-            logger: const NoopLogger(),
-            inFlight: inFlight,
-          );
-    observe(replicator.run());
+    ctx = ReplicationSessionContext(
+      peer: PublicKey.staticValue(1),
+      channel: local,
+    );
+    observe(ctx.done);
+    ctx.start(
+      inFlight == null
+          ? CommandReplicationFactory(
+              eventStore: store,
+              logger: const NoopLogger(),
+            )
+          : CommandReplicationFactory(
+              eventStore: store,
+              logger: const NoopLogger(),
+              inFlight: inFlight,
+            ),
+    );
     addTearDown(() async {
-      await replicator.close();
+      ctx.close();
       await finished;
       await subscription.cancel();
     });

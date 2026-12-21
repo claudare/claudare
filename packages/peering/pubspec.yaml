@@ -12,7 +12,6 @@ dependencies:
   common: ^1.0.0
   isolate_sqlite: ^0.3.1
   mutex: ^3.1.0
-  stream_channel: ^2.1.4
   transport_proxy: ^1.0.0
 
 dev_dependencies:

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:stream_channel/stream_channel.dart';
@@ -7,8 +8,11 @@ import 'package:sync/sync.dart';
 
 /// Connects two [CommandReplicator]s through an asynchronous in-memory channel.
 class InMemoryCommandReplication {
-  final CommandReplicator peer1;
-  final CommandReplicator peer2;
+  final ReplicationSessionContext peer1;
+  final ReplicationSessionContext peer2;
+
+  /// Completes when both peers stop, surfacing either peer's failure.
+  final Future<void> done;
 
   factory InMemoryCommandReplication({
     required EventStoreReplication store1,
@@ -16,29 +20,25 @@ class InMemoryCommandReplication {
     required Logger logger,
   }) {
     final channel = StreamChannelController<Uint8List>();
-    return InMemoryCommandReplication._(
-      CommandReplicator(
-        channel: channel.local,
-        eventStore: store1,
-        logger: logger,
-      ),
-      CommandReplicator(
-        channel: channel.foreign,
-        eventStore: store2,
-        logger: logger,
-      ),
+    final first = ReplicationSessionContext(
+      peer: PublicKey.staticValue(2),
+      channel: channel.local,
     );
+    final second = ReplicationSessionContext(
+      peer: PublicKey.staticValue(1),
+      channel: channel.foreign,
+    );
+    first.start(CommandReplicationFactory(eventStore: store1, logger: logger));
+    second.start(CommandReplicationFactory(eventStore: store2, logger: logger));
+    return InMemoryCommandReplication._(first, second);
   }
 
-  InMemoryCommandReplication._(this.peer1, this.peer2);
+  InMemoryCommandReplication._(this.peer1, this.peer2)
+    : done = Future.wait([peer1.done, peer2.done]).then<void>((_) {});
 
-  /// Runs both peers until disconnection, surfacing either peer's failure.
-  Future<void> run() async {
-    await Future.wait([peer1.run(), peer2.run()]);
-  }
-
-  /// Closes the running connection and waits for both peers to stop.
-  Future<void> close() async {
-    await Future.wait([peer1.close(), peer2.close()]);
+  /// Stops both peers. Await [done] for cleanup.
+  void close() {
+    peer1.close();
+    peer2.close();
   }
 }

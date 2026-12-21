@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:stream_channel/stream_channel.dart';
@@ -20,28 +21,26 @@ void main() {
       store2: secondEvents,
       logger: const NoopLogger(),
     );
-    final commandRun = commands.run();
     final channel = StreamChannelController<Uint8List>();
-    final workers = [
-      BlobReplicator(
-        channel: channel.local,
-        eventStore: firstEvents,
-        blobStore: firstBlobs,
-        logger: const NoopLogger(),
-      ),
-      BlobReplicator(
-        channel: channel.foreign,
-        eventStore: secondEvents,
-        blobStore: secondBlobs,
-        logger: const NoopLogger(),
-      ),
-    ];
-    final runs = workers.map((worker) => worker.run()).toList();
+    final first = ReplicationSessionContext(
+      peer: PublicKey.staticValue(2),
+      channel: channel.local,
+    );
+    final second = ReplicationSessionContext(
+      peer: PublicKey.staticValue(1),
+      channel: channel.foreign,
+    );
+    first.start(
+      BlobReplicationFactory(eventStore: firstEvents, blobStore: firstBlobs),
+    );
+    second.start(
+      BlobReplicationFactory(eventStore: secondEvents, blobStore: secondBlobs),
+    );
     addTearDown(() async {
-      await commands.close();
-      await commandRun;
-      await Future.wait(workers.map((worker) => worker.close()));
-      await Future.wait(runs);
+      commands.close();
+      first.close();
+      second.close();
+      await Future.wait([commands.done, first.done, second.done]);
     });
     await firstBlobs.save('left', Uint8List.fromList([1]));
     await secondBlobs.save('right', Uint8List.fromList([2]));
@@ -153,11 +152,13 @@ class _Session {
   _Session([MemoryBlobStore? blobs]) : blobs = blobs ?? MemoryBlobStore();
 
   Future<void> start() async {
-    final worker = BlobReplicator(
+    final ctx = ReplicationSessionContext(
+      peer: PublicKey.staticValue(1),
       channel: channel.local,
+    );
+    final factory = BlobReplicationFactory(
       eventStore: events,
       blobStore: blobs,
-      logger: const NoopLogger(),
       timerFactory: clock.schedule,
     );
     final sub = channel.foreign.stream.listen(
@@ -165,10 +166,10 @@ class _Session {
         (_codec.decode(data) as BlobReplicationMessageRequest).blobId,
       ),
     );
-    final run = worker.run();
+    ctx.start(factory);
     addTearDown(() async {
-      await worker.close();
-      await run;
+      ctx.close();
+      await ctx.done;
       await sub.cancel();
     });
     await flushMessages();

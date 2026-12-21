@@ -22,6 +22,18 @@ class ReplicationSessionContext {
 
   bool get closed => _closed;
 
+  /// Starts the replicator and reports setup failures through [done].
+  void start(ReplicationSessionFactory factory) {
+    if (closed || _subscription != null) {
+      throw StateError('Replication session cannot be started again');
+    }
+    try {
+      factory.create(this);
+    } catch (error, stack) {
+      failure(error, stack);
+    }
+  }
+
   /// Registers one cleanup callback to run on closure or failure.
   ///
   /// Throws [StateError] if a callback is already registered or the context
@@ -101,7 +113,7 @@ class ReplicationSessionContext {
   }
 }
 
-/// Starts a protocol for each new peer session.
+/// Starts a replication protocol for each new peer session.
 abstract interface class ReplicationSessionFactory {
   /// Protocol name on the wire.
   String get name;

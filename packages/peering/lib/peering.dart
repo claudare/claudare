@@ -8,4 +8,3 @@ export 'src/peering_store/peering_store.dart';
 export 'src/peering_store/memory_peering_store.dart';
 export 'src/peering_store/sqlite_peering_store.dart';
 export 'src/peering/peering.dart';
-export 'src/peering/peering_replication.dart';

@@ -166,6 +166,17 @@ void main() {
     expect(device.proxyConfig?.url, first.url);
   });
 
+  test('failed persistence publishes no change', () async {
+    final store = _FailingStore();
+    final peering = await Peering.create(store, a);
+    final changes = <PublicKey>[];
+    final subscription = peering.changes.listen(changes.add);
+    addTearDown(subscription.cancel);
+    store.fail = true;
+    await expectLater(peering.changeName('Unsaved'), throwsException);
+    expect(changes, isEmpty);
+  });
+
   test('failed persistence leaves the previous snapshot available to the next write', () async {
     final store = _FailingStore();
     final device = await Peering.create(store, a);

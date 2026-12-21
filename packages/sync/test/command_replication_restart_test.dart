@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:cqrs/cqrs_test_utils.dart';
@@ -21,8 +22,7 @@ void main() {
     final aPeers = <PeerTransport>[];
     final bPeers = <PeerTransport>[];
     final stores = [MemoryEventStore(), MemoryEventStore()];
-    final replicators = <CommandReplicator>[];
-    final running = <Future<void>>[];
+    final sessions = <ReplicationSessionContext>[];
 
     void startReplication(
       MemoryTransport transport,
@@ -34,13 +34,17 @@ void main() {
         final multiplexer = PeerMultiplexer(peer.channel);
         multiplexer.sessions('commands').listen((channel) {
           if (!identical(channel, multiplexer.channel('commands'))) return;
-          final replicator = CommandReplicator(
+          final ctx = ReplicationSessionContext(
+            peer: PublicKey.staticValue(peer.actor == 'a' ? 1 : 2),
             channel: channel,
-            eventStore: store,
-            logger: const NoopLogger(),
           );
-          replicators.add(replicator);
-          running.add(replicator.run());
+          ctx.start(
+            CommandReplicationFactory(
+              eventStore: store,
+              logger: const NoopLogger(),
+            ),
+          );
+          sessions.add(ctx);
         });
       });
     }
@@ -59,10 +63,10 @@ void main() {
       ),
       EventStoreTestUtils.commandFields(first),
     );
-    await replicators.first.close();
-    await Future.wait(running.take(2));
+    sessions.first.close();
+    await Future.wait(sessions.take(2).map((ctx) => ctx.done));
     await flushMessages();
-    expect(replicators, hasLength(4));
+    expect(sessions, hasLength(4));
     expect(aPeers, hasLength(1));
     expect(bPeers, hasLength(1));
     final second = command('b', 1);
@@ -75,7 +79,7 @@ void main() {
       EventStoreTestUtils.commandFields(second),
     );
     await Future.wait([a.close(), b.close()]);
-    await Future.wait(running);
+    await Future.wait(sessions.map((ctx) => ctx.done));
   });
 }
 

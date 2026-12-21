@@ -12,11 +12,10 @@ import 'package:transport_proxy/transport_proxy.dart';
 
 import 'replication/blob_replication/blob_replicator.dart';
 import 'replication/command_replication/command_replicator.dart';
+import 'replication/peering_replication/peering_replication_session.dart';
+import 'replication_session.dart';
 import 'sync_defaults.dart';
 import 'sync_snapshot.dart';
-
-const _commandsProtocol = 'commands';
-const _peeringProtocol = 'peering';
 
 /// Creates a transport for the current settings, or returns null to stay idle.
 typedef TransportFactory = Transport? Function();
@@ -39,6 +38,16 @@ class SyncCoordinator {
   final Timer Function(Duration delay, void Function() callback) timerFactory;
 
   final Map<String, _PeerSession> _sessions = {};
+  late final _commands = CommandReplicationFactory(
+    eventStore: eventStore,
+    logger: logger,
+  );
+  late final _blobs = BlobReplicationFactory(
+    eventStore: eventStore,
+    blobStore: blobStore,
+    timerFactory: timerFactory,
+  );
+  late final _peering = PeeringReplicationFactory(peering);
   final _changes = StreamController<SyncSnapshot>.broadcast();
   SyncSnapshot _snapshot = SyncSnapshot(connection: SyncConnectionState.idle);
   Transport? _transport;
@@ -87,7 +96,8 @@ class SyncCoordinator {
           .where(
             (session) =>
                 !session.closed &&
-                (session.commandRunning || session.blobRunning),
+                (session.commands.running ||
+                    (blobStore != null && session.blobs.running)),
           )
           .map((session) => session.peer.actor),
       lastFailure: failure ?? _snapshot.lastFailure,
@@ -104,7 +114,10 @@ class SyncCoordinator {
       throw StateError('SyncCoordinator cannot be started again');
     }
     _started = true;
-    _peeringChanges = peering.changes.listen(_peeringChanged);
+    _peeringChanges = peering.changes.listen((_) {
+      // Let snapshot listeners forward the removal before retiring the peer.
+      scheduleMicrotask(_peeringChanged);
+    });
     unawaited(_connect());
   }
 
@@ -285,21 +298,15 @@ class SyncCoordinator {
         return;
       }
       logger.debug('Peer session ${session.number} admitted');
-      final multiplexer = session.multiplexer = PeerMultiplexer(
+      session.multiplexer = PeerMultiplexer(
         StreamChannel<Uint8List>(
           session.incoming.stream,
           session.peer.channel.sink,
         ),
       );
-      session.commandSessions = multiplexer
-          .sessions(_commandsProtocol)
-          .listen((channel) => _commandSession(generation, session, channel));
-      session.blobSessions = multiplexer
-          .sessions('blobs')
-          .listen((channel) => _blobSession(generation, session, channel));
-      session.peeringSessions = multiplexer
-          .sessions(_peeringProtocol)
-          .listen((channel) => _peeringSession(generation, session, channel));
+      _replicate(generation, session, session.commands, _commands);
+      _replicate(generation, session, session.blobs, _blobs);
+      _replicate(generation, session, session.peering, _peering);
     } catch (error, stack) {
       logger.error(
         'Peer session ${session.number} admission failed (${error.runtimeType})',
@@ -323,13 +330,9 @@ class SyncCoordinator {
           PeerStatus.active => null,
         };
 
-  void _peeringChanged(PublicKey source) {
+  void _peeringChanged() {
     if (_closed) return;
-    final sessions = _sessions.values.toList();
-    for (final session in sessions) {
-      session.peeringReplication?.forward(source);
-    }
-    for (final session in sessions) {
+    for (final session in _sessions.values.toList()) {
       if (_rejection(session.key) != null) _retireSession(session);
     }
     final removed = peering.isRemoved;
@@ -346,183 +349,58 @@ class SyncCoordinator {
     }
   }
 
-  void _peeringSession(
+  void _replicate(
     int generation,
     _PeerSession session,
-    StreamChannel<Uint8List> channel,
+    _Replication replication,
+    ReplicationSessionFactory factory,
   ) {
-    bool current() =>
-        _admitted(generation, session) &&
-        identical(session.multiplexer!.channel(_peeringProtocol), channel);
-    if (!current()) return;
-    final previous = session.peeringReplication;
-    if (previous != null) _cleanup(previous.close);
-    session.peeringRestartTimer?.cancel();
-    void start() {
+    final multiplexer = session.multiplexer!;
+    final label = replication.label;
+    replication.sessions = multiplexer.sessions(factory.name).listen((channel) {
+      bool current() =>
+          _admitted(generation, session) &&
+          identical(multiplexer.channel(factory.name), channel);
       if (!current()) return;
-      session.peeringRestartTimer = null;
-      final worker = session.peeringReplication = PeeringReplicationSession(
-        peering: peering,
-        peer: session.key,
-        channel: channel,
-      );
-      unawaited(
-        worker.run().then<void>(
-          (_) {},
-          onError: (Object error, StackTrace stack) {
-            if (!_admitted(generation, session) ||
-                !identical(session.peeringReplication, worker)) {
-              return;
-            }
-            logger.warning(
-              'Peering replication failed (${error.runtimeType})',
+      void start() {
+        if (!current()) return;
+        replication.restart = null;
+        final ctx = replication.context = ReplicationSessionContext(
+          peer: session.key,
+          channel: channel,
+        );
+        void ended([Object? error, StackTrace? stack]) {
+          if (!_admitted(generation, session) ||
+              !identical(replication.context, ctx)) {
+            return;
+          }
+          if (error != null) {
+            logger.error(
+              'Peer session ${session.number} $label replication failed (${error.runtimeType})',
               null,
               stack,
             );
-            _publish(failure: 'Sync peering replication failed');
-          },
-        ),
-      );
-    }
-
-    if (previous == null) {
-      start();
-    } else {
-      session.peeringRestartTimer = timerFactory(reconnectInterval, start);
-    }
-  }
-
-  void _commandSession(
-    int generation,
-    _PeerSession session,
-    StreamChannel<Uint8List> channel,
-  ) {
-    if (!_admitted(generation, session) ||
-        !identical(session.multiplexer!.channel(_commandsProtocol), channel)) {
-      return;
-    }
-    final previous = session.commandReplicator;
-    if (previous != null) _cleanup(previous.close);
-    session.commandRunning = false;
-    session.commandRestartTimer?.cancel();
-    void start() {
-      if (!_admitted(generation, session) ||
-          !identical(
-            session.multiplexer!.channel(_commandsProtocol),
-            channel,
-          )) {
-        return;
-      }
-      session.commandRestartTimer = null;
-      _startCommandReplication(generation, session, channel);
-    }
-
-    if (previous == null) {
-      start();
-    } else {
-      session.commandRestartTimer = timerFactory(reconnectInterval, start);
-      logger.debug(
-        'Peer session ${session.number} restarting command replication in $reconnectInterval',
-      );
-      _publish();
-    }
-  }
-
-  void _startCommandReplication(
-    int generation,
-    _PeerSession session,
-    StreamChannel<Uint8List> channel,
-  ) {
-    if (!_admitted(generation, session) ||
-        !identical(session.multiplexer!.channel(_commandsProtocol), channel)) {
-      return;
-    }
-    final replicator = session.commandReplicator = CommandReplicator(
-      channel: channel,
-      eventStore: eventStore,
-      logger: logger,
-    );
-    session.commandRunning = true;
-    logger.debug('Peer session ${session.number} starting command replication');
-    void ended({String? failure}) {
-      if (!_admitted(generation, session) ||
-          !identical(session.commandReplicator, replicator)) {
-        return;
-      }
-      if (failure != null) {
-        logger.debug(
-          'Peer session ${session.number} command replication stopped after failure',
-        );
-      }
-      session.commandRunning = false;
-      _publish(failure: failure);
-    }
-
-    unawaited(
-      replicator.run().then<void>(
-        (_) => ended(),
-        onError: (Object error, StackTrace stack) {
-          ended(failure: 'Sync command replication failed');
-        },
-      ),
-    );
-    _publish();
-  }
-
-  void _blobSession(
-    int generation,
-    _PeerSession session,
-    StreamChannel<Uint8List> channel,
-  ) {
-    bool current() =>
-        _admitted(generation, session) &&
-        identical(session.multiplexer!.channel('blobs'), channel);
-    if (!current()) return;
-    final previous = session.blobReplicator;
-    if (previous != null) _cleanup(previous.close);
-    session.blobRunning = false;
-    session.blobRestartTimer?.cancel();
-    void start() {
-      if (!current()) return;
-      session.blobRestartTimer = null;
-      final worker = session.blobReplicator = BlobReplicator(
-        channel: channel,
-        eventStore: eventStore,
-        blobStore: blobStore,
-        timerFactory: timerFactory,
-        logger: logger,
-      );
-      session.blobRunning = blobStore != null;
-      void ended([String? failure]) {
-        if (!_admitted(generation, session) ||
-            !identical(session.blobReplicator, worker)) {
-          return;
+            _publish(failure: 'Sync $label replication failed');
+          } else if (replication != session.peering) {
+            _publish();
+          }
         }
-        session.blobRunning = false;
-        if (failure != null) {
-          logger.debug(
-            'Peer session ${session.number} blob replication stopped after failure',
-          );
-        }
-        _publish(failure: failure);
+
+        unawaited(ctx.done.then<void>((_) => ended(), onError: ended));
+        ctx.start(factory);
+        if (replication != session.peering) _publish();
       }
 
-      unawaited(
-        worker.run().then<void>(
-          (_) => ended(),
-          onError: (Object error, StackTrace stack) =>
-              ended('Sync blob replication failed'),
-        ),
-      );
-      _publish();
-    }
-
-    if (previous == null) {
-      start();
-    } else {
-      session.blobRestartTimer = timerFactory(reconnectInterval, start);
-      _publish();
-    }
+      final previous = replication.context;
+      if (previous == null) {
+        start();
+      } else {
+        previous.close();
+        replication.restart?.cancel();
+        replication.restart = timerFactory(reconnectInterval, start);
+        if (replication != session.peering) _publish();
+      }
+    });
   }
 
   void _retireSession(_PeerSession session) {
@@ -532,24 +410,18 @@ class SyncCoordinator {
     if (identical(_sessions[session.peer.actor], session)) {
       _sessions.remove(session.peer.actor);
     }
-    final commandReplicator = session.commandReplicator;
     final messages = session.messages;
     final multiplexer = session.multiplexer;
-    session.commandRestartTimer?.cancel();
-    session.blobRestartTimer?.cancel();
-    session.peeringRestartTimer?.cancel();
-    if (session.peeringSessions != null) {
-      _cleanup(session.peeringSessions!.cancel);
+    for (final replication in [
+      session.commands,
+      session.blobs,
+      session.peering,
+    ]) {
+      replication.restart?.cancel();
+      if (replication.sessions case final sessions?) _cleanup(sessions.cancel);
+      replication.context?.close();
     }
-    if (session.blobSessions != null) _cleanup(session.blobSessions!.cancel);
-    if (session.blobReplicator != null) _cleanup(session.blobReplicator!.close);
-    final commandSessions = session.commandSessions;
-    if (commandSessions != null) _cleanup(commandSessions.cancel);
     if (multiplexer != null) _cleanup(multiplexer.close);
-    if (session.peeringReplication != null) {
-      _cleanup(session.peeringReplication!.close);
-    }
-    if (commandReplicator != null) _cleanup(commandReplicator.close);
     _cleanup(session.peer.channel.sink.close);
     if (messages != null) _cleanup(messages.cancel);
     if (multiplexer == null) {
@@ -577,21 +449,22 @@ class _PeerSession {
   late final PublicKey key;
   final incoming = StreamController<Uint8List>();
   StreamSubscription<Uint8List>? messages;
-  StreamSubscription<StreamChannel<Uint8List>>? commandSessions;
-  StreamSubscription<StreamChannel<Uint8List>>? blobSessions;
-  StreamSubscription<StreamChannel<Uint8List>>? peeringSessions;
-  PeeringReplicationSession? peeringReplication;
-  Timer? peeringRestartTimer;
-  BlobReplicator? blobReplicator;
-  Timer? blobRestartTimer;
-  bool blobRunning = false;
-
-  /// A restart delay on failure. This is to prevent spammy restarts.
-  Timer? commandRestartTimer;
-  bool commandRunning = false;
-  CommandReplicator? commandReplicator;
+  final commands = _Replication('command');
+  final blobs = _Replication('blob');
+  final peering = _Replication('peering');
   PeerMultiplexer? multiplexer;
   bool closed = false;
 
   _PeerSession(this.peer, this.number);
+}
+
+class _Replication {
+  final String label;
+  StreamSubscription<StreamChannel<Uint8List>>? sessions;
+  ReplicationSessionContext? context;
+  Timer? restart;
+
+  new(this.label);
+
+  bool get running => context?.closed == false;
 }
