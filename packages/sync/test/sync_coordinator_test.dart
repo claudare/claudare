@@ -58,13 +58,18 @@ void main() {
     );
   });
 
-  test('a peer without blob storage replies missing', () async {
+  test('a peer without blob storage ignores blob requests', () async {
     final h = await _Harness.create();
     final peer = h.discover();
     await flushMessages();
     peer.sendBlob(const BlobReplicationMessageRequest(blobId: 'absent'));
     await flushMessages();
-    expect(peer.blobMessages.single, isA<BlobReplicationMessageMissing>());
+    expect(peer.blobMessages, isEmpty);
+
+    final command = _command();
+    peer.send(CommandReplicationMessageCommand(command));
+    await flushMessages();
+    expect(await h.store.getStoredCommand(command.commandId), isNotNull);
   });
 
   test('failure timestamps update only when a new failure occurs', () async {

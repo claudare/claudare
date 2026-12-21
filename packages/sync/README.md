@@ -15,9 +15,5 @@ synchronization progress.
 The coordinator reapplies saved proxy settings as they change. A transport
 factory can return null to keep sync idle until settings are available.
 
-Supply the runtime’s `BlobStore` to `SyncCoordinator` to exchange blob bytes.
-Each peer session pulls missing bytes in local blob log order, retrying blobs
-the peer could not supply. Without storage, the coordinator replies missing.
-
 This is not a complete synchronization system. Authentication, identity
 verification, and encryption are not provided.

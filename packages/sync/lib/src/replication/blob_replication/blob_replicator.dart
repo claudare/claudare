@@ -12,7 +12,7 @@ import 'blob_replication_message_codec.dart';
 /// Starts a fresh pending blob scan for each peer. Stores remain caller-owned.
 class BlobReplicationFactory implements ReplicationSessionFactory {
   final EventStoreBlobReplication eventStore;
-  final BlobStore? blobStore;
+  final BlobStore blobStore;
   final Timer Function(Duration delay, void Function() callback) timerFactory;
   final Duration retryInterval;
 
@@ -37,14 +37,13 @@ class BlobReplicationFactory implements ReplicationSessionFactory {
 }
 
 /// Pulls pending blobs and serves complete bytes over one protocol session.
-/// Null storage disables downloads and responds to requests with missing.
 class BlobReplicator {
   static final _codec = BlobReplicationMessageCodec();
 
   final ReplicationSessionContext _ctx;
   final BlobReplicationFactory _factory;
   final EventStoreBlobReplication _eventStore;
-  final BlobStore? _blobStore;
+  final BlobStore _blobStore;
   Timer? _retryTimer;
   Completer<BlobReplicationMessage?>? _response;
   String? _requested;
@@ -59,7 +58,7 @@ class BlobReplicator {
     : _eventStore = _factory.eventStore,
       _blobStore = _factory.blobStore {
     _ctx.listen(_receive);
-    if (_ctx.closed || _blobStore == null) return;
+    if (_ctx.closed) return;
     final changes = _eventStore.blobChanges.listen(
       (_) => _wake(),
       onError: _ctx.failure,
@@ -111,7 +110,7 @@ class BlobReplicator {
 
       final id = metadata.blobId;
       _validateBlobId(id);
-      if (await _blobStore!.get(id) != null) continue;
+      if (await _blobStore.get(id) != null) continue;
       if (_ctx.closed) return;
       final response = await _request(id);
       if (_ctx.closed || response == null) return;
@@ -161,7 +160,7 @@ class BlobReplicator {
 
   Future<void> _serve(String blobId) async {
     _validateBlobId(blobId);
-    final bytes = await _blobStore?.get(blobId);
+    final bytes = await _blobStore.get(blobId);
     if (_ctx.closed) return;
     _serving = false;
     _send(

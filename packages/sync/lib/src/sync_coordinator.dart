@@ -28,7 +28,7 @@ typedef TransportFactory = Transport? Function();
 class SyncCoordinator {
   final EventStore eventStore;
 
-  /// Enables downloading and serving bytes. Without storage, replies missing.
+  /// Enables blob replication when provided.
   final BlobStore? blobStore;
   final Peering peering;
   final TransportFactory createTransport;
@@ -42,11 +42,14 @@ class SyncCoordinator {
     eventStore: eventStore,
     logger: logger,
   );
-  late final _blobs = BlobReplicationFactory(
-    eventStore: eventStore,
-    blobStore: blobStore,
-    timerFactory: timerFactory,
-  );
+  late final _blobs = switch (blobStore) {
+    final store? => BlobReplicationFactory(
+      eventStore: eventStore,
+      blobStore: store,
+      timerFactory: timerFactory,
+    ),
+    null => null,
+  };
   late final _peering = PeeringReplicationFactory(peering);
   final _changes = StreamController<SyncSnapshot>.broadcast();
   SyncSnapshot _snapshot = SyncSnapshot(connection: SyncConnectionState.idle);
@@ -96,8 +99,7 @@ class SyncCoordinator {
           .where(
             (session) =>
                 !session.closed &&
-                (session.commands.running ||
-                    (blobStore != null && session.blobs.running)),
+                (session.commands.running || session.blobs.running),
           )
           .map((session) => session.peer.actor),
       lastFailure: failure ?? _snapshot.lastFailure,
@@ -305,7 +307,9 @@ class SyncCoordinator {
         ),
       );
       _replicate(generation, session, session.commands, _commands);
-      _replicate(generation, session, session.blobs, _blobs);
+      if (_blobs != null) {
+        _replicate(generation, session, session.blobs, _blobs);
+      }
       _replicate(generation, session, session.peering, _peering);
     } catch (error, stack) {
       logger.error(
