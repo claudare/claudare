@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
 void main() {
+  final codec = PeeringStateBinaryCodec();
   final a = PublicKey.staticValue(1);
   final b = PublicKey.staticValue(2);
   final first = ProxyTransportConfig(url: 'ws://first.test', group: '1');
@@ -133,7 +134,7 @@ void main() {
       await left.mergeReplicationData(stale);
       await left.updateProxyConfig(null);
       await right.mergeReplicationData(
-        PeeringState.fromBytes(left.getReplicationData().toBytes()),
+        codec.fromBinary(codec.toBinary(left.getReplicationData())),
       );
       await right.mergeReplicationData(stale);
       expect(right.proxyConfig, isNull);
@@ -149,9 +150,9 @@ void main() {
     expect(right.proxyConfig?.url, first.url);
   });
 
-  test('invalid snapshots are rejected', () {
+  test('truncated snapshots are rejected', () {
     expect(
-      () => PeeringState.fromBytes(Uint8List.fromList('{}'.codeUnits)),
+      () => codec.fromBinary(Uint8List.fromList([0, 0])),
       throwsFormatException,
     );
   });

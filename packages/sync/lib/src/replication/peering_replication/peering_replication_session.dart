@@ -23,7 +23,7 @@ class PeeringReplicationFactory implements ReplicationSessionFactory {
 
 /// Merges snapshots in order and forwards changes from other sources.
 class PeeringReplicationSession {
-  static const _codec = PeeringReplicationMessageCodec();
+  final _codec = PeeringReplicationMessageCodec();
   final ReplicationSessionContext _ctx;
   final Peering _peering;
 
@@ -38,15 +38,13 @@ class PeeringReplicationSession {
   }
 
   void _send() {
-    final message = PeeringReplicationMessageState(
-      _peering.getReplicationData(),
-    );
-    _ctx.send(_codec.encode(message));
+    final message = PeeringReplicationMessage(_peering.getReplicationData());
+    _ctx.send(_codec.toBinary(message));
   }
 
   Future<void> _receive(Uint8List bytes) async {
-    switch (_codec.decode(bytes)) {
-      case PeeringReplicationMessageState(:final state):
+    switch (_codec.fromBinary(bytes)) {
+      case PeeringReplicationMessage(:final state):
         await _peering.mergeReplicationData(state, source: _ctx.peer);
     }
   }

@@ -350,9 +350,7 @@ void main() {
         PublicKey.staticValue(1),
       );
       await source.changeName('Renamed');
-      final message = PeeringReplicationMessageState(
-        source.getReplicationData(),
-      );
+      final message = PeeringReplicationMessage(source.getReplicationData());
       sender.sendPeering(message);
       sender.sendPeering(message);
       await flushMessages();
@@ -1020,7 +1018,7 @@ class _Transport implements Transport {
 class _Peer {
   static final _commandCodec = CommandReplicationMessageCodec();
 
-  final peeringMessages = <PeeringReplicationMessageState>[];
+  final peeringMessages = <PeeringReplicationMessage>[];
   final blobMessages = <BlobReplicationMessage>[];
   int blobSessions = 0;
   final channel = StreamChannelController<Uint8List>();
@@ -1033,10 +1031,7 @@ class _Peer {
     multiplexer.sessions('peering').listen((session) {
       if (!identical(multiplexer.channel('peering'), session)) return;
       session.stream.listen((value) {
-        peeringMessages.add(
-          const PeeringReplicationMessageCodec().decode(value)
-              as PeeringReplicationMessageState,
-        );
+        peeringMessages.add(PeeringReplicationMessageCodec().fromBinary(value));
       });
     });
     multiplexer.sessions('blobs').listen((session) {
@@ -1067,7 +1062,7 @@ class _Peer {
   void sendPeering(PeeringReplicationMessage message) => multiplexer
       .channel('peering')
       .sink
-      .add(const PeeringReplicationMessageCodec().encode(message));
+      .add(PeeringReplicationMessageCodec().toBinary(message));
 }
 
 class _Store extends MemoryEventStore {

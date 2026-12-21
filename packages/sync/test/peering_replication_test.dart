@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -9,22 +8,23 @@ import 'package:sync/sync.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const codec = PeeringReplicationMessageCodec();
+  final codec = PeeringReplicationMessageCodec();
   final local = PublicKey.staticValue(1);
 
   test('the codec preserves a complete snapshot', () async {
     final peering = await Peering.create(MemoryPeeringStore(), local);
     await peering.changeName('Phone');
     final state = peering.getReplicationData();
-    final decoded = codec.decode(
-      codec.encode(PeeringReplicationMessageState(state)),
-    ) as PeeringReplicationMessageState;
-    expect(decoded.state.toBytes(), state.toBytes());
+    final decoded = codec.fromBinary(
+      codec.toBinary(PeeringReplicationMessage(state)),
+    );
+    final stateCodec = PeeringStateBinaryCodec();
+    expect(stateCodec.toBinary(decoded.state), stateCodec.toBinary(state));
   });
 
   test('the codec rejects invalid snapshot bytes', () {
     expect(
-      () => codec.decode(utf8.encode('{"type":"state","state":"!"}')),
+      () => codec.fromBinary(Uint8List.fromList([0, 0, 2])),
       throwsFormatException,
     );
   });
@@ -40,7 +40,7 @@ void main() {
       final wire = StreamChannelController<Uint8List>();
       final initial = Completer<PeeringReplicationMessage>();
       final messages = wire.foreign.stream.listen(
-        (bytes) => initial.complete(codec.decode(bytes)),
+        (bytes) => initial.complete(codec.fromBinary(bytes)),
       );
       addTearDown(messages.cancel);
       final ctx = ReplicationSessionContext(peer: remote, channel: wire.local);
@@ -49,12 +49,10 @@ void main() {
         ctx.close();
         return ctx.done;
       });
-      expect(await initial.future, isA<PeeringReplicationMessageState>());
+      expect(await initial.future, isA<PeeringReplicationMessage>());
       final committed = peering.changes.first;
       wire.foreign.sink.add(
-        codec.encode(
-          PeeringReplicationMessageState(other.getReplicationData()),
-        ),
+        codec.toBinary(PeeringReplicationMessage(other.getReplicationData())),
       );
       expect(await committed, remote);
       expect(peering.activePeers.single.name, 'Tablet');

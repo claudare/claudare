@@ -259,10 +259,8 @@ void main() {
         transports.first.discovery.add(observerPair.first);
         await initial.future;
         expect(await observerMessages.moveNext(), isTrue);
-        const codec = PeeringReplicationMessageCodec();
-        final initialState = codec.decode(
-          observerMessages.current,
-        ) as PeeringReplicationMessageState;
+        final codec = PeeringReplicationMessageCodec();
+        final initialState = codec.fromBinary(observerMessages.current);
         await observer.mergeReplicationData(initialState.state);
         expect(observer.proxyConfig?.group, 'notes');
         final forwarded = observerMessages.moveNext();
@@ -275,16 +273,14 @@ void main() {
                   : SyncConnectionState.connected),
         );
         channel.sink.add(
-          codec.encode(
-            PeeringReplicationMessageState(remote.getReplicationData()),
+          codec.toBinary(
+            PeeringReplicationMessage(remote.getReplicationData()),
           ),
         );
         await applied;
         expect(bootstrap.syncCoordinator, same(coordinator));
         expect(await forwarded, isTrue);
-        final update = codec.decode(
-          observerMessages.current,
-        ) as PeeringReplicationMessageState;
+        final update = codec.fromBinary(observerMessages.current);
         await observer.mergeReplicationData(update.state);
         expect(observer.proxyConfig?.group, config?.group);
         expect(transports.first.closed, isTrue);

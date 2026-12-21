@@ -13,6 +13,7 @@ class EnrollmentQrScannerScreen extends StatefulWidget {
 
 class _EnrollmentQrScannerScreenState extends State<EnrollmentQrScannerScreen> {
   final _scanner = ScannerController(formats: {BarcodeFormat.qrCode});
+  final _codec = PeeringStateBinaryCodec();
   bool _finished = false;
   bool _invalid = false;
 
@@ -22,7 +23,7 @@ class _EnrollmentQrScannerScreenState extends State<EnrollmentQrScannerScreen> {
     }
     final PeeringState message;
     try {
-      message = PeeringState.fromBytes(capture.barcode.bytes);
+      message = _codec.fromBinary(capture.barcode.bytes);
     } on FormatException {
       setState(() => _invalid = true);
       return;

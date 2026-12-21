@@ -12,6 +12,8 @@ dependencies:
   common: ^1.0.0
   isolate_sqlite: ^0.3.1
   mutex: ^3.1.0
+  pro_binary: ^6.1.1
+  pro_binary_ext: ^1.0.0
   transport_proxy: ^1.0.0
 
 dev_dependencies:

@@ -10,6 +10,7 @@ environment:
 dependencies:
   claudare_logging: ^1.0.0
   id_generator: ^1.0.0
+  pro_binary: ^6.1.1
   stream_channel: ^2.1.4
   time_provider: ^1.0.0
   transport: ^1.0.0

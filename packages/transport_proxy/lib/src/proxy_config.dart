@@ -1,3 +1,5 @@
+import 'package:pro_binary/pro_binary.dart';
+
 /// The proxy endpoint and group shared by peers.
 class ProxyTransportConfig {
   static final _invalidGroup = RegExp(r'[^0-9a-zA-Z]');
@@ -33,4 +35,12 @@ class ProxyTransportConfig {
 
   @override
   int get hashCode => Object.hash(url, group);
+
+  void encode(BinaryWriter w) {
+    w.writeVarString(url);
+    w.writeVarString(group);
+  }
+
+  factory decode(BinaryReader r) =>
+      ProxyTransportConfig(url: r.readVarString(), group: r.readVarString());
 }
