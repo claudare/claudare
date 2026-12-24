@@ -164,21 +164,20 @@ class ProxyTransport implements Transport {
           if (initiator) {
             _connectPeer(remote);
           } else {
-            _send(ProxyMessageConnect(transportId: remote));
+            _send(ProxyMessageConnectRequest(transportId: remote));
+          }
+        case ProxyMessageConnectRequest():
+          if (initiator && current == null && _discovery != null) {
+            _connectPeer(remote);
           }
         case ProxyMessageConnect(:final connectionId):
-          if (connectionId == null) {
-            if (initiator && current == null && _discovery != null) {
-              _connectPeer(remote);
-            }
-          } else if (!initiator && current?.id != connectionId) {
-            if (_discovery == null) {
-              _disconnect(remote, connectionId);
-              return;
-            }
-            current?.link.close();
-            _open(remote, connectionId);
+          if (initiator || current?.id == connectionId) return;
+          if (_discovery == null) {
+            _disconnect(remote, connectionId);
+            return;
           }
+          current?.link.close();
+          _open(remote, connectionId);
         case ProxyMessageData(:final connectionId, :final data):
           if (current != null && current.id == connectionId) {
             current.link.receive(base64Decode(data));

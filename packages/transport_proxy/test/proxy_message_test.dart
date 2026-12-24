@@ -7,6 +7,7 @@ void main() {
   for (final (description, json) in <(String, Object?)>[
     ('non-object', []),
     ('missing destination', {'type': 'discovery'}),
+    ('missing connection ID', {'type': 'connect', 'transportId': 'a'}),
     (
       'invalid payload',
       {
@@ -24,7 +25,7 @@ void main() {
 
   for (final original in const [
     ProxyMessageDiscovery(transportId: 'a'),
-    ProxyMessageConnect(transportId: 'a'),
+    ProxyMessageConnectRequest(transportId: 'a'),
     ProxyMessageConnect(transportId: 'a', connectionId: 'id'),
     ProxyMessageData(transportId: 'a', connectionId: 'id', data: 'AA=='),
     ProxyMessageDisconnect(transportId: 'a', connectionId: 'id'),

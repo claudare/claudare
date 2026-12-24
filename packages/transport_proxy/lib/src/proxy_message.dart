@@ -10,11 +10,12 @@ sealed class ProxyMessage {
     'transportId': sender ?? transportId,
     'type': switch (this) {
       ProxyMessageDiscovery() => 'discovery',
+      ProxyMessageConnectRequest() => 'connectRequest',
       ProxyMessageConnect() => 'connect',
       ProxyMessageData() => 'data',
       ProxyMessageDisconnect() => 'disconnect',
     },
-    if (this case ProxyMessageConnect(:final connectionId?))
+    if (this case ProxyMessageConnect(:final connectionId))
       'connectionId': connectionId,
     if (this case ProxyMessageData(:final connectionId, :final data)) ...{
       'connectionId': connectionId,
@@ -40,11 +41,10 @@ sealed class ProxyMessage {
     if (id.contains('/')) throw const FormatException('Invalid transport ID');
     return switch (json['type']) {
       'discovery' => ProxyMessageDiscovery(transportId: id),
+      'connectRequest' => ProxyMessageConnectRequest(transportId: id),
       'connect' => ProxyMessageConnect(
         transportId: id,
-        connectionId: json.containsKey('connectionId')
-            ? field('connectionId')
-            : null,
+        connectionId: field('connectionId'),
       ),
       'data' => ProxyMessageData(
         transportId: id,
@@ -64,12 +64,19 @@ class ProxyMessageDiscovery extends ProxyMessage {
   const ProxyMessageDiscovery({required super.transportId});
 }
 
-/// The lower transport ID assigns the connection ID. The other end can
-/// request a connection by sending this message without an ID.
-class ProxyMessageConnect extends ProxyMessage {
-  final String? connectionId;
+/// Asks the peer with the smaller transport ID to initiate a connection.
+class ProxyMessageConnectRequest extends ProxyMessage {
+  const ProxyMessageConnectRequest({required super.transportId});
+}
 
-  const ProxyMessageConnect({required super.transportId, this.connectionId});
+/// Opens a virtual channel with the ID assigned by the initiating peer.
+class ProxyMessageConnect extends ProxyMessage {
+  final String connectionId;
+
+  const ProxyMessageConnect({
+    required super.transportId,
+    required this.connectionId,
+  });
 }
 
 class ProxyMessageData extends ProxyMessage {

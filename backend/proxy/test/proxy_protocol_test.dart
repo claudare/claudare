@@ -53,6 +53,7 @@ void main() {
 
   for (final message in const [
     ProxyMessageDiscovery(transportId: 'outsider'),
+    ProxyMessageConnectRequest(transportId: 'outsider'),
     ProxyMessageConnect(transportId: 'outsider', connectionId: 'id'),
     ProxyMessageData(
       transportId: 'outsider',
