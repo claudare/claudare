@@ -164,14 +164,38 @@ void main() {
     });
   }
 
-  test('late data and disconnect cannot affect a replacement', () async {
+  test('each initiator numbers connections across peers and retries', () async {
+    await connect();
+    final c = TestTransport(proxy, clock, 'c');
+    addTearDown(c.close);
+    await c.start();
+    await flushMessages();
+    await a.peers.first.channel.sink.close();
+    await flushMessages();
+    await clock.elapse(interval);
+
+    final connects = proxy.sent.whereType<ProxyMessageConnect>();
+    Iterable<int> idsTo(String remote) => connects
+        .where((message) => message.transportId == remote)
+        .map((message) => message.connectionId);
+    // a opens b, then c, then b again. b opens its first connection to c.
+    expect(idsTo('b'), [1, 3]);
+    expect(idsTo('c'), unorderedEquals([2, 1]));
+  });
+
+  test('late connection messages cannot affect a replacement', () async {
     await connect();
     final old = a.peers.single.channel;
     old.sink.add(utf8.encode('old'));
     await old.sink.close();
     await flushMessages();
     final stale = proxy.sent
-        .where((m) => m is ProxyMessageData || m is ProxyMessageDisconnect)
+        .where(
+          (m) =>
+              m is ProxyMessageConnect ||
+              m is ProxyMessageData ||
+              m is ProxyMessageDisconnect,
+        )
         .toList();
     await clock.elapse(interval);
     for (final message in stale) {

@@ -27,14 +27,14 @@ void main() {
 
     sender.send(
       const ProxyMessageData(
-        connectionId: 'connection',
+        connectionId: 42,
         transportId: 'receiver',
         data: 'direct payload',
       ),
     );
 
     final received = await receiver.receive() as ProxyMessageData;
-    expect(received.connectionId, 'connection');
+    expect(received.connectionId, 42);
     expect(received.data, 'direct payload');
   });
 
@@ -54,13 +54,9 @@ void main() {
   for (final message in const [
     ProxyMessageDiscovery(transportId: 'outsider'),
     ProxyMessageConnectRequest(transportId: 'outsider'),
-    ProxyMessageConnect(transportId: 'outsider', connectionId: 'id'),
-    ProxyMessageData(
-      transportId: 'outsider',
-      connectionId: 'id',
-      data: 'payload',
-    ),
-    ProxyMessageDisconnect(transportId: 'outsider', connectionId: 'id'),
+    ProxyMessageConnect(transportId: 'outsider', connectionId: 1),
+    ProxyMessageData(transportId: 'outsider', connectionId: 1, data: 'payload'),
+    ProxyMessageDisconnect(transportId: 'outsider', connectionId: 1),
   ]) {
     test('${message.runtimeType} stays within its group', () async {
       final sender = await _ProxyClient.connect(baseUrl, 'sender', 'first');
@@ -77,7 +73,7 @@ void main() {
       // Wait for the server to process the preceding message.
       sender.send(
         const ProxyMessageData(
-          connectionId: 'id',
+          connectionId: 1,
           transportId: 'sender',
           data: 'processed',
         ),
@@ -87,7 +83,7 @@ void main() {
       // Any leaked message would arrive before this same-group marker.
       outsider.send(
         const ProxyMessageData(
-          connectionId: 'id',
+          connectionId: 1,
           transportId: 'outsider',
           data: 'marker',
         ),
@@ -114,14 +110,14 @@ void main() {
 
       first.send(
         const ProxyMessageData(
-          connectionId: 'id',
+          connectionId: 1,
           transportId: 'receiver',
           data: 'first payload',
         ),
       );
       second.send(
         const ProxyMessageData(
-          connectionId: 'id',
+          connectionId: 1,
           transportId: 'receiver',
           data: 'second payload',
         ),

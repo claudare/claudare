@@ -37,6 +37,12 @@ sealed class ProxyMessage {
       throw FormatException('Invalid $name');
     }
 
+    int connectionId() {
+      final value = json['connectionId'];
+      if (value is int && value > 0) return value;
+      throw const FormatException('Invalid connection ID');
+    }
+
     final id = field('transportId');
     if (id.contains('/')) throw const FormatException('Invalid transport ID');
     return switch (json['type']) {
@@ -44,16 +50,16 @@ sealed class ProxyMessage {
       'connectRequest' => ProxyMessageConnectRequest(transportId: id),
       'connect' => ProxyMessageConnect(
         transportId: id,
-        connectionId: field('connectionId'),
+        connectionId: connectionId(),
       ),
       'data' => ProxyMessageData(
         transportId: id,
-        connectionId: field('connectionId'),
+        connectionId: connectionId(),
         data: field('data'),
       ),
       'disconnect' => ProxyMessageDisconnect(
         transportId: id,
-        connectionId: field('connectionId'),
+        connectionId: connectionId(),
       ),
       _ => throw const FormatException('Unknown proxy message type'),
     };
@@ -69,9 +75,10 @@ class ProxyMessageConnectRequest extends ProxyMessage {
   const ProxyMessageConnectRequest({required super.transportId});
 }
 
-/// Opens a virtual channel with the ID assigned by the initiating peer.
+/// Opens a virtual channel. Each initiating transport numbers its connections
+/// consecutively from one, sharing the counter across all peers.
 class ProxyMessageConnect extends ProxyMessage {
-  final String connectionId;
+  final int connectionId;
 
   const ProxyMessageConnect({
     required super.transportId,
@@ -80,7 +87,7 @@ class ProxyMessageConnect extends ProxyMessage {
 }
 
 class ProxyMessageData extends ProxyMessage {
-  final String connectionId;
+  final int connectionId;
   final String data;
 
   const ProxyMessageData({
@@ -91,7 +98,7 @@ class ProxyMessageData extends ProxyMessage {
 }
 
 class ProxyMessageDisconnect extends ProxyMessage {
-  final String connectionId;
+  final int connectionId;
 
   const ProxyMessageDisconnect({
     required super.transportId,

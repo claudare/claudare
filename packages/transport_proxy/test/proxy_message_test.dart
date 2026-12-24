@@ -9,13 +9,12 @@ void main() {
     ('missing destination', {'type': 'discovery'}),
     ('missing connection ID', {'type': 'connect', 'transportId': 'a'}),
     (
+      'zero connection ID',
+      {'type': 'connect', 'transportId': 'a', 'connectionId': 0},
+    ),
+    (
       'invalid payload',
-      {
-        'type': 'data',
-        'transportId': 'sender',
-        'connectionId': 'id',
-        'data': 42,
-      },
+      {'type': 'data', 'transportId': 'sender', 'connectionId': 1, 'data': 42},
     ),
   ]) {
     test('$description throws FormatException', () {
@@ -26,9 +25,9 @@ void main() {
   for (final original in const [
     ProxyMessageDiscovery(transportId: 'a'),
     ProxyMessageConnectRequest(transportId: 'a'),
-    ProxyMessageConnect(transportId: 'a', connectionId: 'id'),
-    ProxyMessageData(transportId: 'a', connectionId: 'id', data: 'AA=='),
-    ProxyMessageDisconnect(transportId: 'a', connectionId: 'id'),
+    ProxyMessageConnect(transportId: 'a', connectionId: 1),
+    ProxyMessageData(transportId: 'a', connectionId: 1, data: 'AA=='),
+    ProxyMessageDisconnect(transportId: 'a', connectionId: 1),
   ]) {
     test('${original.toJson()} survives a JSON round trip', () {
       final decoded = ProxyMessage.fromJson(

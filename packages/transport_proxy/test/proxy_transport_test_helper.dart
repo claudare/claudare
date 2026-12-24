@@ -154,11 +154,10 @@ class TestTransport {
 
 class TestIds implements IdGenerator {
   final String actor;
-  int _sequence = 0;
   TestIds(this.actor);
 
   @override
-  String generateId() => _sequence++ == 0 ? actor : '$actor-$_sequence';
+  String generateId() => actor;
 }
 
 Future<void> flushMessages() => Future<void>.delayed(Duration.zero);

@@ -28,14 +28,14 @@ class ProxyTransport implements Transport {
   final ProxyTransportConfig _config;
   final String _transportId;
   final Logger _logger;
-  final IdGenerator _idGenerator;
   final ProxyConnectionOpener? _openConnection;
   final HttpClient Function() _createHttpClient;
   HttpClient? _connectingClient;
   final TransportTimerFactory _timerFactory;
   final Duration _discoveryInterval;
   final _peers = StreamController<CandidateConnection>();
-  final _candidates = <String, ({String id, VirtualChannelController link})>{};
+  final _candidates = <String, ({int id, VirtualChannelController link})>{};
+  int _nextConnectionId = 0;
   final _done = Completer<void>();
   StreamChannel<Object?>? _socket;
   StreamSubscription<Object?>? _messages;
@@ -47,13 +47,13 @@ class ProxyTransport implements Transport {
   ProxyTransport({
     required this._config,
     required this._logger,
-    required this._idGenerator,
+    required IdGenerator idGenerator,
     this._openConnection,
     this._createHttpClient = HttpClient.new,
     this._timerFactory = Timer.new,
     Duration discoveryInterval = defaultDiscoveryInterval,
   }) : _discoveryInterval = discoveryInterval,
-       _transportId = _idGenerator.generateId() {
+       _transportId = idGenerator.generateId() {
     if (discoveryInterval <= Duration.zero) {
       throw ArgumentError('Discovery interval must be positive');
     }
@@ -171,7 +171,9 @@ class ProxyTransport implements Transport {
             _connectPeer(remote);
           }
         case ProxyMessageConnect(:final connectionId):
-          if (initiator || current?.id == connectionId) return;
+          if (initiator || (current != null && connectionId <= current.id)) {
+            return;
+          }
           if (_discovery == null) {
             _disconnect(remote, connectionId);
             return;
@@ -194,13 +196,13 @@ class ProxyTransport implements Transport {
   }
 
   void _connectPeer(String remote) {
-    final id = _idGenerator.generateId();
+    final id = ++_nextConnectionId;
     // The ordered socket delivers this before the first channel record.
     _send(ProxyMessageConnect(transportId: remote, connectionId: id));
     if (!_closed) _open(remote, id);
   }
 
-  void _open(String remote, String id) {
+  void _open(String remote, int id) {
     final link = VirtualChannelController(
       (data) => _send(
         ProxyMessageData(
@@ -219,7 +221,7 @@ class ProxyTransport implements Transport {
     _peers.add(CandidateConnection(link.channel));
   }
 
-  void _disconnect(String remote, String id) {
+  void _disconnect(String remote, int id) {
     _send(ProxyMessageDisconnect(transportId: remote, connectionId: id));
   }
 

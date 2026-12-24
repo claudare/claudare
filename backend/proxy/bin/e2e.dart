@@ -43,7 +43,7 @@ Future<void> runClient(
         jsonEncode(
           ProxyMessageData(
             transportId: peerActor,
-            connectionId: 'test',
+            connectionId: 1,
             data: base64Encode(utf8.encode(data)),
           ).toJson(),
         ),
