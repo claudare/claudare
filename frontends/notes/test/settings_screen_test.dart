@@ -181,19 +181,19 @@ void main() {
     );
     await tester.pumpAndSettle();
     for (final (state, expected) in [
-      (SyncConnectionState.idle, 'Disconnected'),
-      (SyncConnectionState.connecting, 'Connecting'),
-      (SyncConnectionState.reconnecting, 'Error'),
-      (SyncConnectionState.connected, 'Connected'),
-      (SyncConnectionState.closed, 'Disconnected'),
+      (ConnectionState.idle, 'Disconnected'),
+      (ConnectionState.connecting, 'Connecting'),
+      (ConnectionState.reconnecting, 'Error'),
+      (ConnectionState.connected, 'Connected'),
+      (ConnectionState.closed, 'Disconnected'),
     ]) {
-      coordinator.updates.add(SyncSnapshot(connection: state));
+      coordinator.updates.add(PeerConnectionsSnapshot(connection: state));
       await tester.pumpAndSettle();
       expect(find.text(expected), findsOneWidget);
     }
     coordinator.updates.add(
-      SyncSnapshot(
-        connection: SyncConnectionState.connected,
+      PeerConnectionsSnapshot(
+        connection: ConnectionState.connected,
         lastFailure: 'Sync command replication failed',
       ),
     );
@@ -214,20 +214,20 @@ void main() {
       ),
     );
     for (final (state, expected) in [
-      (SyncConnectionState.idle, 'Idle'),
-      (SyncConnectionState.connecting, 'Connecting'),
-      (SyncConnectionState.connected, 'Connected'),
-      (SyncConnectionState.reconnecting, 'Reconnecting'),
-      (SyncConnectionState.closed, 'Closed'),
+      (ConnectionState.idle, 'Idle'),
+      (ConnectionState.connecting, 'Connecting'),
+      (ConnectionState.connected, 'Connected'),
+      (ConnectionState.reconnecting, 'Reconnecting'),
+      (ConnectionState.closed, 'Closed'),
     ]) {
-      coordinator.updates.add(SyncSnapshot(connection: state));
+      coordinator.updates.add(PeerConnectionsSnapshot(connection: state));
       await tester.pumpAndSettle();
       expect(_value(tester, 'Connection'), expected);
     }
     expect(find.text('None'), findsOneWidget);
     coordinator.updates.add(
-      SyncSnapshot(
-        connection: SyncConnectionState.reconnecting,
+      PeerConnectionsSnapshot(
+        connection: ConnectionState.reconnecting,
         lastFailure: 'Sync transport failed',
         lastFailureAt: DateTime(2026, 10, 8, 12, 34, 56),
       ),
@@ -370,12 +370,12 @@ class _ControlledEventStore extends MemoryEventStore {
 }
 
 class _FakeCoordinator extends Fake implements SyncCoordinator {
-  final updates = StreamController<SyncSnapshot>.broadcast();
+  final updates = StreamController<PeerConnectionsSnapshot>.broadcast();
 
   @override
-  SyncSnapshot get snapshot =>
-      SyncSnapshot(connection: SyncConnectionState.idle);
+  PeerConnectionsSnapshot get snapshot =>
+      PeerConnectionsSnapshot(connection: ConnectionState.idle);
 
   @override
-  Stream<SyncSnapshot> get changes => updates.stream;
+  Stream<PeerConnectionsSnapshot> get changes => updates.stream;
 }

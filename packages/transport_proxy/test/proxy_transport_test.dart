@@ -10,8 +10,7 @@ import 'package:transport_proxy/transport_proxy.dart';
 import 'proxy_transport_test_helper.dart';
 
 void main() {
-  final beforeTimeout =
-      ProxyTransportDefaults.sessionTimeout - const Duration(seconds: 1);
+  const interval = ProxyTransport.defaultDiscoveryInterval;
   late TestProxy proxy;
   late TestClock clock;
   late TestTransport a;
@@ -36,88 +35,70 @@ void main() {
     expect(b.peers, hasLength(1));
   }
 
-  for (final order in ['a first', 'b first', 'simultaneous']) {
-    test('discovers exactly one session with $order', () async {
-      if (order == 'simultaneous') {
-        await connect();
-      } else {
-        await (order == 'a first' ? a : b).start();
-        await flushMessages();
-        await (order == 'a first' ? b : a).start();
-        await flushMessages();
-      }
-      await clock.elapse(ProxyTransportDefaults.sessionTimeout * 2);
-      expect(a.peers.map((peer) => peer.actor), ['b']);
-      expect(b.peers.map((peer) => peer.actor), ['a']);
-      expect(
-        proxy.sent
-            .where((sent) => sent.message is TransportMessageHandshake)
-            .map((sent) => sent.sender)
-            .toSet(),
-        {'a'},
-      );
+  test(
+    'discovery is initially off and enabling it twice starts one timer',
+    () async {
+      await a.transport.start();
+      await b.start();
+      await clock.elapse(interval);
+      expect(a.peers, isEmpty);
+      expect(b.peers, isEmpty);
+      await a.transport.enableDiscovery();
+      await a.transport.enableDiscovery();
+      await flushMessages();
+      expect(a.peers, hasLength(1));
+      expect(clock.activeTimers, 2);
+    },
+  );
+
+  test(
+    'simultaneous discovery creates one connection across repeated broadcasts',
+    () async {
+      await connect();
+      await clock.elapse(interval * 3);
+      expect(a.peers, hasLength(1));
+      expect(b.peers, hasLength(1));
+    },
+  );
+
+  for (final first in ['a', 'b']) {
+    test('both endpoints open immediately when $first starts first', () async {
+      await (first == 'a' ? a : b).start();
+      await flushMessages();
+      await (first == 'a' ? b : a).start();
+      await flushMessages();
+      expect(a.peers, hasLength(1));
+      expect(b.peers, hasLength(1));
     });
   }
-
-  test('keepalives leave the original peer channel usable', () async {
-    await connect();
-    final left = a.peers.single.channel;
-    final right = b.peers.single.channel;
-    final received = <Uint8List>[];
-    right.stream.listen(received.add);
-
-    await clock.elapse(ProxyTransportDefaults.sessionTimeout * 2);
-    final payload = Uint8List.fromList([0, 128, 255]);
-    left.sink.add(payload);
-    await flushMessages();
-
-    expect(received, [payload]);
-  });
 
   test('ignores its own discovery and isolates groups', () async {
     final other = TestTransport(proxy, clock, 'c', group: 'other');
     await a.start();
     await other.start();
-    await clock.elapse(ProxyTransportDefaults.discoveryInterval * 2);
+    await clock.elapse(interval * 2);
     expect(a.peers, isEmpty);
     expect(other.peers, isEmpty);
     await other.close();
   });
 
-  test('does not resend a handshake while awaiting acknowledgement', () async {
-    proxy.drop = (sent) => sent.message is TransportMessageHandshakeAck;
-    await Future.wait([a.start(), b.start()]);
-    await flushMessages();
-    expect(a.peers, isEmpty);
-    expect(b.peers, hasLength(1));
-    await clock.elapse(beforeTimeout);
-    expect(a.peers, isEmpty);
-    expect(b.peers, hasLength(1));
-    final handshakes = proxy.sent
-        .map((sent) => sent.message)
-        .whereType<TransportMessageHandshake>();
-    expect(handshakes, hasLength(1));
-  });
-
   test(
-    'abandons unanswered handshakes and allocates a fresh session',
+    'disabling discovery preserves existing channels and blocks new ones',
     () async {
-      proxy.drop = (sent) => sent.message is TransportMessageHandshake;
-      await Future.wait([a.start(), b.start()]);
-      await flushMessages();
-      await clock.elapse(beforeTimeout);
-      expect(a.peers, isEmpty);
-      proxy.drop = null;
-      await clock.elapse(
-        const Duration(seconds: 1) + ProxyTransportDefaults.discoveryInterval,
-      );
+      await connect();
+      await a.transport.disableDiscovery();
+      await a.transport.disableDiscovery();
+      final c = TestTransport(proxy, clock, 'c');
+      await c.start();
+      await clock.elapse(interval);
       expect(a.peers, hasLength(1));
-      final ids = proxy.sent
-          .map((sent) => sent.message)
-          .whereType<TransportMessageHandshake>()
-          .map((message) => message.sessionId)
-          .toSet();
-      expect(ids.length, greaterThan(1));
+      expect(c.peers, hasLength(1));
+      b.peers.first.channel.sink.add(utf8.encode('still connected'));
+      expect(
+        await a.peers.single.channel.stream.map(utf8.decode).first,
+        'still connected',
+      );
+      await c.close();
     },
   );
 
@@ -129,195 +110,75 @@ void main() {
         Uint8List(0),
         Uint8List.fromList([128]),
       ];
-      b.onPeer = (peer) {
-        for (final payload in payloads) {
-          peer.channel.sink.add(payload);
-        }
-      };
+      a.onPeer = (peer) => payloads.forEach(peer.channel.sink.add);
       await connect();
       final received = <Uint8List>[];
-      a.peers.single.channel.stream.listen(received.add);
+      b.peers.single.channel.stream.listen(received.add);
       await flushMessages();
       expect(received, payloads);
     },
   );
 
-  test('routes multiple peers independently in both directions', () async {
-    final c = TestTransport(proxy, clock, 'c');
-    await connect();
-    await c.start();
-    await flushMessages();
-    expect(a.peers, hasLength(2));
-    expect(b.peers, hasLength(2));
-    expect(c.peers, hasLength(2));
-    final received = <String, List<String>>{};
-    for (final peer in a.peers) {
-      final messages = received[peer.actor] = [];
-      peer.channel.stream.map(utf8.decode).listen(messages.add);
-    }
-    b.peers
-        .firstWhere((peer) => peer.actor == 'a')
-        .channel
-        .sink
-        .add(utf8.encode('from b'));
-    c.peers
-        .firstWhere((peer) => peer.actor == 'a')
-        .channel
-        .sink
-        .add(utf8.encode('from c'));
-    final reverse = <String>[];
-    c.peers
-        .firstWhere((peer) => peer.actor == 'a')
-        .channel
-        .stream
-        .map(utf8.decode)
-        .listen(reverse.add);
-    a.peers
-        .firstWhere((peer) => peer.actor == 'c')
-        .channel
-        .sink
-        .add(utf8.encode('to c'));
-    await flushMessages();
-    expect(received, {
-      'b': ['from b'],
-      'c': ['from c'],
-    });
-    expect(reverse, ['to c']);
-    await c.close();
-  });
-
-  for (final activity in ['keepalive', 'data']) {
-    test('$activity refreshes the inactivity deadline', () async {
-      await connect();
-      proxy.drop = (sent) => sent.sender == 'b';
-      var closed = false;
-      unawaited(a.peers.single.channel.sink.done.then((_) => closed = true));
-      await clock.elapse(beforeTimeout);
-      final id =
-          (proxy.sent
-                      .firstWhere(
-                        (sent) => sent.message is TransportMessageHandshake,
-                      )
-                      .message
-                  as TransportMessageHandshake)
-              .sessionId;
-      proxy.inject(
-        'a',
-        'b',
-        activity == 'data'
-            ? TransportMessageData(sessionId: id, data: Uint8List(0))
-            : TransportMessageKeepalive(id),
-      );
-      await flushMessages();
-      await clock.elapse(beforeTimeout);
-      expect(closed, isFalse);
-      await clock.elapse(const Duration(seconds: 1));
-      expect(closed, isTrue);
-    });
-  }
-
   test(
-    'timeout closes both directions and discovery creates a replacement',
+    'closing one peer leaves the others connected in both directions',
     () async {
       await connect();
-      final oldA = a.peers.single;
-      final oldB = b.peers.single;
-      proxy.drop = (sent) => sent.message is TransportMessageKeepalive;
-      await clock.elapse(ProxyTransportDefaults.sessionTimeout);
-      await Future.wait([oldA.channel.sink.done, oldB.channel.sink.done]);
-      proxy.drop = null;
-      await clock.elapse(ProxyTransportDefaults.discoveryInterval);
-      expect(a.peers, hasLength(2));
-      expect(b.peers, hasLength(2));
-      expect(a.peers.last.channel, isNot(same(oldA.channel)));
+      final c = TestTransport(proxy, clock, 'c');
+      c.onPeer = (peer) {
+        peer.channel.stream.listen((data) => peer.channel.sink.add(data));
+      };
+      await c.start();
+      await flushMessages();
+      await a.peers.first.channel.sink.close();
+      await flushMessages();
+      for (final endpoint in [a, b]) {
+        final channel = endpoint.peers.last.channel;
+        channel.sink.add(utf8.encode('ping'));
+        expect(await channel.stream.map(utf8.decode).first, 'ping');
+      }
+      expect(proxy.connections, hasLength(3));
+      await c.close();
     },
   );
 
   for (final closure in ['sink', 'subscription']) {
-    test(
-      '$closure closure ends the remote session without waiting for listeners',
-      () async {
-        await connect();
-        final left = a.peers.single.channel;
-        final right = b.peers.single.channel;
-        if (closure == 'sink') {
-          await left.sink.close();
-        } else {
-          await left.stream.listen((_) {}).cancel();
-        }
-        await flushMessages();
-        await Future.wait([left.sink.done, right.sink.done]);
-        expect(await right.stream.toList(), isEmpty);
-        await clock.elapse(ProxyTransportDefaults.discoveryInterval);
-        expect(a.peers, hasLength(2));
-        expect(b.peers, hasLength(2));
-      },
-    );
+    test('$closure closure disconnects both ends without an echo', () async {
+      await connect();
+      final left = a.peers.single.channel;
+      final right = b.peers.single.channel;
+      if (closure == 'sink') {
+        await left.sink.close();
+      } else {
+        await left.stream.listen((_) {}).cancel();
+      }
+      await flushMessages();
+      await Future.wait([left.sink.done, right.sink.done]);
+      expect(await right.stream.toList(), isEmpty);
+      expect(
+        proxy.sent.whereType<ProxyMessageDisconnect>().single.transportId,
+        'b',
+      );
+      await clock.elapse(interval);
+      expect(a.peers, hasLength(2));
+      expect(b.peers, hasLength(2));
+    });
   }
 
-  test('stale session traffic cannot affect a replacement', () async {
+  test('late data and disconnect cannot affect a replacement', () async {
     await connect();
-    final oldId =
-        (proxy.sent
-                    .firstWhere(
-                      (sent) => sent.message is TransportMessageHandshake,
-                    )
-                    .message
-                as TransportMessageHandshake)
-            .sessionId;
-    await a.peers.single.channel.sink.close();
-    await clock.elapse(ProxyTransportDefaults.discoveryInterval);
-    final received = <String>[];
-    b.peers.last.channel.stream.map(utf8.decode).listen(received.add);
-    for (final message in <TransportMessage>[
-      TransportMessageHandshakeAck(oldId),
-      TransportMessageData(sessionId: oldId, data: utf8.encode('stale')),
-      TransportMessageKeepalive(oldId),
-      TransportMessageClose(oldId),
-    ]) {
-      proxy.inject('b', 'a', message);
-    }
-    a.peers.last.channel.sink.add(utf8.encode('current'));
+    final old = a.peers.single.channel;
+    old.sink.add(utf8.encode('old'));
+    await old.sink.close();
     await flushMessages();
-    expect(received, ['current']);
-    expect(b.peers, hasLength(2));
-  });
-
-  test('malformed frames are ignored without refreshing liveness', () async {
-    await connect();
-    proxy.drop = (sent) => sent.sender == 'b';
-    var closed = false;
-    unawaited(a.peers.single.channel.sink.done.then((_) => closed = true));
-    await clock.elapse(beforeTimeout);
-    final handshake = proxy.sent
-        .map((sent) => sent.message)
-        .whereType<TransportMessageHandshake>()
-        .single;
-    for (final bad in [
-      42,
-      '{bad',
-      jsonEncode({
-        'actor': 'b',
-        'type': 'direct',
-        'data': '{"type":"data","sessionId":7}',
-      }),
-      jsonEncode({
-        'actor': 'b',
-        'type': 'direct',
-        'data': jsonEncode({
-          'type': 'data',
-          'sessionId': handshake.sessionId,
-          'data': '!',
-        }),
-      }),
-    ]) {
-      proxy.injectRaw('a', bad);
+    final stale = proxy.sent
+        .where((m) => m is ProxyMessageData || m is ProxyMessageDisconnect)
+        .toList();
+    await clock.elapse(interval);
+    for (final message in stale) {
+      proxy.injectRaw('b', jsonEncode(message.toJson(sender: 'a')));
     }
-    await flushMessages();
-    expect(a.errors, isEmpty);
-    expect(closed, isFalse);
-    await clock.elapse(const Duration(seconds: 1));
-    expect(closed, isTrue);
+    a.peers.last.channel.sink.add(utf8.encode('new'));
+    expect(await b.peers.last.channel.stream.map(utf8.decode).first, 'new');
   });
 
   for (final failure in [false, true]) {
@@ -325,7 +186,6 @@ void main() {
       'socket ${failure ? 'failure' : 'closure'} ends discovery and peers',
       () async {
         await connect();
-        final peer = a.peers.single;
         if (failure) {
           proxy.connections['a']!.sink.addError(
             const FormatException('socket failed'),
@@ -334,8 +194,9 @@ void main() {
           unawaited(proxy.connections['a']!.sink.close());
         }
         await a.finished.future;
-        await peer.channel.sink.done;
+        await a.peers.single.channel.sink.done;
         expect(a.errors, failure ? [isA<FormatException>()] : isEmpty);
+        expect(proxy.sent.whereType<ProxyMessageDisconnect>(), isEmpty);
         await expectLater(a.start(), throwsStateError);
       },
     );
@@ -360,13 +221,14 @@ void main() {
     await a.close();
     final opening = Completer<StreamChannel<Object?>>();
     a = TestTransport(proxy, clock, 'a', open: (_, _) => opening.future);
-    final starting = a.start();
+    final starting = a.transport.start();
     await a.close();
-    final connection = await proxy.open(
-      'ws://unused',
-      const ProxyInit(actor: 'a', group: 'test').toHeaders(),
+    opening.complete(
+      await proxy.open(
+        'ws://unused',
+        const ProxyInit(transportId: 'a', group: 'test').toHeaders(),
+      ),
     );
-    opening.complete(connection);
     await starting;
     await flushMessages();
     expect(proxy.connections, isEmpty);
@@ -379,30 +241,6 @@ void main() {
     await Future.wait([a.close(), a.close()]);
     await a.close();
     await expectLater(a.start(), throwsStateError);
-  });
-
-  test('fresh handshake replaces the receiver session', () async {
-    await connect();
-    final old = b.peers.single.channel;
-    proxy.inject('b', 'a', const TransportMessageHandshake('fresh-session'));
-    await flushMessages();
-    await old.sink.done;
-    expect(b.peers, hasLength(2));
-    proxy.inject('b', 'a', const TransportMessageHandshake('fresh-session'));
-    await flushMessages();
-    expect(b.peers, hasLength(2));
-  });
-
-  test('stale keepalive cannot extend the active session deadline', () async {
-    await connect();
-    proxy.drop = (sent) => sent.sender == 'b';
-    var closed = false;
-    unawaited(a.peers.single.channel.sink.done.then((_) => closed = true));
-    await clock.elapse(beforeTimeout);
-    proxy.inject('a', 'b', const TransportMessageKeepalive('old-session'));
-    await flushMessages();
-    await clock.elapse(const Duration(seconds: 1));
-    expect(closed, isTrue);
   });
 
   test('closing a peer cancels an in-progress outgoing stream', () async {
@@ -423,7 +261,7 @@ void main() {
   });
 
   test(
-    'local sink errors close the session and surface through sink.done',
+    'local sink errors close the channel and surface through sink.done',
     () async {
       await connect();
       final sink = a.peers.single.channel.sink;
@@ -454,15 +292,14 @@ void main() {
   test('close completes even when discovery has no listener', () async {
     final transport = ProxyTransport(
       config: ProxyTransportConfig(url: 'ws://unused', group: 'test'),
-      thisActor: 'c',
       logger: const NoopLogger(),
       idGenerator: TestIds('c'),
-      timeProvider: clock,
       openConnection: proxy.open,
       timerFactory: clock.schedule,
     );
     await transport.start();
     await transport.close();
-    expect(await transport.peerTransports.toList(), isEmpty);
+    await transport.done;
+    expect(await transport.candidateConnections.toList(), isEmpty);
   });
 }

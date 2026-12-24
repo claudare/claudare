@@ -1,19 +1,28 @@
 # Sync
 
-Command, blob, and peering replication. Use a coordinator for background
-operation, or combine a transport and replicator directly when the application
-needs to control them.
+Command, blob, and peering replication. Pass `Connectivity` to
+`SyncCoordinator` for background operation. Start the coordinator first so it
+can subscribe before discovery begins. The application owns both instances
+and their stores.
 
-For direct use, create a `ReplicationSessionContext` for each peer channel.
-Start it with the matching replication factory and observe `done` for failures
-and cleanup. Reuse the factory across connections.
+```dart
+// At startup:
+coordinator.start();
+connectivity.start();
 
-Use the `transport` package for peer connections.
+// At shutdown:
+await coordinator.close();
+await connectivity.close();
+```
 
-Injected stores remain caller-owned, and connection status does not indicate
-synchronization progress.
+Command, blob, and peering replication run independently. To sync blobs, supply
+a blob store on both devices.
 
-The coordinator reapplies saved proxy settings as they change. A transport
+For direct use, subscribe to `Connectivity.peerConnectionStream` before
+starting discovery. Both endpoints must agree on the protocol carried by each
+admitted channel. Connection status does not indicate synchronization progress.
+
+Connectivity reapplies saved proxy settings as they change. A transport
 factory can return null to keep sync idle until settings are available.
 
 This is not a complete synchronization system. Authentication, identity

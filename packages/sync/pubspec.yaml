@@ -12,7 +12,6 @@ dependencies:
   claudare_crypto: ^1.0.0
   common: ^1.0.0
   cqrs: ^1.0.0
-  id_generator: ^1.0.0
   peering: ^1.0.0
   pro_binary: ^6.1.1
   pro_binary_ext: ^1.0.0

@@ -32,7 +32,7 @@ Future<void> runClient(
 ) async {
   final channel = IOWebSocketChannel.connect(
     baseUrl,
-    headers: ProxyInit(actor: thisActor, group: 'test').toHeaders(),
+    headers: ProxyInit(transportId: thisActor, group: 'test').toHeaders(),
   );
   Timer? timer;
   try {
@@ -41,10 +41,10 @@ Future<void> runClient(
     timer = Timer.periodic(const Duration(seconds: 3), (_) {
       channel.sink.add(
         jsonEncode(
-          ProxyMessage(
-            type: ProxyMessageType.direct,
-            actor: peerActor,
-            data: data,
+          ProxyMessageData(
+            transportId: peerActor,
+            connectionId: 'test',
+            data: base64Encode(utf8.encode(data)),
           ).toJson(),
         ),
       );
@@ -53,11 +53,10 @@ Future<void> runClient(
       final decoded = ProxyMessage.fromJson(
         jsonDecode(message as String) as Map<String, dynamic>,
       );
-      switch (decoded.type) {
-        case ProxyMessageType.direct:
-          logger.info('[$thisActor] received message from ${decoded.actor}');
-        case ProxyMessageType.broadcast:
-          throw UnimplementedError('Group messages are not implemented');
+      if (decoded is ProxyMessageData) {
+        logger.info(
+          '[$thisActor] received message from ${decoded.transportId}',
+        );
       }
     }
   } finally {

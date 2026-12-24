@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:id_generator/id_generator.dart';
 import 'package:test/test.dart';
-import 'package:time_provider/time_provider.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
 void main() {
@@ -35,13 +34,11 @@ void main() {
 ProxyTransport _transport(_Client client) {
   final transport = ProxyTransport(
     config: ProxyTransportConfig(url: 'ws://unused', group: 'notes'),
-    thisActor: 'local',
     logger: const NoopLogger(),
     idGenerator: IdGeneratorRandom(),
-    timeProvider: FakeTimeProviderStatic.zero(),
     createHttpClient: () => client,
   );
-  final subscription = transport.peerTransports.listen((_) {});
+  final subscription = transport.candidateConnections.listen((_) {});
   addTearDown(subscription.cancel);
   addTearDown(transport.close);
   return transport;

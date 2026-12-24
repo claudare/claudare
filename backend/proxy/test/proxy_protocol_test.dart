@@ -21,44 +21,47 @@ void main() {
     addTearDown(() => server.close(force: true));
   });
 
-  test('direct messages reach the addressed actor', () async {
+  test('direct messages reach the addressed transport', () async {
     final sender = await _ProxyClient.connect(baseUrl, 'sender', 'group');
     final receiver = await _ProxyClient.connect(baseUrl, 'receiver', 'group');
 
     sender.send(
-      const ProxyMessage(
-        type: ProxyMessageType.direct,
-        actor: 'receiver',
+      const ProxyMessageData(
+        connectionId: 'connection',
+        transportId: 'receiver',
         data: 'direct payload',
       ),
     );
 
-    final received = await receiver.receive();
-    expect(received.type, ProxyMessageType.direct);
+    final received = await receiver.receive() as ProxyMessageData;
+    expect(received.connectionId, 'connection');
     expect(received.data, 'direct payload');
   });
 
-  test('broadcast messages reach all actors in the sender group', () async {
+  test('discovery reaches all transports in the sender group', () async {
     final sender = await _ProxyClient.connect(baseUrl, 'sender', 'group');
     final receiver = await _ProxyClient.connect(baseUrl, 'receiver', 'group');
 
-    sender.send(
-      const ProxyMessage(
-        type: ProxyMessageType.broadcast,
-        actor: 'ignored',
-        data: 'broadcast payload',
-      ),
-    );
+    sender.send(const ProxyMessageDiscovery(transportId: 'ignored'));
 
     for (final client in [sender, receiver]) {
       final received = await client.receive();
-      expect(received.type, ProxyMessageType.broadcast);
-      expect(received.data, 'broadcast payload');
+      expect(received, isA<ProxyMessageDiscovery>());
+      expect(received.transportId, 'sender');
     }
   });
 
-  for (final type in ProxyMessageType.values) {
-    test('${type.name} messages do not reach actors in other groups', () async {
+  for (final message in const [
+    ProxyMessageDiscovery(transportId: 'outsider'),
+    ProxyMessageConnect(transportId: 'outsider', connectionId: 'id'),
+    ProxyMessageData(
+      transportId: 'outsider',
+      connectionId: 'id',
+      data: 'payload',
+    ),
+    ProxyMessageDisconnect(transportId: 'outsider', connectionId: 'id'),
+  ]) {
+    test('${message.runtimeType} stays within its group', () async {
       final sender = await _ProxyClient.connect(baseUrl, 'sender', 'first');
       final outsider = await _ProxyClient.connect(
         baseUrl,
@@ -66,67 +69,68 @@ void main() {
         'second',
       );
 
-      sender.send(
-        ProxyMessage(type: type, actor: 'outsider', data: 'isolated'),
-      );
-      if (type == ProxyMessageType.broadcast) {
+      sender.send(message);
+      if (message is ProxyMessageDiscovery) {
         await sender.receive();
       }
       // Wait for the server to process the preceding message.
       sender.send(
-        const ProxyMessage(
-          type: ProxyMessageType.direct,
-          actor: 'sender',
+        const ProxyMessageData(
+          connectionId: 'id',
+          transportId: 'sender',
           data: 'processed',
         ),
       );
-      expect((await sender.receive()).data, 'processed');
+      expect((await sender.receive() as ProxyMessageData).data, 'processed');
 
       // Any leaked message would arrive before this same-group marker.
       outsider.send(
-        const ProxyMessage(
-          type: ProxyMessageType.direct,
-          actor: 'outsider',
+        const ProxyMessageData(
+          connectionId: 'id',
+          transportId: 'outsider',
           data: 'marker',
         ),
       );
-      expect((await outsider.receive()).data, 'marker');
+      expect((await outsider.receive() as ProxyMessageData).data, 'marker');
     });
 
-    test('${type.name} messages identify the connected sender', () async {
+    test('${message.runtimeType} identifies the connected sender', () async {
       final sender = await _ProxyClient.connect(baseUrl, 'sender', 'group');
-      final receiver = await _ProxyClient.connect(baseUrl, 'receiver', 'group');
-
-      sender.send(ProxyMessage(type: type, actor: 'receiver', data: 'payload'));
+      final receiver = await _ProxyClient.connect(baseUrl, 'outsider', 'group');
+      sender.send(message);
 
       final received = await receiver.receive();
-      expect(received.actor, 'sender');
+      expect(received.runtimeType, message.runtimeType);
+      expect(received.transportId, 'sender');
     });
   }
 
   test(
-    'direct routing distinguishes identical actors in separate groups',
+    'direct routing distinguishes identical IDs in separate groups',
     () async {
       final first = await _ProxyClient.connect(baseUrl, 'receiver', 'first');
       final second = await _ProxyClient.connect(baseUrl, 'receiver', 'second');
 
       first.send(
-        const ProxyMessage(
-          type: ProxyMessageType.direct,
-          actor: 'receiver',
+        const ProxyMessageData(
+          connectionId: 'id',
+          transportId: 'receiver',
           data: 'first payload',
         ),
       );
       second.send(
-        const ProxyMessage(
-          type: ProxyMessageType.direct,
-          actor: 'receiver',
+        const ProxyMessageData(
+          connectionId: 'id',
+          transportId: 'receiver',
           data: 'second payload',
         ),
       );
 
-      expect((await first.receive()).data, 'first payload');
-      expect((await second.receive()).data, 'second payload');
+      expect((await first.receive() as ProxyMessageData).data, 'first payload');
+      expect(
+        (await second.receive() as ProxyMessageData).data,
+        'second payload',
+      );
     },
   );
 }
@@ -144,7 +148,7 @@ class _ProxyClient {
   ) async {
     final socket = await WebSocket.connect(
       baseUrl.toString(),
-      headers: ProxyInit(actor: actor, group: group).toHeaders(),
+      headers: ProxyInit(transportId: actor, group: group).toHeaders(),
     );
     final client = _ProxyClient(socket);
     addTearDown(() async {

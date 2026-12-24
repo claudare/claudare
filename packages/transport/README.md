@@ -1,4 +1,6 @@
 # Transport
 
-Contracts for discovering peers and exchanging binary messages over ordered peer
-channels.
+Contracts for discovering anonymous candidate connections and exchanging
+ordered binary records. Subscribe to `candidateConnections`, start the
+transport, then enable discovery. Disabling discovery preserves open channels,
+but ignores connection requests.

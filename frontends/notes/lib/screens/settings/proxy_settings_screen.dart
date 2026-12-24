@@ -174,7 +174,7 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
             builder: (context) {
               final runtime = NoteSyncProvider.maybeOf(context);
               final coordinator = runtime?.coordinator;
-              return StreamBuilder<SyncSnapshot>(
+              return StreamBuilder<PeerConnectionsSnapshot>(
                 key: ObjectKey(coordinator),
                 stream: coordinator?.changes,
                 initialData: coordinator?.snapshot,
@@ -183,11 +183,11 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
                   final status = !_enabled
                       ? 'Disabled'
                       : switch (data?.connection) {
-                          SyncConnectionState.idle => 'Idle',
-                          SyncConnectionState.connecting => 'Connecting',
-                          SyncConnectionState.connected => 'Connected',
-                          SyncConnectionState.reconnecting => 'Reconnecting',
-                          SyncConnectionState.closed => 'Closed',
+                          ConnectionState.idle => 'Idle',
+                          ConnectionState.connecting => 'Connecting',
+                          ConnectionState.connected => 'Connected',
+                          ConnectionState.reconnecting => 'Reconnecting',
+                          ConnectionState.closed => 'Closed',
                           null => 'Disconnected',
                         };
                   return Column(

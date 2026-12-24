@@ -64,17 +64,10 @@ class TestTimer implements Timer {
   }
 }
 
-typedef SentMessage = ({
-  String sender,
-  String target,
-  TransportMessage message,
-});
-
 class TestProxy {
   final connections = <String, StreamChannel<Object?>>{};
   final groups = <String, String>{};
-  final sent = <SentMessage>[];
-  bool Function(SentMessage)? drop;
+  final sent = <ProxyMessage>[];
 
   Future<StreamChannel<Object?>> open(
     String url,
@@ -83,32 +76,19 @@ class TestProxy {
     final init = ProxyInit.fromHeaders(headers);
     final controller = StreamChannelController<Object?>();
     final server = controller.foreign;
-    connections[init.actor] = server;
-    groups[init.actor] = init.group;
+    connections[init.transportId] = server;
+    groups[init.transportId] = init.group;
     server.stream.listen(
       (frame) {
         final envelope = ProxyMessage.fromJson(
           jsonDecode(frame as String) as Map<String, dynamic>,
         );
-        final message = TransportMessage.fromJson(
-          jsonDecode(envelope.data) as Map<String, dynamic>,
-        );
-        final sentMessage = (
-          sender: init.actor,
-          target: envelope.actor,
-          message: message,
-        );
-        sent.add(sentMessage);
-        if (drop?.call(sentMessage) ?? false) return;
-        final rewritten = jsonEncode(
-          ProxyMessage(
-            type: envelope.type,
-            actor: init.actor,
-            data: envelope.data,
-          ).toJson(),
-        );
-        if (envelope.type == ProxyMessageType.direct) {
-          connections[envelope.actor]?.sink.add(rewritten);
+        sent.add(envelope);
+        final rewritten = jsonEncode(envelope.toJson(sender: init.transportId));
+        if (envelope is! ProxyMessageDiscovery) {
+          if (groups[envelope.transportId] == init.group) {
+            connections[envelope.transportId]?.sink.add(rewritten);
+          }
         } else {
           for (final entry in connections.entries) {
             if (groups[entry.key] == init.group) {
@@ -118,26 +98,13 @@ class TestProxy {
         }
       },
       onDone: () {
-        if (identical(connections[init.actor], server)) {
-          connections.remove(init.actor);
-          groups.remove(init.actor);
+        if (identical(connections[init.transportId], server)) {
+          connections.remove(init.transportId);
+          groups.remove(init.transportId);
         }
       },
     );
     return controller.local;
-  }
-
-  void inject(String target, String sender, TransportMessage message) {
-    injectRaw(
-      target,
-      jsonEncode(
-        ProxyMessage(
-          type: ProxyMessageType.direct,
-          actor: sender,
-          data: jsonEncode(message.toJson()),
-        ).toJson(),
-      ),
-    );
   }
 
   void injectRaw(String target, Object? frame) =>
@@ -145,11 +112,11 @@ class TestProxy {
 }
 
 class TestTransport {
-  final peers = <PeerTransport>[];
+  final peers = <CandidateConnection>[];
   final errors = <Object>[];
   final finished = Completer<void>();
   late final ProxyTransport transport;
-  void Function(PeerTransport)? onPeer;
+  void Function(CandidateConnection)? onPeer;
 
   TestTransport(
     TestProxy proxy,
@@ -161,14 +128,13 @@ class TestTransport {
   }) {
     transport = ProxyTransport(
       config: ProxyTransportConfig(url: 'ws://unused', group: group),
-      thisActor: actor,
       logger: logger,
       idGenerator: TestIds(actor),
-      timeProvider: clock,
       openConnection: open ?? proxy.open,
       timerFactory: clock.schedule,
     );
-    transport.peerTransports.listen(
+    unawaited(transport.done.catchError((Object error) => errors.add(error)));
+    transport.candidateConnections.listen(
       (peer) {
         peers.add(peer);
         onPeer?.call(peer);
@@ -178,7 +144,11 @@ class TestTransport {
     );
   }
 
-  Future<void> start() => transport.start();
+  Future<void> start() async {
+    await transport.start();
+    await transport.enableDiscovery();
+  }
+
   Future<void> close() => transport.close();
 }
 
@@ -188,7 +158,7 @@ class TestIds implements IdGenerator {
   TestIds(this.actor);
 
   @override
-  String generateId() => '$actor-${++_sequence}';
+  String generateId() => _sequence++ == 0 ? actor : '$actor-$_sequence';
 }
 
 Future<void> flushMessages() => Future<void>.delayed(Duration.zero);

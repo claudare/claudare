@@ -37,7 +37,7 @@ class _TransportsScreenState extends State<TransportsScreen> {
     final config = widget.peering.proxyConfig;
     return Scaffold(
       appBar: AppBar(title: const Text('Transports')),
-      body: StreamBuilder<SyncSnapshot>(
+      body: StreamBuilder<PeerConnectionsSnapshot>(
         key: ObjectKey(coordinator),
         stream: coordinator?.changes,
         initialData: coordinator?.snapshot,
@@ -45,9 +45,9 @@ class _TransportsScreenState extends State<TransportsScreen> {
           final status = config == null
               ? 'Disabled'
               : switch (sync.data?.connection) {
-                  SyncConnectionState.connected => 'Connected',
-                  SyncConnectionState.connecting => 'Connecting',
-                  SyncConnectionState.reconnecting => 'Error',
+                  ConnectionState.connected => 'Connected',
+                  ConnectionState.connecting => 'Connecting',
+                  ConnectionState.reconnecting => 'Error',
                   _ => 'Disconnected',
                 };
           return ListView(

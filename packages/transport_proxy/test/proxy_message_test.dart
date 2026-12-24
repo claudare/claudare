@@ -6,38 +6,42 @@ import 'package:transport_proxy/transport_proxy.dart';
 void main() {
   for (final (description, json) in <(String, Object?)>[
     ('non-object', []),
-    ('missing actor', {'type': 'direct', 'data': 'payload'}),
-    ('invalid payload', {'type': 'broadcast', 'actor': 'sender', 'data': 42}),
+    ('missing destination', {'type': 'discovery'}),
+    (
+      'invalid payload',
+      {
+        'type': 'data',
+        'transportId': 'sender',
+        'connectionId': 'id',
+        'data': 42,
+      },
+    ),
   ]) {
     test('$description throws FormatException', () {
       expect(() => ProxyMessage.fromJson(json), throwsFormatException);
     });
   }
 
-  for (final (type, wireType) in [
-    (ProxyMessageType.direct, 'direct'),
-    (ProxyMessageType.broadcast, 'broadcast'),
+  for (final original in const [
+    ProxyMessageDiscovery(transportId: 'a'),
+    ProxyMessageConnect(transportId: 'a'),
+    ProxyMessageConnect(transportId: 'a', connectionId: 'id'),
+    ProxyMessageData(transportId: 'a', connectionId: 'id', data: 'AA=='),
+    ProxyMessageDisconnect(transportId: 'a', connectionId: 'id'),
   ]) {
-    test('$wireType preserves its payload through a JSON round trip', () {
-      final original = ProxyMessage(
-        type: type,
-        actor: 'sender',
-        data: '{"text":"hello\\nworld","count":2}',
-      );
-
+    test('${original.toJson()} survives a JSON round trip', () {
       final decoded = ProxyMessage.fromJson(
         jsonDecode(jsonEncode(original.toJson())) as Map<String, dynamic>,
       );
 
-      expect(decoded.type, original.type);
-      expect(decoded.actor, original.actor);
-      expect(decoded.data, original.data);
+      expect(decoded.runtimeType, original.runtimeType);
+      expect(decoded.toJson(), original.toJson());
     });
   }
 
   test('missing message type throws FormatException', () {
     expect(
-      () => ProxyMessage.fromJson({'actor': 'sender', 'data': 'payload'}),
+      () => ProxyMessage.fromJson({'transportId': 'sender', 'data': 'payload'}),
       throwsFormatException,
     );
   });
@@ -47,7 +51,7 @@ void main() {
       expect(
         () => ProxyMessage.fromJson({
           'type': type,
-          'actor': 'sender',
+          'transportId': 'sender',
           'data': 'payload',
         }),
         throwsFormatException,

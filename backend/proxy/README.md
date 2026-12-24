@@ -17,7 +17,6 @@ PORT=7000 fvm dart run bin/main.dart
 ```
 
 Set `LOG_LEVEL` to `debug` (default), `info`, `warning`, or `error`.
-Debug logs include message payloads.
 
 ## Docker installation
 

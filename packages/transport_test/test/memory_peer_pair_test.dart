@@ -5,11 +5,8 @@ import 'package:test/test.dart';
 import 'package:transport_test/transport_test.dart';
 
 void main() {
-  test('pair assigns remote actors and exchanges ordered messages', () async {
-    final pair = createMemoryPeerPair(
-      firstActor: 'first',
-      secondActor: 'second',
-    );
+  test('pair exchanges ordered messages', () async {
+    final pair = createMemoryPeerPair();
     final firstMessages = <Uint8List>[];
     final secondMessages = <Uint8List>[];
     pair.first.channel.stream.listen(firstMessages.add);
@@ -20,8 +17,6 @@ void main() {
     pair.second.channel.sink.add(Uint8List.fromList([255]));
     await _flush();
 
-    expect(pair.first.actor, 'second');
-    expect(pair.second.actor, 'first');
     expect(firstMessages, [
       [255],
     ]);
@@ -32,10 +27,7 @@ void main() {
   });
 
   test('closing one endpoint closes both directions', () async {
-    final pair = createMemoryPeerPair(
-      firstActor: 'first',
-      secondActor: 'second',
-    );
+    final pair = createMemoryPeerPair();
     final firstDone = Completer<void>();
     final secondDone = Completer<void>();
     pair.first.channel.stream.listen(null, onDone: firstDone.complete);

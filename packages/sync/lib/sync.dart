@@ -1,10 +1,11 @@
 library;
 
-export 'src/multiplexer/protocol_multiplexer.dart';
+export 'src/connectivity.dart';
+export 'src/peer_connection.dart';
 export 'src/replication_session.dart';
 export 'src/sync_coordinator.dart';
 export 'src/sync_defaults.dart';
-export 'src/sync_snapshot.dart';
+export 'src/connectivity_snapshot.dart';
 
 // blob replication
 export 'src/replication/blob_replication/blob_replicator.dart';

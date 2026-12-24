@@ -236,8 +236,8 @@ void main() {
       lessThan(tester.getTopLeft(find.text('Actor ID')).dy),
     );
     coordinator.updates.add(
-      SyncSnapshot(
-        connection: SyncConnectionState.connected,
+      PeerConnectionsSnapshot(
+        connection: ConnectionState.connected,
         activePeers: [peer.toString()],
         lastFailure: 'Other peer failed',
       ),
@@ -256,15 +256,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
     replacement.updates.add(
-      SyncSnapshot(
-        connection: SyncConnectionState.connected,
+      PeerConnectionsSnapshot(
+        connection: ConnectionState.connected,
         activePeers: [peer.toString()],
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Connected'), findsOneWidget);
     replacement.updates.add(
-      SyncSnapshot(connection: SyncConnectionState.connected),
+      PeerConnectionsSnapshot(connection: ConnectionState.connected),
     );
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
@@ -386,12 +386,12 @@ class _ControlledPeering extends TestPeering {
 }
 
 class _FakeCoordinator extends Fake implements SyncCoordinator {
-  final updates = StreamController<SyncSnapshot>.broadcast();
+  final updates = StreamController<PeerConnectionsSnapshot>.broadcast();
 
   @override
-  SyncSnapshot get snapshot =>
-      SyncSnapshot(connection: SyncConnectionState.idle);
+  PeerConnectionsSnapshot get snapshot =>
+      PeerConnectionsSnapshot(connection: ConnectionState.idle);
 
   @override
-  Stream<SyncSnapshot> get changes => updates.stream;
+  Stream<PeerConnectionsSnapshot> get changes => updates.stream;
 }

@@ -40,7 +40,7 @@ void main() {
         await app.command.createNote('retained-note');
         final coordinator = bootstrap.syncCoordinator!;
         final connected = coordinator.changes.firstWhere(
-          (sync) => sync.connection == SyncConnectionState.connected,
+          (sync) => sync.connection == ConnectionState.connected,
         );
         final config = ProxyTransportConfig(
           url: 'wss://replacement.test',
@@ -101,7 +101,7 @@ void main() {
       expect(transport.starts, 1);
       expect(
         bootstrap.syncCoordinator!.snapshot.connection,
-        SyncConnectionState.connecting,
+        ConnectionState.connecting,
       );
       await application.command.createNote('offline-note');
       expect(await readNoteList(application), hasLength(1));
@@ -129,7 +129,7 @@ void main() {
       expect(transport.starts, 0);
       expect(
         bootstrap.syncCoordinator!.snapshot.connection,
-        SyncConnectionState.idle,
+        ConnectionState.idle,
       );
     });
   }
@@ -145,7 +145,7 @@ void main() {
       await application.command.createNote('local-note');
       expect(
         bootstrap.syncCoordinator!.snapshot.connection,
-        SyncConnectionState.reconnecting,
+        ConnectionState.reconnecting,
       );
       expect(await readNoteList(application), hasLength(1));
     },
@@ -172,10 +172,7 @@ void main() {
     final local = await second.initialize(system: reopened);
     await local.command.updateNoteTitle('local', 'Edited offline');
     expect((await readNote(local, 'local')).title, 'Edited offline');
-    expect(
-      second.syncCoordinator!.snapshot.connection,
-      SyncConnectionState.idle,
-    );
+    expect(second.syncCoordinator!.snapshot.connection, ConnectionState.idle);
   });
 
   test('local removal stops the running transport', () async {
@@ -190,7 +187,7 @@ void main() {
     await remote.removePeer(system.identity.publicKey);
     final coordinator = bootstrap.syncCoordinator!;
     final stopped = coordinator.changes.firstWhere(
-      (sync) => sync.connection == SyncConnectionState.idle,
+      (sync) => sync.connection == ConnectionState.idle,
     );
     await system.peering.mergeReplicationData(remote.getReplicationData());
     await stopped;
@@ -268,8 +265,8 @@ void main() {
           (sync) =>
               sync.connection ==
               (config == null
-                  ? SyncConnectionState.idle
-                  : SyncConnectionState.connected),
+                  ? ConnectionState.idle
+                  : ConnectionState.connected),
         );
         channel.sink.add(
           codec.toBinary(
@@ -300,7 +297,7 @@ void main() {
     await bootstrap.initialize(system: system);
     final coordinator = bootstrap.syncCoordinator!;
     final stopped = coordinator.changes.firstWhere(
-      (sync) => sync.connection == SyncConnectionState.idle,
+      (sync) => sync.connection == ConnectionState.idle,
     );
     await system.peering.updateProxyConfig(null);
     await stopped;
@@ -321,7 +318,7 @@ void main() {
     expect(order, ['transport', 'database']);
     expect(
       bootstrap.syncCoordinator!.snapshot.connection,
-      SyncConnectionState.closed,
+      ConnectionState.closed,
     );
   });
 

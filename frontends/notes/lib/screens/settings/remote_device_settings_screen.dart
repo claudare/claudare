@@ -71,7 +71,7 @@ class _RemoteDeviceSettingsScreenState
             builder: (context) {
               final coordinator = NoteSyncProvider.maybeOf(context)
                   ?.coordinator;
-              return StreamBuilder<SyncSnapshot>(
+              return StreamBuilder<PeerConnectionsSnapshot>(
                 key: ObjectKey(coordinator),
                 stream: coordinator?.changes,
                 initialData: coordinator?.snapshot,

@@ -72,7 +72,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                StreamBuilder<SyncSnapshot>(
+                StreamBuilder<PeerConnectionsSnapshot>(
                   key: ObjectKey(coordinator),
                   stream: coordinator?.changes,
                   initialData: coordinator?.snapshot,

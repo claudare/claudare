@@ -3,27 +3,27 @@ import 'package:transport_proxy/transport_proxy.dart';
 
 void main() {
   test('initialization serializes to the proxy headers', () {
-    const init = ProxyInit(actor: 'actor', group: 'group');
+    const init = ProxyInit(transportId: 'actor', group: 'group');
 
     expect(init.toHeaders(), {
-      'claudare-actor': 'actor',
+      'claudare-transport-id': 'actor',
       'claudare-group': 'group',
     });
   });
 
   test('initialization preserves values through a header round trip', () {
-    const original = ProxyInit(actor: ' actor ', group: ' group ');
+    const original = ProxyInit(transportId: ' actor ', group: ' group ');
 
     final decoded = ProxyInit.fromHeaders(original.toHeaders());
 
-    expect(decoded.actor, original.actor);
+    expect(decoded.transportId, original.transportId);
     expect(decoded.group, original.group);
   });
 
-  for (final header in ['claudare-actor', 'claudare-group']) {
+  for (final header in ['claudare-transport-id', 'claudare-group']) {
     test('missing $header throws FormatException', () {
       final headers = const ProxyInit(
-        actor: 'actor',
+        transportId: 'actor',
         group: 'group',
       ).toHeaders()..remove(header);
 
@@ -35,7 +35,7 @@ void main() {
         'blank $header ${value.isEmpty ? 'empty' : 'whitespace'} is rejected',
         () {
           final headers = const ProxyInit(
-            actor: 'actor',
+            transportId: 'actor',
             group: 'group',
           ).toHeaders()..[header] = value;
 
