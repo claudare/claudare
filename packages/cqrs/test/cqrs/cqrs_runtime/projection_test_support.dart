@@ -58,8 +58,8 @@ class ProjectionEventCodec implements EventCodec<ProjectionEvent> {
 }
 
 class ControlledMemoryEventStore extends MemoryEventStore {
-  late final StreamController<EventChange> _changes;
-  late final StreamSubscription<EventChange> _forwarding;
+  late final StreamController<StreamChange> _changes;
+  late final StreamSubscription<StreamChange> _forwarding;
   Future<void>? _closeFuture;
   final subscriptions = CallSignal();
   final cancellations = CallSignal();
@@ -70,24 +70,24 @@ class ControlledMemoryEventStore extends MemoryEventStore {
   Future<void> Function(PaginatedResult<StoredEvent> page)? afterRead;
 
   ControlledMemoryEventStore() : super(eventFetchPageSize: 1) {
-    _changes = StreamController<EventChange>.broadcast(
+    _changes = StreamController<StreamChange>.broadcast(
       onListen: subscriptions.record,
       onCancel: cancellations.record,
     );
-    _forwarding = super.eventChanges.listen((change) {
+    _forwarding = super.streamChanges.listen((change) {
       _changes.add(change);
       notifications.record();
     });
   }
 
   @override
-  Stream<EventChange> get eventChanges => _changes.stream;
+  Stream<StreamChange> get streamChanges => _changes.stream;
 
   bool get hasChangeListener => _changes.hasListener;
 
   void pauseNotifications() => _forwarding.pause();
 
-  void notify(String path) => _changes.add(EventChange(stream: path));
+  void notify(String path) => _changes.add(StreamChange(stream: path));
 
   void failNotifications(Object error, StackTrace stackTrace) =>
       _changes.addError(error, stackTrace);
@@ -122,7 +122,7 @@ Future<void> appendProjectionEvent(
   final state = await store.getState();
   final sequence = state.logVersion.value(actor) + 1;
   final time = occuredAt ?? projectionTime;
-  final accepted = await store.addStoredCommand(
+  await store.addStoredCommand(
     StoredCommand(
       blobs: const [],
       commandId: CommandId(actor, sequence),
@@ -144,5 +144,4 @@ Future<void> appendProjectionEvent(
       ],
     ),
   );
-  if (!accepted) throw StateError('Test command was rejected');
 }

@@ -1,4 +1,6 @@
 import 'package:cqrs/src/cqrs/command/command_id.dart';
+import 'package:pro_binary/pro_binary.dart';
+import 'package:pro_binary_ext/pro_binary_ext.dart';
 
 /// A compact contiguous causal history indexed by actor.
 class CommandDependency {
@@ -18,6 +20,17 @@ class CommandDependency {
     return Map.of(values)..removeWhere((_, value) => value == 0);
   }
 
+  void encode(BinaryWriter w) {
+    w.writeMap(_values, (entry) {
+      w.writeVarString(entry.key);
+      w.writeVarUint(entry.value);
+    });
+  }
+
+  factory decode(BinaryReader r) => CommandDependency(
+    r.readMap((r) => MapEntry(r.readVarString(), r.readVarUint())),
+  );
+
   int value(String actor) => _values[actor] ?? 0;
 
   Map<String, int> get values => _values;
@@ -29,6 +42,23 @@ class CommandDependency {
     return true;
   }
 
+  /// Returns a [CommandDependency] with the highest sequence for each actor.
+  CommandDependency merge(CommandDependency other) {
+    final values = Map<String, int>.of(_values);
+    for (final entry in other._values.entries) {
+      if (entry.value > value(entry.key)) {
+        values[entry.key] = entry.value;
+      }
+    }
+    return CommandDependency(values);
+  }
+
+  /// Includes [commandId] without moving the actor's sequence backwards.
+  CommandDependency mergeVector(CommandId commandId) {
+    if (value(commandId.actor) >= commandId.sequence) return this;
+    return CommandDependency({..._values, commandId.actor: commandId.sequence});
+  }
+
   CommandDependency advance(CommandId commandId) {
     final expected = value(commandId.actor) + 1;
     if (commandId.sequence != expected) {
@@ -37,18 +67,6 @@ class CommandDependency {
       );
     }
     return CommandDependency({..._values, commandId.actor: commandId.sequence});
-  }
-
-  Map<String, int> toJson() {
-    final entries = _values.entries.toList()
-      ..sort((a, b) => a.key.compareTo(b.key));
-    return {for (final entry in entries) entry.key: entry.value};
-  }
-
-  factory CommandDependency.fromJson(Map<String, dynamic> json) {
-    return CommandDependency({
-      for (final entry in json.entries) entry.key: entry.value as int,
-    });
   }
 
   @override
@@ -62,15 +80,21 @@ class CommandDependency {
     );
   }
 
+  Map<String, int> toJsonTodoRemoveMe() {
+    final entries = _values.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return {for (final entry in entries) entry.key: entry.value};
+  }
+
   @override
   int get hashCode {
     var result = 0;
-    for (final entry in toJson().entries) {
+    for (final entry in toJsonTodoRemoveMe().entries) {
       result = Object.hash(result, entry.key, entry.value);
     }
     return result;
   }
 
   @override
-  String toString() => 'CommandDependency(${toJson()})';
+  String toString() => 'CommandDependency(${toJsonTodoRemoveMe()})';
 }

@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:common/common.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:cqrs/cqrs_test_utils.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
@@ -23,50 +22,6 @@ void main() {
   });
   tearDown(() => database.close());
 
-  test('stores canonical string-key dependency bytes', () async {
-    expect(
-      await store.addStoredCommand(
-        _bundle(
-          CommandId('actor-3', 1),
-          dependency: CommandDependency({'actor-2': 4, 'actor-1': 3}),
-        ),
-      ),
-      isFalse,
-    );
-    expect(
-      await store.addStoredCommand(_bundle(CommandId('actor-1', 1))),
-      isTrue,
-    );
-    for (var i = 2; i <= 3; i++) {
-      expect(
-        await store.addStoredCommand(_bundle(CommandId('actor-1', i))),
-        isTrue,
-      );
-    }
-    for (var i = 1; i <= 4; i++) {
-      expect(
-        await store.addStoredCommand(_bundle(CommandId('actor-2', i))),
-        isTrue,
-      );
-    }
-    expect(
-      await store.addStoredCommand(
-        _bundle(
-          CommandId('actor-3', 1),
-          dependency: CommandDependency({'actor-2': 4, 'actor-1': 3}),
-        ),
-      ),
-      isTrue,
-    );
-    final bytes = await sqlite.queryValue<Uint8List>(
-      "SELECT dependency FROM command WHERE id_actor = 'actor-3'",
-    );
-    expect(JsonConverter.decode<Map<String, dynamic>>(bytes), {
-      'actor-1': 3,
-      'actor-2': 4,
-    });
-  });
-
   test('rolls back a failed bundle without id_sequence holes', () async {
     await sqlite.execute('''CREATE TRIGGER fail_event BEFORE INSERT ON event
       WHEN NEW.kind = 'fail'
@@ -81,13 +36,13 @@ void main() {
     expect(await sqlite.queryValue<int>('SELECT COUNT(*) FROM event'), 0);
     expect((await store.getStreamInfo('one')).version, -1);
     await sqlite.execute('DROP TRIGGER fail_event');
+    final bundle = _bundle(CommandId('actor-3', 1));
+    await store.addStoredCommand(bundle);
     expect(
-      await store.addStoredCommand(_bundle(CommandId('actor-3', 1))),
-      isTrue,
-    );
-    expect(
-      (await store.getStoredCommand(CommandId('actor-3', 1)))!.toJson(),
-      _bundle(CommandId('actor-3', 1)).toJson(),
+      EventStoreTestUtils.commandFields(
+        await store.getStoredCommand(bundle.commandId),
+      ),
+      EventStoreTestUtils.commandFields(bundle),
     );
     expect(
       (await database.getLogEvents(
@@ -151,15 +106,19 @@ void main() {
     await otherStore.migrate();
     final first = _bundle(CommandId('actor-160', 1));
     final second = _bundle(CommandId('actor-160', 2));
-    expect(await store.addStoredCommand(first), isTrue);
+    await store.addStoredCommand(first);
     expect(
-      (await otherStore.getStoredCommand(first.commandId))!.toJson(),
-      first.toJson(),
+      EventStoreTestUtils.commandFields(
+        await otherStore.getStoredCommand(first.commandId),
+      ),
+      EventStoreTestUtils.commandFields(first),
     );
-    expect(await otherStore.addStoredCommand(second), isTrue);
+    await otherStore.addStoredCommand(second);
     expect(
-      (await store.getStoredCommand(second.commandId))!.toJson(),
-      second.toJson(),
+      EventStoreTestUtils.commandFields(
+        await store.getStoredCommand(second.commandId),
+      ),
+      EventStoreTestUtils.commandFields(second),
     );
   });
 
@@ -167,14 +126,16 @@ void main() {
     final otherStore = SqliteEventStore(sqlite);
     await otherStore.migrate();
     final bundle = _bundle(CommandId('actor-160', 1));
-    final results = await Future.wait([
+    await Future.wait([
       store.addStoredCommand(bundle),
       otherStore.addStoredCommand(bundle),
     ]);
-    expect(results.where((accepted) => accepted), hasLength(1));
+    expect((await store.getState()).lastCommandLogPosition, 0);
     expect(
-      (await otherStore.getStoredCommand(bundle.commandId))!.toJson(),
-      bundle.toJson(),
+      EventStoreTestUtils.commandFields(
+        await otherStore.getStoredCommand(bundle.commandId),
+      ),
+      EventStoreTestUtils.commandFields(bundle),
     );
   });
 
@@ -191,7 +152,7 @@ void main() {
     await first.migrate();
     await first.saveChanges(_changes('local'));
     final imported = _bundle(CommandId('actor-160', 1));
-    expect(await first.addStoredCommand(imported), isTrue);
+    await first.addStoredCommand(imported);
     await first.close();
 
     final secondDatabase = IsolateSqlite();
@@ -200,8 +161,10 @@ void main() {
     final second = SqliteEventStore(secondDatabase);
     await second.migrate();
     expect(
-      (await second.getStoredCommand(imported.commandId))!.toJson(),
-      imported.toJson(),
+      EventStoreTestUtils.commandFields(
+        await second.getStoredCommand(imported.commandId),
+      ),
+      EventStoreTestUtils.commandFields(imported),
     );
     expect(
       (await second.getStoredCommand(CommandId('test-actor', 1)))!
@@ -209,14 +172,8 @@ void main() {
           .actor,
       'test-actor',
     );
-    expect(
-      await second.addStoredCommand(_bundle(CommandId('actor-160', 2))),
-      isTrue,
-    );
-    expect(
-      await second.addStoredCommand(_bundle(CommandId('actor-42', 1))),
-      isTrue,
-    );
+    await second.addStoredCommand(_bundle(CommandId('actor-160', 2)));
+    await second.addStoredCommand(_bundle(CommandId('actor-42', 1)));
     await second.saveChanges(_changes('local-next'));
     expect(
       (await second.getState()).logVersion,
@@ -278,17 +235,12 @@ CommandChanges _changes(
   );
 }
 
-StoredCommand _bundle(
-  CommandId id, {
-  CommandDependency? dependency,
-  String kind = 'test',
-  int count = 1,
-}) {
+StoredCommand _bundle(CommandId id, {String kind = 'test', int count = 1}) {
   final time = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   return StoredCommand(
     blobs: const [],
     commandId: id,
-    dependency: dependency ?? CommandDependency(),
+    dependency: CommandDependency(),
     occuredAt: time,
     events: [
       for (var i = 0; i < count; i++)

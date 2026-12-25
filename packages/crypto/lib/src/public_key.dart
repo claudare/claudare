@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:base58/base58.dart';
+import 'package:pro_binary/pro_binary.dart';
 
 const publicKeyLength = 32;
 
@@ -65,4 +66,10 @@ class PublicKey implements Comparable<PublicKey> {
   toString() => base58Encode(bytes);
 
   factory PublicKey.fromString(String str) => PublicKey(base58Decode(str));
+
+  void encode(BinaryWriter w) {
+    w.writeBytes(bytes);
+  }
+
+  factory decode(BinaryReader r) => PublicKey(r.readBytes(publicKeyLength));
 }

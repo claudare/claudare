@@ -1,62 +1,92 @@
 import 'dart:typed_data';
 
 import 'package:cqrs/cqrs.dart';
+import 'package:cqrs/cqrs_test_utils.dart';
 import 'package:sync/sync.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const codec = CommandReplicationMessageCodec();
+  final codec = CommandReplicationMessageCodec();
 
-  for (final message in <CommandReplicationMessage>[
-    CommandReplicationMessageDependency(CommandDependency({'local': 1})),
-    CommandReplicationMessageCommand(
-      StoredCommand(
-        blobs: const [],
-        commandId: const CommandId('local', 2),
-        dependency: CommandDependency({'local': 1}),
-        occuredAt: DateTime.utc(2026, 10, 3),
-        events: [
-          for (final encodedEvent in [
-            EncodedEvent.eventErased(),
-            EncodedEvent.streamDeleted(),
-          ])
-            StoredCommandEvent(
-              streamPath: '/notes/first',
-              encodedEvent: encodedEvent,
-              occuredAt: DateTime.utc(2026, 10, 3),
-            ),
-          StoredCommandEvent(
-            streamPath: '/notes/second',
-            encodedEvent: EncodedEvent(
-              kind: 'created',
-              bytes: Uint8List.fromList([0, 127, 128, 255]),
-            ),
-            occuredAt: DateTime.utc(2026, 10, 3),
-          ),
-        ],
+  test('dependency message preserves its causal history', () {
+    final message = CommandReplicationMessageDependency(
+      CommandDependency({'local': 2, 'remote': 5}),
+    );
+    final decoded = codec.fromBinary(codec.toBinary(message));
+
+    expect(
+      decoded,
+      isA<CommandReplicationMessageDependency>().having(
+        (message) => message.version,
+        'version',
+        message.version,
       ),
-    ),
-    const CommandReplicationMessageCommandAck(CommandId('local', 2)),
-  ]) {
-    final type = message.toJson()['type'];
-
-    test('$type preserves its fields through a codec round trip', () {
-      final decoded = codec.decode(codec.encode(message));
-
-      expect(decoded.runtimeType, message.runtimeType);
-      expect(decoded.toJson(), message.toJson());
-    });
-  }
-
-  test('bad message throws FormatException', () {
-    expect(() => codec.decode('{}'), throwsFormatException);
+    );
   });
 
-  test('non-object JSON throws FormatException', () {
-    expect(() => codec.decode('[]'), throwsFormatException);
+  test('command message preserves its stored command', () {
+    final time = DateTime.utc(2026, 10, 3);
+    final command = StoredCommand(
+      blobs: const [],
+      commandId: const CommandId('local', 2),
+      dependency: CommandDependency({'local': 1}),
+      occuredAt: time,
+      events: [
+        StoredCommandEvent(
+          streamPath: '/notes/first',
+          encodedEvent: EncodedEvent(
+            kind: 'created',
+            bytes: Uint8List.fromList([0, 127, 128, 255]),
+          ),
+          occuredAt: time,
+        ),
+      ],
+    );
+    final decoded = codec.fromBinary(
+      codec.toBinary(CommandReplicationMessageCommand(command)),
+    );
+
+    expect(
+      decoded,
+      isA<CommandReplicationMessageCommand>().having(
+        (message) => EventStoreTestUtils.commandFields(message.command),
+        'command fields',
+        EventStoreTestUtils.commandFields(command),
+      ),
+    );
   });
 
-  test('bad message type throws FormatException', () {
-    expect(() => codec.decode('{"type":"bad"}'), throwsFormatException);
+  test('advancement message preserves its command ID', () {
+    const message = CommandReplicationMessageCommandAdvanced(
+      CommandId('local', 2),
+    );
+    final decoded = codec.fromBinary(codec.toBinary(message));
+
+    expect(
+      decoded,
+      isA<CommandReplicationMessageCommandAdvanced>().having(
+        (message) => message.commandId,
+        'commandId',
+        message.commandId,
+      ),
+    );
+  });
+
+  test('unknown message tag throws FormatException', () {
+    expect(
+      () => codec.fromBinary(Uint8List.fromList([255])),
+      throwsFormatException,
+    );
+  });
+
+  test('truncated message throws FormatException', () {
+    final bytes = codec.toBinary(
+      const CommandReplicationMessageCommandAdvanced(CommandId('local', 2)),
+    );
+
+    expect(
+      () => codec.fromBinary(Uint8List.sublistView(bytes, 0, bytes.length - 1)),
+      throwsFormatException,
+    );
   });
 }

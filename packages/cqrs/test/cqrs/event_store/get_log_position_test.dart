@@ -148,7 +148,7 @@ Future<void> _appendPaths(
   int sequence = 1,
 }) async {
   final time = DateTime.utc(2026);
-  final accepted = await store.addStoredCommand(
+  await store.addStoredCommand(
     StoredCommand(
       blobs: const [],
       commandId: CommandId('actor', sequence),
@@ -164,5 +164,4 @@ Future<void> _appendPaths(
       ],
     ),
   );
-  expect(accepted, isTrue);
 }

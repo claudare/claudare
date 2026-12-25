@@ -1,17 +1,18 @@
+import 'package:pro_binary/pro_binary.dart';
+
 /// Identifies a command by its actor and sequence.
 class CommandId {
   final String actor;
   final int sequence;
   const CommandId(this.actor, this.sequence);
 
-  List<dynamic> toJson() => [actor, sequence];
-
-  factory CommandId.fromJson(List<dynamic> json) {
-    if (json.length != 2) {
-      throw const FormatException('command id must contain actor and sequence');
-    }
-    return CommandId(json[0] as String, json[1] as int);
+  void encode(BinaryWriter w) {
+    w.writeVarString(actor);
+    w.writeVarUint(sequence);
   }
+
+  factory decode(BinaryReader r) =>
+      CommandId(r.readVarString(), r.readVarUint());
 
   @override
   bool operator ==(Object other) =>
@@ -25,5 +26,5 @@ class CommandId {
   int get hashCode => Object.hash(actor, sequence);
 
   @override
-  String toString() => 'CommandId($actor,$sequence)';
+  String toString() => 'CommandId($actor, $sequence)';
 }

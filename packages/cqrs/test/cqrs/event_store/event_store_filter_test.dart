@@ -135,5 +135,5 @@ Future<void> _appendPaths(EventStore store, List<String> paths) async {
         ),
     ],
   );
-  expect(await store.addStoredCommand(command), isTrue);
+  await store.addStoredCommand(command);
 }

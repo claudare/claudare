@@ -8,6 +8,7 @@ import 'peering_store.dart';
 /// Persists one peering snapshot in an open SQLite database.
 class SqlitePeeringStore implements PeeringStore {
   final IsolateSqlite _database;
+  final _codec = PeeringStateBinaryCodec();
 
   new(this._database);
 
@@ -23,7 +24,7 @@ class SqlitePeeringStore implements PeeringStore {
   Future<void> set(PeeringState value) async {
     await _database.execute(
       'INSERT OR REPLACE INTO peering_state VALUES (1, ?)',
-      [value.toBytes()],
+      [_codec.toBinary(value)],
     );
   }
 
@@ -31,7 +32,7 @@ class SqlitePeeringStore implements PeeringStore {
   Future<PeeringState?> get() async {
     final row = await _database.queryRow('SELECT snapshot FROM peering_state');
     if (row == null) return null;
-    return PeeringState.fromBytes(row.field<Uint8List>('snapshot'));
+    return _codec.fromBinary(row.field<Uint8List>('snapshot'));
   }
 
   @override

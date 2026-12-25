@@ -1,25 +1,34 @@
-import 'dart:convert';
-
 import 'package:cqrs/cqrs.dart';
+import 'package:pro_binary/pro_binary.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('command IDs reject malformed JSON length', () {
-    expect(() => CommandId.fromJson(['alice']), throwsFormatException);
+  test('mergeVector retains the highest sequence for each actor', () {
+    final history = CommandDependency({'a': 2, 'b': 4});
+    final merged = history
+        .mergeVector(const CommandId('a', 5))
+        .mergeVector(const CommandId('b', 1))
+        .mergeVector(const CommandId('c', 3));
+
+    expect(merged.values, {'a': 5, 'b': 4, 'c': 3});
+    expect(history.values, {'a': 2, 'b': 4});
   });
 
-  test('event IDs preserve the command ID and event index', () {
+  test('event IDs round trip through binary encoding', () {
     final id = EventId('actor', 2, 3);
-    expect(EventId.fromJson(id.toJson()), id);
+    final writer = BinaryWriter();
+    id.encode(writer);
+
+    expect(EventId.decode(BinaryReader(writer.takeBytes())), id);
+  });
+
+  test('event IDs expose their command ID', () {
+    final id = EventId('actor', 2, 3);
     expect(id.commandId, const CommandId('actor', 2));
   });
 
   test('event IDs reject negative indexes', () {
     expect(() => EventId('actor', 1, -1), throwsFormatException);
-  });
-
-  test('event IDs reject malformed JSON length', () {
-    expect(() => EventId.fromJson(['actor', 1]), throwsFormatException);
   });
 
   test('dependencies compare causal histories', () {
@@ -46,17 +55,6 @@ void main() {
     }
   });
 
-  test('dependencies round trip through JSON string keys', () {
-    final dependency = CommandDependency({'bob': 2, '': 1, 'alice': 3});
-    expect(
-      CommandDependency.fromJson(
-        jsonDecode(jsonEncode(dependency.toJson())) as Map<String, dynamic>,
-      ),
-      dependency,
-    );
-    expect(dependency.toJson().keys, ['', 'alice', 'bob']);
-  });
-
   test('dependency equality and hashing ignore insertion order', () {
     final first = CommandDependency({'alice': 2, 'bob': 1});
     final second = CommandDependency({'bob': 1, 'alice': 2});
@@ -80,17 +78,6 @@ void main() {
 
   test('negative dependency sequences are rejected', () {
     expect(() => CommandDependency({'alice': -1}), throwsFormatException);
-    expect(
-      () => CommandDependency.fromJson({'alice': -1}),
-      throwsFormatException,
-    );
-  });
-
-  test('non-integer dependency sequences are rejected', () {
-    expect(
-      () => CommandDependency.fromJson({'alice': 1.5}),
-      throwsA(isA<TypeError>()),
-    );
   });
 
   test('builder retains the greatest sequence for each actor', () {

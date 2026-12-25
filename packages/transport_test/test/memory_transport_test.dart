@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
@@ -10,22 +11,24 @@ void main() {
     final first = network.createTransport(actor: 'first');
     final second = network.createTransport(actor: 'second');
     addTearDown(() async => Future.wait([first.close(), second.close()]));
-    final firstPeers = <PeerTransport>[];
-    final secondPeers = <PeerTransport>[];
-    first.peerTransports.listen(firstPeers.add);
-    second.peerTransports.listen(secondPeers.add);
+    final firstPeers = <CandidateConnection>[];
+    final secondPeers = <CandidateConnection>[];
+    first.candidateConnections.listen(firstPeers.add);
+    second.candidateConnections.listen(secondPeers.add);
 
     await Future.wait([first.start(), second.start()]);
+    await Future.wait([first.enableDiscovery(), second.enableDiscovery()]);
     await _flush();
 
-    expect(firstPeers.map((peer) => peer.actor), ['second']);
-    expect(secondPeers.map((peer) => peer.actor), ['first']);
-    final received = <String>[];
+    final received = <Uint8List>[];
     secondPeers.single.channel.stream.listen(received.add);
-    firstPeers.single.channel.sink.add('one');
-    firstPeers.single.channel.sink.add('two');
+    firstPeers.single.channel.sink.add(Uint8List.fromList([1]));
+    firstPeers.single.channel.sink.add(Uint8List.fromList([255]));
     await _flush();
-    expect(received, ['one', 'two']);
+    expect(received, [
+      [1],
+      [255],
+    ]);
   });
 
   test('a new transport discovers every active peer once', () async {
@@ -38,32 +41,30 @@ void main() {
     addTearDown(() async {
       await Future.wait(transports.map((transport) => transport.close()));
     });
-    final discovered = <String, List<String>>{
+    final discovered = <String, List<CandidateConnection>>{
       for (final transport in transports) transport.actor: [],
     };
     for (final transport in transports) {
-      transport.peerTransports.listen(
-        (peer) => discovered[transport.actor]!.add(peer.actor),
-      );
+      transport.candidateConnections.listen(discovered[transport.actor]!.add);
       await transport.start();
+      await transport.enableDiscovery();
     }
     await _flush();
 
-    expect(discovered['a'], ['b', 'c']);
-    expect(discovered['b'], ['a', 'c']);
-    expect(discovered['c'], ['a', 'b']);
+    expect(discovered.values, everyElement(hasLength(2)));
   });
 
   test('separate networks do not discover each other', () async {
     final first = MemoryTransportNetwork().createTransport(actor: 'first');
     final second = MemoryTransportNetwork().createTransport(actor: 'second');
     addTearDown(() async => Future.wait([first.close(), second.close()]));
-    final firstPeers = <PeerTransport>[];
-    final secondPeers = <PeerTransport>[];
-    first.peerTransports.listen(firstPeers.add);
-    second.peerTransports.listen(secondPeers.add);
+    final firstPeers = <CandidateConnection>[];
+    final secondPeers = <CandidateConnection>[];
+    first.candidateConnections.listen(firstPeers.add);
+    second.candidateConnections.listen(secondPeers.add);
 
     await Future.wait([first.start(), second.start()]);
+    await Future.wait([first.enableDiscovery(), second.enableDiscovery()]);
     await _flush();
 
     expect(firstPeers, isEmpty);
@@ -75,9 +76,10 @@ void main() {
     final first = network.createTransport(actor: 'first');
     final second = network.createTransport(actor: 'second');
     addTearDown(() async => Future.wait([first.close(), second.close()]));
-    final firstPeer = first.peerTransports.first;
-    final secondPeer = second.peerTransports.first;
+    final firstPeer = first.candidateConnections.first;
+    final secondPeer = second.candidateConnections.first;
     await Future.wait([first.start(), second.start()]);
+    await Future.wait([first.enableDiscovery(), second.enableDiscovery()]);
     final firstEndpoint = await firstPeer;
     final secondEndpoint = await secondPeer;
     final firstDone = firstEndpoint.channel.stream.drain<void>();

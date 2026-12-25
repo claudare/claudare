@@ -119,7 +119,7 @@ class LogPlayer {
   }
 
   /// Observes matching stream change notifications without resolving any state.
-  Stream<void> subscribe(LogFilter filter) => _eventStore.eventChanges
+  Stream<void> subscribe(LogFilter filter) => _eventStore.streamChanges
       .where((change) => filter.doesMatchPath(change.stream))
       .map<void>((_) {});
 }

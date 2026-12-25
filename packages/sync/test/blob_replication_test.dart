@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:stream_channel/stream_channel.dart';
@@ -20,28 +21,30 @@ void main() {
       store2: secondEvents,
       logger: const NoopLogger(),
     );
-    final commandRun = commands.run();
-    final channel = StreamChannelController<BlobReplicationMessage>();
-    final workers = [
-      BlobReplicator(
-        channel: channel.local,
+    final channel = StreamChannelController<Uint8List>();
+    final first = ReplicationSessionContext(
+      peer: PublicKey.staticValue(2),
+      channel: channel.local,
+      factory: BlobReplicationFactory(
         eventStore: firstEvents,
         blobStore: firstBlobs,
-        logger: const NoopLogger(),
       ),
-      BlobReplicator(
-        channel: channel.foreign,
+    );
+    final second = ReplicationSessionContext(
+      peer: PublicKey.staticValue(1),
+      channel: channel.foreign,
+      factory: BlobReplicationFactory(
         eventStore: secondEvents,
         blobStore: secondBlobs,
-        logger: const NoopLogger(),
       ),
-    ];
-    final runs = workers.map((worker) => worker.run()).toList();
+    );
+    first.start();
+    second.start();
     addTearDown(() async {
-      await commands.close();
-      await commandRun;
-      await Future.wait(workers.map((worker) => worker.close()));
-      await Future.wait(runs);
+      commands.close();
+      first.close();
+      second.close();
+      await Future.wait([commands.done, first.done, second.done]);
     });
     await firstBlobs.save('left', Uint8List.fromList([1]));
     await secondBlobs.save('right', Uint8List.fromList([2]));
@@ -84,9 +87,7 @@ void main() {
     await h.start();
     await h.append(const [BlobCreated(blobId: 'second')]);
     expect(h.requests, ['first']);
-    h.channel.foreign.sink.add(
-      const BlobReplicationMessageMissing(blobId: 'first'),
-    );
+    h.send(const BlobReplicationMessageMissing(blobId: 'first'));
     await flushMessages();
     expect(h.requests, ['first', 'second']);
     h.respond('second');
@@ -143,7 +144,9 @@ StoredCommand _command(
 );
 
 class _Session {
-  final channel = StreamChannelController<BlobReplicationMessage>();
+  static final _codec = BlobReplicationMessageCodec();
+
+  final channel = StreamChannelController<Uint8List>();
   final events = MemoryEventStore();
   final MemoryBlobStore blobs;
   final clock = TestClock();
@@ -153,31 +156,37 @@ class _Session {
   _Session([MemoryBlobStore? blobs]) : blobs = blobs ?? MemoryBlobStore();
 
   Future<void> start() async {
-    final worker = BlobReplicator(
+    final ctx = ReplicationSessionContext(
+      peer: PublicKey.staticValue(1),
       channel: channel.local,
-      eventStore: events,
-      blobStore: blobs,
-      logger: const NoopLogger(),
-      timerFactory: clock.schedule,
+      factory: BlobReplicationFactory(
+        eventStore: events,
+        blobStore: blobs,
+        timerFactory: clock.schedule,
+      ),
     );
     final sub = channel.foreign.stream.listen(
-      (message) =>
-          requests.add((message as BlobReplicationMessageRequest).blobId),
+      (data) => requests.add(
+        (_codec.fromBinary(data) as BlobReplicationMessageRequest).blobId,
+      ),
     );
-    final run = worker.run();
+    ctx.start();
     addTearDown(() async {
-      await worker.close();
-      await run;
+      ctx.close();
+      await ctx.done;
       await sub.cancel();
     });
     await flushMessages();
   }
 
   Future<void> append(List<BlobMetadata> blobs) async {
-    expect(await events.addStoredCommand(_command(++sequence, blobs)), isTrue);
+    await events.addStoredCommand(_command(++sequence, blobs));
   }
 
-  void respond(String id) => channel.foreign.sink.add(
+  void send(BlobReplicationMessage message) =>
+      channel.foreign.sink.add(_codec.toBinary(message));
+
+  void respond(String id) => send(
     BlobReplicationMessageData(blobId: id, bytes: Uint8List.fromList([1])),
   );
 }

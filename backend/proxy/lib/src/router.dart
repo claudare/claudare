@@ -32,16 +32,16 @@ FutureOr<Response> _actorHandler(Request request, Logger logger) {
   }
 
   final wsHandler = webSocketHandler((channel, protocol) {
-    final thisActor = init.actor;
+    final thisTransportId = init.transportId;
     final group = init.group;
 
-    final scope = '[$group/$thisActor]';
+    final scope = '[$group/$thisTransportId]';
     logger.info('$scope Connected');
 
     late final Unsubscribe unsubDirect;
     try {
       unsubDirect = directPubsub.subscribe(
-        _encodePubsubTarget(group, thisActor),
+        _encodePubsubTarget(group, thisTransportId),
         (message) {
           channel.sink.add(message);
         },
@@ -57,40 +57,27 @@ FutureOr<Response> _actorHandler(Request request, Logger logger) {
       channel.sink.add(message);
     });
 
+    void unsubscribe() {
+      unsubDirect();
+      unsubBroadcast();
+    }
+
     channel.stream.listen(
       (message) {
-        logger.debug('$scope Sent: $message');
-
         try {
+          if (message is! String) throw const FormatException('Expected text');
           final decoded = ProxyMessage.fromJson(jsonDecode(message));
-
-          switch (decoded.type) {
-            case ProxyMessageType.direct:
-              directPubsub.publish(
-                _encodePubsubTarget(group, decoded.actor),
-                jsonEncode(
-                  ProxyMessage(
-                    type: decoded.type,
-                    actor: thisActor,
-                    data: decoded.data,
-                  ).toJson(),
-                ),
-              );
-            case ProxyMessageType.broadcast:
-              broadcastPubsub.publish(
-                group,
-                jsonEncode(
-                  ProxyMessage(
-                    type: decoded.type,
-                    actor: thisActor,
-                    data: decoded.data,
-                  ).toJson(),
-                ),
-              );
+          final forwarded = jsonEncode(decoded.toJson(sender: thisTransportId));
+          if (decoded is ProxyMessageDiscovery) {
+            broadcastPubsub.publish(group, forwarded);
+          } else {
+            directPubsub.publish(
+              _encodePubsubTarget(group, decoded.transportId),
+              forwarded,
+            );
           }
-        } catch (error, stackTrace) {
+        } on FormatException {
           logger.warning('$scope Bad message');
-          logger.debug('$scope Bad message details', error, stackTrace);
           channel.sink.close(
             WebSocketStatus.invalidFramePayloadData,
             'Bad message',
@@ -98,12 +85,12 @@ FutureOr<Response> _actorHandler(Request request, Logger logger) {
         }
       },
       onDone: () {
-        unsubDirect();
-        unsubBroadcast();
+        unsubscribe();
         logger.info('$scope Disconnected');
       },
       onError: (error) {
-        logger.error('$scope Stream error', error);
+        unsubscribe();
+        logger.error('$scope Stream error (${error.runtimeType})');
         channel.sink.close(WebSocketStatus.internalServerError, 'Stream error');
       },
       cancelOnError: true,
@@ -113,4 +100,5 @@ FutureOr<Response> _actorHandler(Request request, Logger logger) {
   return wsHandler(request);
 }
 
-String _encodePubsubTarget(String group, String actor) => '$group/$actor';
+String _encodePubsubTarget(String group, String transportId) =>
+    '$group/$transportId';

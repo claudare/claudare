@@ -1,27 +1,29 @@
 /// Connection initialization carried in HTTP headers.
 class ProxyInit {
-  /// the public key of the connecting app, used for direct messages.
-  final String actor;
+  /// A random routing identifier for this socket.
+  final String transportId;
 
-  /// The group this app belongs to, used for broadcasting messages.
+  /// Routing scope shared by peers.
   final String group;
 
-  const ProxyInit({required this.actor, required this.group});
+  const ProxyInit({required this.transportId, required this.group});
 
   Map<String, String> toHeaders() => {
-    'claudare-actor': actor,
+    'claudare-transport-id': transportId,
     'claudare-group': group,
   };
 
   factory ProxyInit.fromHeaders(Map<String, String> headers) {
-    final actor = headers['claudare-actor'];
+    final transportId = headers['claudare-transport-id'];
     final group = headers['claudare-group'];
-    if (actor == null ||
-        actor.trim().isEmpty ||
+    if (transportId == null ||
+        transportId.trim().isEmpty ||
+        transportId.contains('/') ||
         group == null ||
-        group.trim().isEmpty) {
-      throw const FormatException('Actor and group headers are required');
+        group.trim().isEmpty ||
+        group.contains('/')) {
+      throw const FormatException('Invalid transport ID or group');
     }
-    return ProxyInit(actor: actor, group: group);
+    return ProxyInit(transportId: transportId, group: group);
   }
 }

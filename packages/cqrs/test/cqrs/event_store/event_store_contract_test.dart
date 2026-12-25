@@ -31,14 +31,16 @@ void main() {
           ),
           isNull,
         );
-        expect(await store.addStoredCommand(bundle), isTrue);
+        await store.addStoredCommand(bundle);
 
         final restored = await store.getStoredCommand(
           CommandId('actor-1', bundle.commandId.sequence),
         );
         expect(restored, isNotNull);
-        expect(restored!.toJson(), bundle.toJson());
-        expect(restored.events, isNotEmpty);
+        expect(
+          EventStoreTestUtils.commandFields(restored),
+          EventStoreTestUtils.commandFields(bundle),
+        );
         final logged = await logPlayer
             .logReader(const LogFilter.all())
             .toList();
@@ -60,8 +62,14 @@ void main() {
           CommandId('actor-2', 1),
           dependency: CommandDependency({'actor-1': 1}),
         );
-        expect(await store.addStoredCommand(gap), isFalse);
-        expect(await store.addStoredCommand(dependency), isFalse);
+        await expectLater(
+          store.addStoredCommand(gap),
+          throwsA(isA<OutOfOrderException>()),
+        );
+        await expectLater(
+          store.addStoredCommand(dependency),
+          throwsA(isA<OutOfOrderException>()),
+        );
         expect(
           await store.getStoredCommand(
             CommandId('actor-1', gap.commandId.sequence),
@@ -70,12 +78,9 @@ void main() {
         );
         expect(await EventStoreTestUtils.getEventCount(session.store), 0);
 
-        expect(
-          await store.addStoredCommand(_bundle(CommandId('actor-1', 1))),
-          isTrue,
-        );
-        expect(await store.addStoredCommand(gap), isTrue);
-        expect(await store.addStoredCommand(dependency), isTrue);
+        await store.addStoredCommand(_bundle(CommandId('actor-1', 1)));
+        await store.addStoredCommand(gap);
+        await store.addStoredCommand(dependency);
         expect(
           (await session.store.getState()).logVersion,
           CommandDependency({'actor-1': 2, 'actor-2': 1}),

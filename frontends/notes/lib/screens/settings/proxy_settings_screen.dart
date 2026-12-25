@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:peering/peering.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 import 'package:notes/application/note_sync_provider.dart';
@@ -172,22 +172,22 @@ class _ProxySettingsScreenState extends State<ProxySettingsScreen> {
         children: [
           Builder(
             builder: (context) {
-              final runtime = NoteSyncProvider.maybeOf(context);
-              final coordinator = runtime?.coordinator;
-              return StreamBuilder<SyncSnapshot>(
-                key: ObjectKey(coordinator),
-                stream: coordinator?.changes,
-                initialData: coordinator?.snapshot,
+              final connectivity = NoteSyncProvider.maybeOf(context)
+                  ?.connectivity;
+              return StreamBuilder<ConnectivitySnapshot>(
+                key: ObjectKey(connectivity),
+                stream: connectivity?.changes,
+                initialData: connectivity?.snapshot,
                 builder: (context, snapshot) {
                   final data = snapshot.data;
                   final status = !_enabled
                       ? 'Disabled'
                       : switch (data?.connection) {
-                          SyncConnectionState.idle => 'Idle',
-                          SyncConnectionState.connecting => 'Connecting',
-                          SyncConnectionState.connected => 'Connected',
-                          SyncConnectionState.reconnecting => 'Reconnecting',
-                          SyncConnectionState.closed => 'Closed',
+                          ConnectionState.idle => 'Idle',
+                          ConnectionState.connecting => 'Connecting',
+                          ConnectionState.connected => 'Connected',
+                          ConnectionState.reconnecting => 'Reconnecting',
+                          ConnectionState.closed => 'Closed',
                           null => 'Disconnected',
                         };
                   return Column(

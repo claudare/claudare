@@ -68,9 +68,9 @@ void main() {
 
       test('scans past batches containing only covered commands', () async {
         for (var sequence = 1; sequence <= 260; sequence++) {
-          expect(await store.addStoredCommand(_command('z', sequence)), isTrue);
+          await store.addStoredCommand(_command('z', sequence));
         }
-        expect(await store.addStoredCommand(_command('a', 1)), isTrue);
+        await store.addStoredCommand(_command('a', 1));
         expect(
           await store.getNextCommandIds(CommandDependency({'z': 260}), 1),
           [const CommandId('a', 1)],
@@ -79,9 +79,9 @@ void main() {
 
       test('continues collecting matches across batch boundaries', () async {
         await _seed(store);
-        expect(await store.addStoredCommand(_command('z', 3)), isTrue);
-        expect(await store.addStoredCommand(_command('z', 4)), isTrue);
-        expect(await store.addStoredCommand(_command('a', 3)), isTrue);
+        await store.addStoredCommand(_command('z', 3));
+        await store.addStoredCommand(_command('z', 4));
+        await store.addStoredCommand(_command('a', 3));
         expect(await store.getNextCommandIds(CommandDependency({'z': 4}), 3), [
           const CommandId('a', 1),
           const CommandId('a', 2),
@@ -90,10 +90,7 @@ void main() {
       });
 
       test('returns one ID for a command containing multiple events', () async {
-        expect(
-          await store.addStoredCommand(_command('z', 1, eventCount: 3)),
-          isTrue,
-        );
+        await store.addStoredCommand(_command('z', 1, eventCount: 3));
         expect(await store.getNextCommandIds(CommandDependency(), 10), [
           const CommandId('z', 1),
         ]);
@@ -144,14 +141,14 @@ void main() {
         final target = await targetBackend.open();
         addTearDown(target.close);
         final commands = await _seed(source.store);
-        expect(await target.store.addStoredCommand(commands.first), isTrue);
+        await target.store.addStoredCommand(commands.first);
         var dependency = (await target.store.getState()).logVersion;
         for (var page = 0; page <= commands.length; page++) {
           final ids = await source.store.getNextCommandIds(dependency, 2);
           if (ids.isEmpty) break;
           for (final id in ids) {
             final command = (await source.store.getStoredCommand(id))!;
-            expect(await target.store.addStoredCommand(command), isTrue);
+            await target.store.addStoredCommand(command);
             dependency = dependency.advance(id);
           }
         }
@@ -168,15 +165,9 @@ void main() {
         final target = await targetBackend.open();
         addTearDown(target.close);
 
-        expect(
-          await source.store.addStoredCommand(_streamEvent('first')),
-          isTrue,
-        );
-        expect(await source.store.addStoredCommand(_streamDeletion()), isTrue);
-        expect(
-          await source.store.addStoredCommand(_streamEvent('offline')),
-          isTrue,
-        );
+        await source.store.addStoredCommand(_streamEvent('first'));
+        await source.store.addStoredCommand(_streamDeletion());
+        await source.store.addStoredCommand(_streamEvent('offline'));
 
         var dependency = CommandDependency();
         while (true) {
@@ -184,7 +175,7 @@ void main() {
           if (ids.isEmpty) break;
           for (final id in ids) {
             final command = (await source.store.getStoredCommand(id))!;
-            expect(await target.store.addStoredCommand(command), isTrue);
+            await target.store.addStoredCommand(command);
             dependency = dependency.advance(id);
           }
         }
@@ -210,7 +201,7 @@ Future<List<StoredCommand>> _seed(EventStore store) async {
     _command('a', 2, dependency: CommandDependency({'z': 2, 'a': 1})),
   ];
   for (final command in commands) {
-    expect(await store.addStoredCommand(command), isTrue);
+    await store.addStoredCommand(command);
   }
   return commands;
 }

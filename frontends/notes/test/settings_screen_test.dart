@@ -5,7 +5,7 @@ import 'dart:async';
 import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notes/application/app_version.dart';
 import 'package:notes/application/note_bootstrap.dart';
@@ -24,6 +24,7 @@ import 'package:time_provider/time_provider.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
 import 'setup/setup_test_helpers.dart';
+import 'support/fake_connectivity.dart';
 
 void main() {
   testWidgets('System settings displays the app version last', (tester) async {
@@ -171,29 +172,29 @@ void main() {
     await peering.updateProxyConfig(
       ProxyTransportConfig(url: 'ws://server.test', group: 'notes'),
     );
-    final coordinator = _FakeCoordinator();
-    addTearDown(coordinator.updates.close);
+    final connectivity = FakeConnectivity();
+    addTearDown(connectivity.close);
     await tester.pumpWidget(
       NoteSyncProvider(
-        coordinator: coordinator,
+        connectivity: connectivity,
         child: MaterialApp(home: TransportsScreen(peering: peering)),
       ),
     );
     await tester.pumpAndSettle();
     for (final (state, expected) in [
-      (SyncConnectionState.idle, 'Disconnected'),
-      (SyncConnectionState.connecting, 'Connecting'),
-      (SyncConnectionState.reconnecting, 'Error'),
-      (SyncConnectionState.connected, 'Connected'),
-      (SyncConnectionState.closed, 'Disconnected'),
+      (ConnectionState.idle, 'Disconnected'),
+      (ConnectionState.connecting, 'Connecting'),
+      (ConnectionState.reconnecting, 'Error'),
+      (ConnectionState.connected, 'Connected'),
+      (ConnectionState.closed, 'Disconnected'),
     ]) {
-      coordinator.updates.add(SyncSnapshot(connection: state));
+      connectivity.publish(ConnectivitySnapshot(connection: state));
       await tester.pumpAndSettle();
       expect(find.text(expected), findsOneWidget);
     }
-    coordinator.updates.add(
-      SyncSnapshot(
-        connection: SyncConnectionState.connected,
+    connectivity.publish(
+      ConnectivitySnapshot(
+        connection: ConnectionState.connected,
         lastFailure: 'Sync command replication failed',
       ),
     );
@@ -202,7 +203,8 @@ void main() {
     expect(find.text('Error'), findsNothing);
     await tester.tap(find.text('Proxy'));
     await tester.pumpAndSettle();
-    expect(_value(tester, 'Connection'), 'Idle');
+    expect(_value(tester, 'Connection'), 'Connected');
+    expect(find.text('Sync command replication failed'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('Connection')).dy,
       lessThan(tester.getTopLeft(find.text('Latest failure')).dy),
@@ -214,20 +216,20 @@ void main() {
       ),
     );
     for (final (state, expected) in [
-      (SyncConnectionState.idle, 'Idle'),
-      (SyncConnectionState.connecting, 'Connecting'),
-      (SyncConnectionState.connected, 'Connected'),
-      (SyncConnectionState.reconnecting, 'Reconnecting'),
-      (SyncConnectionState.closed, 'Closed'),
+      (ConnectionState.idle, 'Idle'),
+      (ConnectionState.connecting, 'Connecting'),
+      (ConnectionState.connected, 'Connected'),
+      (ConnectionState.reconnecting, 'Reconnecting'),
+      (ConnectionState.closed, 'Closed'),
     ]) {
-      coordinator.updates.add(SyncSnapshot(connection: state));
+      connectivity.publish(ConnectivitySnapshot(connection: state));
       await tester.pumpAndSettle();
       expect(_value(tester, 'Connection'), expected);
     }
     expect(find.text('None'), findsOneWidget);
-    coordinator.updates.add(
-      SyncSnapshot(
-        connection: SyncConnectionState.reconnecting,
+    connectivity.publish(
+      ConnectivitySnapshot(
+        connection: ConnectionState.reconnecting,
         lastFailure: 'Sync transport failed',
         lastFailureAt: DateTime(2026, 10, 8, 12, 34, 56),
       ),
@@ -235,11 +237,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Sync transport failed'), findsOneWidget);
     expect(find.text('2026-10-08 12:34:56'), findsOneWidget);
-    final replacement = _FakeCoordinator();
-    addTearDown(replacement.updates.close);
+    final replacement = FakeConnectivity();
+    addTearDown(replacement.close);
     await tester.pumpWidget(
       NoteSyncProvider(
-        coordinator: replacement,
+        connectivity: replacement,
         child: MaterialApp(home: TransportsScreen(peering: peering)),
       ),
     );
@@ -367,15 +369,4 @@ class _ControlledEventStore extends MemoryEventStore {
   @override
   Future<EventDatabaseState> getState() =>
       readState?.call() ?? super.getState();
-}
-
-class _FakeCoordinator extends Fake implements SyncCoordinator {
-  final updates = StreamController<SyncSnapshot>.broadcast();
-
-  @override
-  SyncSnapshot get snapshot =>
-      SyncSnapshot(connection: SyncConnectionState.idle);
-
-  @override
-  Stream<SyncSnapshot> get changes => updates.stream;
 }

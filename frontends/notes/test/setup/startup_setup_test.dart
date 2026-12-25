@@ -1,5 +1,5 @@
 import 'package:claudare_logging/claudare_logging.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:notes_app/notes_app.dart';
@@ -20,51 +20,47 @@ import '../sync_test_transport.dart';
 import '../support/queries.dart';
 
 void main() {
-  testWidgets(
-    'saving transport settings replaces replication and preserves Notes',
-    (tester) async {
-      final system = await testSystem();
-      final bootstrap = _SetupBootstrap(system);
-      await tester.pumpWidget(
-        MyApp(bootstrap: bootstrap, supportDirectory: FakeSupportDirectory()),
-      );
-      await tester.pumpAndSettle();
-      final previous = bootstrap.syncCoordinator!;
-      final application = NotesAppProvider.of(
-        tester.element(find.byType(HomeScreen)),
-      );
-      await application.command.createNote('retained-note');
-      await tester.tap(find.byTooltip('Open navigation menu'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.settings));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Transports'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Proxy'));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Group'),
-        'changed',
-      );
-      await tester.pump();
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-      expect(previous.snapshot.connection, SyncConnectionState.connected);
-      expect(bootstrap.syncCoordinator, same(previous));
-      expect(find.text('Proxy Settings'), findsOneWidget);
-      final context = tester.element(find.text('Proxy Settings'));
-      expect(
-        NoteSyncProvider.of(context).coordinator,
-        same(bootstrap.syncCoordinator),
-      );
-      expect(NotesAppProvider.of(context), same(application));
-      expect(await readWidgetNoteList(tester, application), hasLength(1));
-      expect(system.peering.proxyConfig!.group, 'changed');
-      await tester.tap(find.byTooltip('Back'));
-      await tester.pumpAndSettle();
-      expect(find.text('Connected'), findsOneWidget);
-    },
-  );
+  testWidgets('saving transport settings preserves connectivity and Notes', (
+    tester,
+  ) async {
+    final system = await testSystem();
+    final bootstrap = _SetupBootstrap(system);
+    await tester.pumpWidget(
+      MyApp(bootstrap: bootstrap, supportDirectory: FakeSupportDirectory()),
+    );
+    await tester.pumpAndSettle();
+    final previous = bootstrap.connectivity!;
+    final application = NotesAppProvider.of(
+      tester.element(find.byType(HomeScreen)),
+    );
+    await application.command.createNote('retained-note');
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.settings));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transports'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Proxy'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Group'), 'changed');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(previous.snapshot.connection, ConnectionState.connected);
+    expect(bootstrap.connectivity, same(previous));
+    expect(find.text('Proxy Settings'), findsOneWidget);
+    final context = tester.element(find.text('Proxy Settings'));
+    expect(
+      NoteSyncProvider.of(context).connectivity,
+      same(bootstrap.connectivity),
+    );
+    expect(NotesAppProvider.of(context), same(application));
+    expect(await readWidgetNoteList(tester, application), hasLength(1));
+    expect(system.peering.proxyConfig!.group, 'changed');
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connected'), findsOneWidget);
+  });
 
   for (final initiallyEnabled in [false, true]) {
     testWidgets('Save applies enabled change from $initiallyEnabled', (
@@ -76,7 +72,7 @@ void main() {
         MyApp(bootstrap: bootstrap, supportDirectory: FakeSupportDirectory()),
       );
       await tester.pumpAndSettle();
-      final previous = bootstrap.syncCoordinator;
+      final previous = bootstrap.connectivity;
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.settings));
@@ -104,12 +100,10 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(system.peering.proxyConfig != null, !initiallyEnabled);
-      expect(bootstrap.syncCoordinator, same(previous));
+      expect(bootstrap.connectivity, same(previous));
       expect(
         previous!.snapshot.connection,
-        initiallyEnabled
-            ? SyncConnectionState.idle
-            : SyncConnectionState.connected,
+        initiallyEnabled ? ConnectionState.idle : ConnectionState.connected,
       );
       expect(find.text('Proxy Settings'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
@@ -166,8 +160,7 @@ class _SetupBootstrap extends NoteBootstrap {
     : super(
         logger: const NoopLogger(),
         timeProvider: FakeTimeProviderStatic.zero(),
-        createTransport: ({required url, required actor, required group}) =>
-            TestTransport(),
+        createTransport: (_) => TestTransport(),
       );
 
   @override

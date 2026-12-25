@@ -5,6 +5,7 @@ import 'package:cqrs/src/cqrs/command/command_changes.dart';
 import 'package:cqrs/src/cqrs/command/command_id.dart';
 import 'package:cqrs/src/cqrs/command/stored_command.dart';
 import 'package:cqrs/src/cqrs/event/stored_event.dart';
+import 'package:cqrs/src/cqrs/exception/out_of_order_exception.dart';
 
 class StreamInfo {
   final int version;
@@ -45,12 +46,12 @@ final class CommandChange {
   const CommandChange({required this.origin, required this.commandId});
 }
 
-/// Notification about an event being added to the event store.
-final class EventChange {
-  /// Stream path of the saved event.
+/// Notification that a stream changed when a command was saved.
+final class StreamChange {
+  /// Path of the changed stream.
   final String stream;
 
-  const EventChange({required this.stream});
+  const StreamChange({required this.stream});
 }
 
 final class BlobChange {
@@ -71,17 +72,16 @@ abstract interface class EventStoreReplication {
   /// Broadcasts commands saved after listening begins.
   Stream<CommandChange> get commandChanges;
 
-  /// Broadcasts one change per event saved after listening begins.
-  Stream<EventChange> get eventChanges;
+  /// Broadcasts one change per affected stream for each command saved.
+  Stream<StreamChange> get streamChanges;
 
   /// A small summary of the current state of the event store.
   Future<EventDatabaseState> getState();
 
-  /// Adds (appends) a command with events. Returns true on successful save.
-  /// Returns false when the command's dependencies are not satisfied or the
-  /// command is out of order.
-  /// This accepts commands received from other actors.
-  Future<bool> addStoredCommand(StoredCommand command);
+  /// Appends a received command and publishes changes after it is saved.
+  /// An already committed command ID completes without publishing changes.
+  /// Throws [OutOfOrderException] for a gap or unmet dependencies.
+  Future<void> addStoredCommand(StoredCommand command);
 
   /// Returns a stored command by command ID, or null when absent.
   /// This is used for retrieving commands for syncing.

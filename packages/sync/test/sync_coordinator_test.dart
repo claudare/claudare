@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
@@ -6,6 +7,8 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:peering/peering.dart';
 import 'package:stream_channel/stream_channel.dart';
+import 'package:sync/src/connectivity_message.dart';
+import 'package:sync/src/session_message.dart';
 import 'package:sync/sync.dart';
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
@@ -15,6 +18,189 @@ import 'package:transport_proxy/transport_proxy.dart';
 import 'sync_test_utils.dart';
 
 void main() {
+  test(
+    'an unanswered key exchange expires without starting replication',
+    () async {
+      final h = await _Harness.create();
+      final pair = createMemoryPeerPair();
+      final received = pair.second.channel.stream.toList();
+      h.transports.single.discovery.add(pair.first);
+      await flushMessages();
+      await h.clock.elapse(SyncDefaults.reconnectInterval);
+      expect(
+        ConnectivityMessage.codec.fromBinary((await received).single),
+        isA<ConnectivityMessageHandshake>(),
+      );
+      expect(h.connectivity.snapshot.activePeers, isEmpty);
+      expect(h.store.stateReads, 0);
+    },
+  );
+
+  test('only an unacknowledged protocol retries after the deadline', () async {
+    final h = await _Harness.create();
+    final peer = h.discover(ignore: 'commands');
+    await flushMessages();
+    expect(peer.numbers, {'commands': 1, 'peering': 1});
+    await h.clock.elapse(SyncDefaults.reconnectInterval);
+    expect(peer.numbers, {'commands': 2, 'peering': 1});
+    expect(peer.closes.single.protocol, 'commands');
+    expect(peer.closes.single.number, 1);
+    peer.sendSession(const SessionMessageStartAck('commands', 1));
+    await flushMessages();
+    expect(h.store.stateReads, 0);
+    peer.sendSession(const SessionMessageStartAck('commands', 2));
+    await flushMessages();
+    expect(h.store.stateReads, 1);
+    expect(peer.peeringMessages, hasLength(1));
+    expect(h.connectivity.snapshot.activePeers, hasLength(1));
+  });
+
+  test('keepalives refresh the peer inactivity deadline', () async {
+    final h = await _Harness.create();
+    final peer = h.discover();
+    await flushMessages();
+    await h.clock.elapse(Connectivity.keepaliveInterval);
+    expect(peer.keepalives, 1);
+    peer.sendFrame(const ConnectivityMessageKeepalive());
+    await flushMessages();
+    await h.clock.elapse(
+      Connectivity.inactivityTimeout - const Duration(seconds: 1),
+    );
+    expect(peer.closed, isFalse);
+    await h.clock.elapse(const Duration(seconds: 1));
+    expect(peer.closed, isTrue);
+    expect(h.clock.activeTimers, 0);
+  });
+
+  test(
+    'stale data and close frames cannot affect a restarted session',
+    () async {
+      final h = await _Harness.create();
+      final peer = h.discover();
+      await flushMessages();
+      peer.sendSession(const SessionMessageClose('commands', 1));
+      await flushMessages();
+      await h.clock.elapse(SyncDefaults.reconnectInterval);
+      expect(peer.numbers, {'commands': 2, 'peering': 1});
+      peer.sendSession(SessionMessageData('commands', 1, Uint8List(0)));
+      peer.sendSession(const SessionMessageClose('commands', 1));
+      peer.send(CommandReplicationMessageCommand(_command()));
+      await flushMessages();
+      expect(await h.store.getStoredCommand(_command().commandId), isNotNull);
+      expect(h.activeReplicationTimers, 0);
+    },
+  );
+
+  test('the larger key cannot replace a running session', () async {
+    final h = await _Harness.create();
+    final peer = h.discover();
+    await flushMessages();
+    peer.sendSession(const SessionMessageStart('commands', 2));
+    peer.send(CommandReplicationMessageCommand(_command()));
+    await flushMessages();
+    expect(peer.acks, isEmpty);
+    expect(peer.messages.last, isA<CommandReplicationMessageCommandAdvanced>());
+  });
+
+  test('a truncated session frame leaves running protocols active', () async {
+    final h = await _Harness.create();
+    final peer = h.discover();
+    await flushMessages();
+    peer.sendFrame(ConnectivityMessageData(data: Uint8List(0)));
+    peer.send(CommandReplicationMessageCommand(_command()));
+    await flushMessages();
+    expect(peer.messages.last, isA<CommandReplicationMessageCommandAdvanced>());
+    expect(peer.closes, isEmpty);
+    expect(h.activeReplicationTimers, 0);
+  });
+
+  test('a replacement connection starts numbering again at one', () async {
+    final h = await _Harness.create();
+    final peer = h.discover();
+    await flushMessages();
+    peer.sendSession(const SessionMessageClose('commands', 1));
+    await flushMessages();
+    await h.clock.elapse(SyncDefaults.reconnectInterval);
+    expect(peer.numbers['commands'], 2);
+    final replacement = h.discover();
+    await flushMessages();
+    expect(peer.closed, isTrue);
+    expect(replacement.numbers, {'commands': 1, 'peering': 1});
+  });
+
+  test('commands #1 on two connections restart independently', () async {
+    final b = await _Harness.create(ownKey: 2);
+    final a0 = b.discover(actor: PublicKey.staticValue(0).toString());
+    final a1 = b.discover(actor: PublicKey.staticValue(1).toString());
+    await flushMessages();
+    expect(a0.starts, isEmpty);
+    expect(a1.starts, isEmpty);
+    a0.start('commands', 1);
+    a1.start('commands', 1);
+    await flushMessages();
+    expect(a0.acks.single.number, 1);
+    expect(a1.acks.single.number, 1);
+    a0.sendData('commands', Uint8List(0));
+    await flushMessages();
+    expect(a0.closes.single.protocol, 'commands');
+    expect(a0.closes.single.number, 1);
+    expect(a1.closes, isEmpty);
+    await b.clock.elapse(SyncDefaults.reconnectInterval);
+    expect(a0.starts, isEmpty);
+    a0.start('commands', 2);
+    a0.sendSession(const SessionMessageStart('commands', 1));
+    await flushMessages();
+    expect(a0.acks.map((ack) => ack.number), [1, 2]);
+    expect(a1.acks.map((ack) => ack.number), [1]);
+    a0.send(CommandReplicationMessageCommand(_command(actor: 'a0')));
+    a1.send(CommandReplicationMessageCommand(_command(actor: 'a1')));
+    await flushMessages();
+    expect(await b.store.getStoredCommand(CommandId('a0', 1)), isNotNull);
+    expect(await b.store.getStoredCommand(CommandId('a1', 1)), isNotNull);
+    expect(b.connectivity.snapshot.activePeers, hasLength(2));
+  });
+
+  test('data before key exchange closes only the candidate', () async {
+    final h = await _Harness.create();
+    final active = h.discover();
+    final candidate = _Peer();
+    h.transports.single.discovery.add(
+      CandidateConnection(candidate.channel.local),
+    );
+    candidate.sendFrame(ConnectivityMessageData(data: Uint8List(0)));
+    await flushMessages();
+    expect(candidate.closed, isTrue);
+    expect(active.closed, isFalse);
+    expect(h.connectivity.snapshot.activePeers, hasLength(1));
+  });
+
+  test('a second handshake cannot change the admitted identity', () async {
+    final h = await _Harness.create();
+    final peer = h.discover();
+    await flushMessages();
+    peer.sendFrame(ConnectivityMessageHandshake(key: PublicKey.staticValue(2)));
+    await flushMessages();
+    expect(peer.closed, isTrue);
+    expect(h.connectivity.snapshot.activePeers, isEmpty);
+  });
+
+  test(
+    'the remote coordinator receives its removal before disconnection',
+    () async {
+      final first = await _Harness.create();
+      final second = await _Harness.create(ownKey: 1);
+      final pair = createMemoryPeerPair();
+      first.transports.single.discovery.add(pair.first);
+      second.transports.single.discovery.add(pair.second);
+      await flushMessages();
+      await first.identities.removePeer(second.identities.ownPublicKey);
+      await flushMessages();
+      expect(second.identities.isRemoved, isTrue);
+      expect(second.connectivity.snapshot.connection, ConnectionState.idle);
+      expect(first.connectivity.snapshot.activePeers, isEmpty);
+    },
+  );
+
   test('blob sessions serve stored bytes on request', () async {
     final blobs = MemoryBlobStore();
     final h = await _Harness.create(blobStore: blobs);
@@ -35,55 +221,80 @@ void main() {
     final commands = peer.messages.length;
     peer.sendBlob(const BlobReplicationMessageMissing(blobId: 'unsolicited'));
     await flushMessages();
-    expect(h.coordinator.snapshot.lastFailure, 'Sync blob replication failed');
-    expect(h.coordinator.snapshot.activePeers, hasLength(1));
+    expect(h.connectivity.snapshot.lastFailure, 'Sync blob replication failed');
+    expect(h.connectivity.snapshot.activePeers, hasLength(1));
     await h.clock.elapse(SyncDefaults.reconnectInterval);
-    expect(peer.blobSessions, 2);
+    expect(peer.numbers, {'commands': 1, 'blobs': 2, 'peering': 1});
     expect(peer.messages, hasLength(commands));
     peer.sendBlob(const BlobReplicationMessageRequest(blobId: 'absent'));
     await flushMessages();
     expect(peer.blobMessages.last, isA<BlobReplicationMessageMissing>());
   });
 
-  test('blob replication keeps a peer active during command failure', () async {
+  test('a command failure keeps a peer with blob storage active', () async {
     final h = await _Harness.create(blobStore: MemoryBlobStore());
     h.store.readState = () async => throw Exception('unavailable');
     h.discover();
     await flushMessages();
-    expect(h.coordinator.snapshot.activePeers, hasLength(1));
+    expect(h.connectivity.snapshot.activePeers, hasLength(1));
     expect(
-      h.coordinator.snapshot.lastFailure,
+      h.connectivity.snapshot.lastFailure,
       'Sync command replication failed',
     );
   });
 
-  test('a peer without blob storage replies missing', () async {
-    final h = await _Harness.create();
+  test('a peer without blob storage rejects only the blob session', () async {
+    final h = await _Harness.create(ownKey: 2);
     final peer = h.discover();
     await flushMessages();
-    peer.sendBlob(const BlobReplicationMessageRequest(blobId: 'absent'));
+    peer.start('blobs', 1);
+    peer.start('commands', 1);
     await flushMessages();
-    expect(peer.blobMessages.single, isA<BlobReplicationMessageMissing>());
+    expect(peer.closes.single.protocol, 'blobs');
+    expect(peer.closes.single.reason, SessionCloseReason.unsupported);
+
+    final command = _command();
+    peer.send(CommandReplicationMessageCommand(command));
+    await flushMessages();
+    expect(await h.store.getStoredCommand(command.commandId), isNotNull);
+  });
+
+  test('the initiator does not retry an unsupported protocol', () async {
+    final h = await _Harness.create(blobStore: MemoryBlobStore());
+    final peer = h.discover(ignore: 'blobs');
+    await flushMessages();
+    peer.sendSession(
+      const SessionMessageClose(
+        'blobs',
+        1,
+        reason: SessionCloseReason.unsupported,
+      ),
+    );
+    await flushMessages();
+    await h.clock.elapse(SyncDefaults.reconnectInterval * 2);
+    expect(peer.numbers, {'commands': 1, 'blobs': 1, 'peering': 1});
+    expect(h.activeReplicationTimers, 0);
+    expect(peer.closed, isFalse);
   });
 
   test('failure timestamps update only when a new failure occurs', () async {
     final h = await _Harness.create();
     await flushMessages();
-    expect(h.coordinator.snapshot.lastFailureAt, isNull);
+    expect(h.connectivity.snapshot.lastFailureAt, isNull);
     await h.clock.elapse(const Duration(seconds: 3));
     h.transports.last.discovery.addError(Exception('offline'));
     await flushMessages();
     final firstFailureAt = h.clock.now();
-    expect(h.coordinator.snapshot.lastFailureAt, firstFailureAt);
+    expect(h.connectivity.snapshot.lastFailureAt, firstFailureAt);
 
     await h.clock.elapse(SyncDefaults.reconnectInterval);
-    expect(h.coordinator.snapshot.connection, SyncConnectionState.connected);
-    expect(h.coordinator.snapshot.lastFailureAt, firstFailureAt);
+    expect(h.connectivity.snapshot.connection, ConnectionState.connected);
+    expect(h.connectivity.snapshot.lastFailureAt, firstFailureAt);
 
     h.transports.last.discovery.addError(Exception('offline again'));
     await flushMessages();
-    expect(h.coordinator.snapshot.lastFailureAt, h.clock.now());
-    expect(h.coordinator.snapshot.lastFailureAt, isNot(firstFailureAt));
+    expect(h.connectivity.snapshot.lastFailureAt, h.clock.now());
+    expect(h.connectivity.snapshot.lastFailureAt, isNot(firstFailureAt));
   });
 
   for (final interval in [Duration.zero, const Duration(seconds: -1)]) {
@@ -105,8 +316,8 @@ void main() {
         pending.add(attempt);
         return attempt.future;
       };
-      h.coordinator.start();
-      expect(h.coordinator.snapshot.connection, SyncConnectionState.connecting);
+      h.connectivity.start();
+      expect(h.connectivity.snapshot.connection, ConnectionState.connecting);
       await flushMessages();
       expect(h.attempts, 1);
       for (final attempts in [2, 3]) {
@@ -115,21 +326,21 @@ void main() {
         await h.clock.elapse(const Duration(seconds: 1));
         expect(h.attempts, attempts);
         expect(
-          h.coordinator.snapshot.connection,
-          SyncConnectionState.reconnecting,
+          h.connectivity.snapshot.connection,
+          ConnectionState.reconnecting,
         );
         expect(h.transports[attempts - 2].closes, greaterThanOrEqualTo(1));
       }
       if (hangs) {
         expect(
-          h.coordinator.snapshot.lastFailure,
+          h.connectivity.snapshot.lastFailure,
           'Sync connection attempt timed out',
         );
       }
       h.onStart = null;
       await h.clock.elapse(const Duration(seconds: 10));
       expect(h.attempts, 4);
-      expect(h.coordinator.snapshot.connection, SyncConnectionState.connected);
+      expect(h.connectivity.snapshot.connection, ConnectionState.connected);
       for (final attempt in pending) {
         attempt.complete();
       }
@@ -145,73 +356,71 @@ void main() {
     final h = await _Harness.create(start: false);
     final starting = Completer<void>();
     h.onStart = () => starting.future;
-    h.coordinator.start();
+    h.connectivity.start();
     await h.clock.elapse(const Duration(seconds: 7));
     starting.completeError(Exception('offline'));
     await flushMessages();
     h.onStart = null;
     await h.clock.elapse(const Duration(seconds: 3));
     expect(h.attempts, 2);
-    expect(h.coordinator.snapshot.connection, SyncConnectionState.connected);
+    expect(h.connectivity.snapshot.connection, ConnectionState.connected);
   });
 
   test(
     'diagnostics follow connection recovery and retain the last failure',
     () async {
       final h = await _Harness.create(start: false);
-      final snapshots = <SyncSnapshot>[];
-      final subscription = h.coordinator.changes.listen(snapshots.add);
+      final snapshots = <ConnectivitySnapshot>[];
+      final subscription = h.connectivity.changes.listen(snapshots.add);
       addTearDown(subscription.cancel);
-      expect(h.coordinator.snapshot.connection, SyncConnectionState.idle);
-      h.coordinator.start();
-      expect(h.coordinator.snapshot.connection, SyncConnectionState.connecting);
+      expect(h.connectivity.snapshot.connection, ConnectionState.idle);
+      h.connectivity.start();
+      expect(h.connectivity.snapshot.connection, ConnectionState.connecting);
       await flushMessages();
-      expect(h.coordinator.snapshot.connection, SyncConnectionState.connected);
+      expect(h.connectivity.snapshot.connection, ConnectionState.connected);
 
       h.transports.single.discovery.addError(Exception('private data'));
       await flushMessages();
-      expect(
-        h.coordinator.snapshot.connection,
-        SyncConnectionState.reconnecting,
-      );
-      final failure = h.coordinator.snapshot.lastFailure;
+      expect(h.connectivity.snapshot.connection, ConnectionState.reconnecting);
+      final failure = h.connectivity.snapshot.lastFailure;
       expect(failure, 'Sync transport ended; scheduling reconnect');
       await h.clock.elapse(const Duration(seconds: 10));
-      expect(h.coordinator.snapshot.connection, SyncConnectionState.connected);
-      expect(h.coordinator.snapshot.lastFailure, failure);
-      await h.coordinator.close();
+      expect(h.connectivity.snapshot.connection, ConnectionState.connected);
+      expect(h.connectivity.snapshot.lastFailure, failure);
+      await h.connectivity.close();
       await flushMessages();
       expect(snapshots.map((s) => s.connection), [
-        SyncConnectionState.connecting,
-        SyncConnectionState.connected,
-        SyncConnectionState.reconnecting,
-        SyncConnectionState.reconnecting,
-        SyncConnectionState.connected,
-        SyncConnectionState.closed,
+        ConnectionState.connecting,
+        ConnectionState.connected,
+        ConnectionState.reconnecting,
+        ConnectionState.reconnecting,
+        ConnectionState.connected,
+        ConnectionState.closed,
       ]);
     },
   );
 
-  test('diagnostics list admitted peers until their session closes', () async {
-    final h = await _Harness.create();
-    final peer = h.discover();
-    await flushMessages();
-    final admitted = h.coordinator.snapshot;
-    expect(admitted.activePeers, [
-      h.identities.activePeers.first.publicKey.toString(),
-    ]);
-    expect(() => admitted.activePeers.clear(), throwsUnsupportedError);
-    await peer.channel.foreign.sink.close();
-    await flushMessages();
-    expect(h.coordinator.snapshot.activePeers, isEmpty);
-    expect(admitted.activePeers, hasLength(1));
-  });
+  test(
+    'diagnostics list admitted peers until their connection closes',
+    () async {
+      final h = await _Harness.create();
+      final peer = h.discover();
+      await flushMessages();
+      final admitted = h.connectivity.snapshot;
+      expect(admitted.activePeers, [h.identities.activePeers.first.publicKey]);
+      expect(() => admitted.activePeers.clear(), throwsUnsupportedError);
+      await peer.channel.foreign.sink.close();
+      await flushMessages();
+      expect(h.connectivity.snapshot.activePeers, isEmpty);
+      expect(admitted.activePeers, hasLength(1));
+    },
+  );
 
   test('local removal closes transport and cancels pending recovery', () async {
     final h = await _Harness.create(start: false);
     final startup = Completer<void>();
     h.onStart = () => startup.future;
-    h.coordinator.start();
+    h.connectivity.start();
     final peer = h.discover();
     await flushMessages();
     final remote = await Peering.create(
@@ -223,8 +432,8 @@ void main() {
     await flushMessages();
     expect(peer.closed, isTrue);
     expect(h.transports.single.closes, 1);
-    expect(h.coordinator.snapshot.connection, SyncConnectionState.idle);
-    await h.clock.elapse(h.coordinator.reconnectInterval);
+    expect(h.connectivity.snapshot.connection, ConnectionState.idle);
+    await h.clock.elapse(h.connectivity.reconnectInterval);
     expect(h.attempts, 1);
     startup.complete();
   });
@@ -233,8 +442,8 @@ void main() {
     final h = await _Harness.create();
     h.discover(actor: PublicKey.staticValue(3).toString());
     await flushMessages();
-    expect(h.coordinator.snapshot.activePeers, isEmpty);
-    expect(h.coordinator.snapshot.lastFailure, isNull);
+    expect(h.connectivity.snapshot.activePeers, isEmpty);
+    expect(h.connectivity.snapshot.lastFailure, isNull);
   });
 
   test('replication failures appear without exposing raw errors', () async {
@@ -243,21 +452,21 @@ void main() {
     h.discover();
     await flushMessages();
     expect(
-      h.coordinator.snapshot.lastFailure,
+      h.connectivity.snapshot.lastFailure,
       'Sync command replication failed',
     );
-    expect(h.coordinator.snapshot.activePeers, isEmpty);
+    expect(h.connectivity.snapshot.activePeers, hasLength(1));
   });
 
   test('close publishes a final snapshot and closes diagnostics', () async {
     final h = await _Harness.create();
     h.discover();
     await flushMessages();
-    final snapshots = h.coordinator.changes.toList();
-    await h.coordinator.close();
-    expect(h.coordinator.snapshot.connection, SyncConnectionState.closed);
-    expect(h.coordinator.snapshot.activePeers, isEmpty);
-    expect((await snapshots).last.connection, SyncConnectionState.closed);
+    final snapshots = h.connectivity.changes.toList();
+    await h.connectivity.close();
+    expect(h.connectivity.snapshot.connection, ConnectionState.closed);
+    expect(h.connectivity.snapshot.activePeers, isEmpty);
+    expect((await snapshots).last.connection, ConnectionState.closed);
   });
 
   test('known peers exchange stored commands through the codec', () async {
@@ -271,7 +480,7 @@ void main() {
     await flushMessages();
 
     expect(await h.store.getStoredCommand(command.commandId), isNotNull);
-    expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+    expect(peer.messages.last, isA<CommandReplicationMessageCommandAdvanced>());
     await h.store.addStoredCommand(_command(actor: 'local'));
     peer.send(CommandReplicationMessageDependency(CommandDependency()));
     await flushMessages();
@@ -304,13 +513,7 @@ void main() {
         admitted.messages.single,
         isA<CommandReplicationMessageDependency>(),
       );
-      expect(
-        h.logger.entries.map((entry) => entry.message),
-        containsAllInOrder([
-          'Peer session 1 rejected: unknown device',
-          'Peer session 2 admitted',
-        ]),
-      );
+      expect(h.connectivity.snapshot.activePeers, [key]);
     },
   );
 
@@ -349,9 +552,7 @@ void main() {
         PublicKey.staticValue(1),
       );
       await source.changeName('Renamed');
-      final message = PeeringReplicationMessageState(
-        source.getReplicationData(),
-      );
+      final message = PeeringReplicationMessage(source.getReplicationData());
       sender.sendPeering(message);
       sender.sendPeering(message);
       await flushMessages();
@@ -378,15 +579,18 @@ void main() {
       final h = await _Harness.create();
       final peer = h.discover();
       await flushMessages();
-      peer.multiplexer.channel('peering').sink.add('invalid');
+      peer.sendData('peering', utf8.encode('invalid'));
       await flushMessages();
       expect(
-        h.coordinator.snapshot.lastFailure,
+        h.connectivity.snapshot.lastFailure,
         'Sync peering replication failed',
       );
       peer.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+      expect(
+        peer.messages.last,
+        isA<CommandReplicationMessageCommandAdvanced>(),
+      );
       await h.clock.elapse(h.coordinator.reconnectInterval);
       expect(peer.peeringMessages, hasLength(2));
     },
@@ -411,7 +615,7 @@ void main() {
       final starting = Completer<void>();
       if (cause == 'factory') h.factoryFailure = Exception('private data');
       if (cause == 'startup') h.onStart = () => starting.future;
-      h.coordinator.start();
+      h.connectivity.start();
       if (cause != 'factory') {
         final transport = h.transports.single;
         switch (cause) {
@@ -455,7 +659,7 @@ void main() {
     final h = await _Harness.create(start: false);
     final starting = Completer<void>();
     h.onStart = () => starting.future;
-    h.coordinator.start();
+    h.connectivity.start();
     h.transports.single.discovery.addError(Exception('disconnected'));
     await flushMessages();
     h.onStart = null;
@@ -470,7 +674,7 @@ void main() {
     final h = await _Harness.create(start: false);
     final oldStartup = Completer<void>();
     h.onStart = () => oldStartup.future;
-    h.coordinator.start();
+    h.connectivity.start();
     final staleTimeout = h.callbacks.single;
     final newStartup = Completer<void>();
     h.onStart = () => newStartup.future;
@@ -486,7 +690,7 @@ void main() {
     expect(h.clock.activeTimers, 1);
     newStartup.complete();
     await flushMessages();
-    expect(h.coordinator.snapshot.connection, SyncConnectionState.connected);
+    expect(h.connectivity.snapshot.connection, ConnectionState.connected);
   });
 
   test(
@@ -498,7 +702,7 @@ void main() {
       await h.identities.updateProxyConfig(
         ProxyTransportConfig(url: url, group: group),
       );
-      h.coordinator.start();
+      h.connectivity.start();
       final remote = await Peering.create(
         MemoryPeeringStore(),
         PublicKey.staticValue(1),
@@ -538,10 +742,13 @@ void main() {
       expect(failing.closed, isFalse);
       expect(second.closed, isFalse);
       expect(h.transports.single.closes, 0);
-      expect(h.clock.activeTimers, 1);
+      expect(h.activeReplicationTimers, 1);
       second.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      expect(second.messages.last, isA<CommandReplicationMessageCommandAck>());
+      expect(
+        second.messages.last,
+        isA<CommandReplicationMessageCommandAdvanced>(),
+      );
       _expectSafeLogs(h.logger);
     });
   }
@@ -552,11 +759,11 @@ void main() {
       final h = await _Harness.create();
       final peer = h.discover();
       await flushMessages();
-      peer.multiplexer.channel('commands').sink.add('private data');
+      peer.sendData('commands', utf8.encode('private data'));
       await flushMessages();
       expect(peer.closed, isFalse);
       expect(h.transports.single.closes, 0);
-      expect(h.coordinator.snapshot.activePeers, isEmpty);
+      expect(h.connectivity.snapshot.activePeers, hasLength(1));
       await h.clock.elapse(SyncDefaults.reconnectInterval);
       expect(
         peer.messages.whereType<CommandReplicationMessageDependency>(),
@@ -564,7 +771,10 @@ void main() {
       );
       peer.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+      expect(
+        peer.messages.last,
+        isA<CommandReplicationMessageCommandAdvanced>(),
+      );
       _expectSafeLogs(h.logger);
     },
   );
@@ -584,7 +794,7 @@ void main() {
       await h.clock.elapse(const Duration(seconds: 1));
       expect(h.store.stateReads, 2);
       expect(peer.closed, isFalse);
-      expect(h.clock.activeTimers, 1);
+      expect(h.activeReplicationTimers, 1);
       await h.coordinator.close();
       await h.clock.elapse(const Duration(seconds: 4));
       expect(h.store.stateReads, 2);
@@ -596,14 +806,16 @@ void main() {
     final h = await _Harness.create();
     final peer = h.discover();
     await flushMessages();
-    peer.multiplexer.channel('commands').sink.add('malformed command');
+    peer.sendData('commands', utf8.encode('malformed command'));
     await flushMessages();
-    expect(h.clock.activeTimers, 1);
-    await peer.multiplexer.close();
+    expect(h.activeReplicationTimers, 1);
+    await peer.channel.foreign.sink.close();
+    await flushMessages();
+    expect(h.activeReplicationTimers, 0);
     await h.clock.elapse(SyncDefaults.reconnectInterval);
     expect(h.clock.activeTimers, 0);
     expect(h.store.stateReads, 1);
-    expect(h.coordinator.snapshot.activePeers, isEmpty);
+    expect(h.connectivity.snapshot.activePeers, isEmpty);
   });
 
   test(
@@ -612,11 +824,11 @@ void main() {
       final h = await _Harness.create();
       final peer = h.discover();
       await flushMessages();
-      final saving = Completer<bool>();
+      final saving = Completer<void>();
       h.store.save = (_) => saving.future;
       peer.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      await peer.multiplexer.channel('commands').sink.close();
+      peer.sendSession(const SessionMessageClose('commands', 1));
       await flushMessages();
       await h.clock.elapse(SyncDefaults.reconnectInterval);
       expect(
@@ -625,13 +837,16 @@ void main() {
       );
       saving.completeError(Exception('late failure'));
       await flushMessages();
-      expect(h.coordinator.snapshot.activePeers, hasLength(1));
-      expect(h.coordinator.snapshot.lastFailure, isNull);
+      expect(h.connectivity.snapshot.activePeers, hasLength(1));
+      expect(h.connectivity.snapshot.lastFailure, isNull);
       expect(peer.closed, isFalse);
       h.store.save = null;
       peer.send(CommandReplicationMessageCommand(_command()));
       await flushMessages();
-      expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+      expect(
+        peer.messages.last,
+        isA<CommandReplicationMessageCommandAdvanced>(),
+      );
     },
   );
 
@@ -639,18 +854,15 @@ void main() {
     'both coordinators resume command exchange after a write failure',
     () async {
       final first = await _Harness.create();
-      final second = await _Harness.create();
-      final pair = createMemoryPeerPair(
-        firstActor: PublicKey.staticValue(1).toString(),
-        secondActor: PublicKey.staticValue(2).toString(),
-      );
+      final second = await _Harness.create(ownKey: 1);
+      final pair = createMemoryPeerPair();
       second.store.save = (_) async => throw Exception('write failed');
       await first.store.addStoredCommand(_command());
       first.transports.single.discovery.add(pair.first);
       second.transports.single.discovery.add(pair.second);
       await flushMessages();
       expect(
-        second.coordinator.snapshot.lastFailure,
+        second.connectivity.snapshot.lastFailure,
         'Sync command replication failed',
       );
       expect(await second.store.getStoredCommand(_command().commandId), isNull);
@@ -665,37 +877,32 @@ void main() {
       await second.store.addStoredCommand(reverse);
       await flushMessages();
       expect(await first.store.getStoredCommand(reverse.commandId), isNotNull);
-      expect(first.coordinator.snapshot.activePeers, hasLength(1));
-      expect(second.coordinator.snapshot.activePeers, hasLength(1));
+      expect(first.connectivity.snapshot.activePeers, hasLength(1));
+      expect(second.connectivity.snapshot.activePeers, hasLength(1));
       expect(first.transports.single.closes, 0);
       expect(second.transports.single.closes, 0);
     },
   );
 
-  test('commands ignore superseded retry callbacks', () async {
+  test('duplicate closes do not delay the command retry', () async {
     final h = await _Harness.create(
       reconnectInterval: const Duration(seconds: 2),
     );
     final peer = h.discover();
     await flushMessages();
-    StreamChannel<String> channel() => peer.multiplexer.channel('commands');
-    await channel().sink.close();
+    peer.sendSession(const SessionMessageClose('commands', 1));
     await flushMessages();
-    final stale = h.callbacks.last;
     await h.clock.elapse(const Duration(seconds: 1));
-    await channel().sink.close();
+    peer.sendSession(const SessionMessageClose('commands', 1));
     await flushMessages();
-    stale();
-    await flushMessages();
-    expect(h.clock.activeTimers, 1);
+    expect(h.activeReplicationTimers, 1);
     expect(h.store.stateReads, 1);
     await h.clock.elapse(const Duration(seconds: 1));
-    expect(h.clock.activeTimers, 1);
-    await h.clock.elapse(const Duration(seconds: 1));
-    expect(h.clock.activeTimers, 0);
+    expect(h.activeReplicationTimers, 0);
+    expect(peer.numbers['commands'], 2);
     peer.send(CommandReplicationMessageCommand(_command()));
     await flushMessages();
-    expect(peer.messages.last, isA<CommandReplicationMessageCommandAck>());
+    expect(peer.messages.last, isA<CommandReplicationMessageCommandAdvanced>());
   });
 
   for (final cause in [
@@ -710,27 +917,25 @@ void main() {
       );
       final peer = h.discover();
       await flushMessages();
-      peer.multiplexer.channel('commands').sink.add('private data');
+      peer.sendData('commands', utf8.encode('private data'));
       await flushMessages();
-      expect(h.clock.activeTimers, 1);
-      final callbacks = h.callbacks.skip(1).toList();
+      expect(h.activeReplicationTimers, 1);
+      final retry = h.replicationCallbacks.last;
       switch (cause) {
         case 'peer replacement':
           h.discover();
         case 'peer closure':
-          await peer.multiplexer.close();
+          await peer.channel.foreign.sink.close();
         case 'transport':
           h.transports.single.discovery.addError(Exception('private data'));
         case 'close':
           await h.coordinator.close();
       }
       await flushMessages();
-      for (final callback in callbacks) {
-        callback();
-      }
+      retry();
       await h.clock.elapse(const Duration(seconds: 2));
       expect(h.store.stateReads, cause == 'peer replacement' ? 2 : 1);
-      expect(h.clock.activeTimers, 0);
+      expect(h.activeReplicationTimers, 0);
       expect(peer.closed, isTrue);
     });
   }
@@ -758,8 +963,8 @@ void main() {
     final h = await _Harness.create(start: false);
     final starting = Completer<void>();
     h.onStart = () => starting.future;
-    h.coordinator.start();
-    await _closePromptly(h);
+    h.connectivity.start();
+    await _closePromptly(h.connectivity);
     expect(h.transports.single.closes, 1);
     starting.complete();
     await flushMessages();
@@ -771,32 +976,35 @@ void main() {
     final h = await _Harness.create();
     h.transports.single.discovery.addError(Exception('disconnected'));
     await flushMessages();
-    await _closePromptly(h);
+    await _closePromptly(h.connectivity);
     await h.clock.elapse(const Duration(seconds: 20));
     expect(h.attempts, 1);
     expect(h.clock.activeTimers, 0);
   });
 
-  test('close during a blocked store write prevents a late ACK', () async {
-    final h = await _Harness.create();
-    final save = Completer<bool>();
-    h.store.save = (_) => save.future;
-    final peer = h.discover();
-    await flushMessages();
-    peer.send(CommandReplicationMessageCommand(_command()));
-    await flushMessages();
-    expect(h.store.saves, 1);
-    await _closePromptly(h);
-    await flushMessages();
-    expect(peer.closed, isTrue);
-    save.complete(true);
-    await flushMessages();
-    expect(peer.messages, hasLength(1));
-  });
+  test(
+    'close during a blocked store write prevents late advancement',
+    () async {
+      final h = await _Harness.create();
+      final save = Completer<void>();
+      h.store.save = (_) => save.future;
+      final peer = h.discover();
+      await flushMessages();
+      peer.send(CommandReplicationMessageCommand(_command()));
+      await flushMessages();
+      expect(h.store.saves, 1);
+      await h.coordinator.close().timeout(const Duration(seconds: 1));
+      await flushMessages();
+      expect(peer.closed, isTrue);
+      save.complete();
+      await flushMessages();
+      expect(peer.messages, hasLength(1));
+    },
+  );
 
   test('replacement proceeds while the old store write is blocked', () async {
     final h = await _Harness.create();
-    final save = Completer<bool>();
+    final save = Completer<void>();
     h.store.save = (_) => save.future;
     final old = h.discover();
     await flushMessages();
@@ -810,7 +1018,7 @@ void main() {
       replacement.messages.single,
       isA<CommandReplicationMessageDependency>(),
     );
-    save.complete(true);
+    save.complete();
     await flushMessages();
     expect(old.messages, hasLength(1));
     expect(replacement.closed, isFalse);
@@ -820,22 +1028,19 @@ void main() {
     final h = await _Harness.create();
     final cancelled = Completer<void>();
     var cancellationStarted = false;
-    final incoming = StreamController<String>(
+    final incoming = StreamController<Uint8List>(
       onCancel: () {
         cancellationStarted = true;
         return cancelled.future;
       },
     );
     // An unlistened outgoing stream keeps sink.close() pending.
-    final outgoing = StreamController<String>();
+    final outgoing = StreamController<Uint8List>();
     h.transports.single.discovery.add(
-      PeerTransport(
-        actor: h.identities.activePeers.first.publicKey.toString(),
-        channel: StreamChannel(incoming.stream, outgoing.sink),
-      ),
+      CandidateConnection(StreamChannel(incoming.stream, outgoing.sink)),
     );
     await flushMessages();
-    await _closePromptly(h);
+    await _closePromptly(h.connectivity);
     expect(cancellationStarted, isTrue);
     cancelled.completeError(StateError('private data'));
     await outgoing.stream.drain<void>();
@@ -857,7 +1062,7 @@ void main() {
       final cancelling = Completer<void>();
       h.transports.single.onClose = () => closing.future;
       h.transports.single.discovery.onCancel = () => cancelling.future;
-      await _closePromptly(h);
+      await _closePromptly(h.connectivity);
       closing.completeError(StateError('private data'));
       cancelling.completeError(Exception('private data'));
       await flushMessages();
@@ -871,22 +1076,81 @@ void main() {
     },
   );
 
-  test('repeated closure is safe and leaves injected stores usable', () async {
+  test('starting replication leaves connectivity idle', () async {
+    final h = await _Harness.create(start: false);
+    h.coordinator.start();
+    await flushMessages();
+    expect(h.attempts, 0);
+    expect(h.connectivity.snapshot.connection, ConnectionState.idle);
+  });
+
+  test('closing replication leaves transport recovery running', () async {
+    final h = await _Harness.create();
+    await flushMessages();
+    await h.coordinator.close();
+    expect(h.transports.single.closes, 0);
+    expect(h.connectivity.snapshot.connection, ConnectionState.connected);
+    h.transports.single.discovery.addError(Exception('offline'));
+    await flushMessages();
+    await h.clock.elapse(h.connectivity.reconnectInterval);
+    expect(h.attempts, 2);
+    expect(h.connectivity.snapshot.connection, ConnectionState.connected);
+  });
+
+  test(
+    'connectivity still tracks new peers after replication closes',
+    () async {
+      final h = await _Harness.create();
+      await h.coordinator.close();
+      final peer = h.discover();
+      await flushMessages();
+      peer.start('commands', 1);
+      await h.clock.elapse(Connectivity.keepaliveInterval);
+      expect(h.connectivity.snapshot.activePeers, [PublicKey.staticValue(1)]);
+      expect(peer.keepalives, 1);
+      expect(peer.starts, isEmpty);
+      expect(peer.acks, isEmpty);
+      expect(h.store.stateReads, 0);
+    },
+  );
+
+  test('repeated coordinator closure leaves injected stores usable', () async {
     final h = await _Harness.create();
     await flushMessages();
     await h.coordinator.close();
     await h.coordinator.close();
-    expect(h.transports.single.closes, 1);
+    expect(h.transports.single.closes, 0);
     expect(h.identities.activePeers, hasLength(2));
-    expect(await h.store.addStoredCommand(_command()), isTrue);
+    await h.store.addStoredCommand(_command());
   });
 
-  test('repeated startup throws', () async {
+  test('repeated connectivity closure closes the transport once', () async {
+    final h = await _Harness.create();
+    await flushMessages();
+    await h.connectivity.close();
+    await h.connectivity.close();
+    expect(h.transports.single.closes, 1);
+  });
+
+  test('repeated connectivity startup throws', () async {
+    final h = await _Harness.create();
+    expect(h.connectivity.start, throwsStateError);
+    expect(h.attempts, 1);
+  });
+
+  test('connectivity startup after closure throws', () async {
+    final h = await _Harness.create(start: false);
+    await h.connectivity.close();
+    expect(h.connectivity.start, throwsStateError);
+    expect(h.attempts, 0);
+  });
+
+  test('repeated coordinator startup throws', () async {
     final h = await _Harness.create();
     expect(h.coordinator.start, throwsStateError);
   });
 
-  test('startup after closure throws', () async {
+  test('coordinator startup after closure throws', () async {
     final h = await _Harness.create(start: false);
     await h.coordinator.close();
     expect(h.coordinator.start, throwsStateError);
@@ -901,19 +1165,22 @@ class _Harness {
   final clock = TestClock();
   final transports = <_Transport>[];
   final callbacks = <void Function()>[];
+  final replicationCallbacks = <void Function()>[];
+  final replicationTimers = <Timer>[];
+  int get activeReplicationTimers =>
+      replicationTimers.where((t) => t.isActive).length;
   Future<void> Function()? onStart;
   Object? factoryFailure;
   int attempts = 0;
   late final SyncCoordinator coordinator;
+  late final Connectivity connectivity;
 
   _Harness._(
     this.identities, {
     Duration? reconnectInterval,
     BlobStore? blobStore,
   }) {
-    coordinator = SyncCoordinator(
-      eventStore: store,
-      blobStore: blobStore,
+    connectivity = Connectivity(
       peering: identities,
       logger: logger,
       timeProvider: clock,
@@ -930,21 +1197,37 @@ class _Harness {
         return transport;
       },
     );
+    coordinator = SyncCoordinator(
+      connectivity: connectivity,
+      eventStore: store,
+      blobStore: blobStore,
+      logger: logger,
+      timerFactory: (delay, callback) {
+        replicationCallbacks.add(callback);
+        final timer = clock.schedule(delay, callback);
+        replicationTimers.add(timer);
+        return timer;
+      },
+      reconnectInterval: connectivity.reconnectInterval,
+    );
+    addTearDown(connectivity.close);
     addTearDown(coordinator.close);
   }
 
   static Future<_Harness> create({
     bool start = true,
+    int ownKey = 0,
     Duration? reconnectInterval,
     BlobStore? blobStore,
   }) async {
     final harness = _Harness._(
-      await Peering.create(MemoryPeeringStore(), PublicKey.staticValue(0)),
+      await Peering.create(MemoryPeeringStore(), PublicKey.staticValue(ownKey)),
       reconnectInterval: reconnectInterval,
       blobStore: blobStore,
     );
     await harness.identities.changeName('Device');
-    for (final value in [1, 2]) {
+    for (final value in [0, 1, 2]) {
+      if (value == ownKey) continue;
       await harness.identities.mergeReplicationData(
         (await Peering.create(
           MemoryPeeringStore(),
@@ -952,16 +1235,21 @@ class _Harness {
         )).getReplicationData(),
       );
     }
-    if (start) harness.coordinator.start();
+    if (start) {
+      harness.coordinator.start();
+      harness.connectivity.start();
+    }
     return harness;
   }
 
-  _Peer discover({String? actor}) {
-    final peer = _Peer();
-    transports.last.discovery.add(
-      PeerTransport(
-        actor: actor ?? PublicKey.staticValue(1).toString(),
-        channel: peer.channel.local,
+  _Peer discover({String? actor, String? ignore}) {
+    final peer = _Peer(ignore: ignore);
+    transports.last.discovery.add(CandidateConnection(peer.channel.local));
+    peer.sendFrame(
+      ConnectivityMessageHandshake(
+        key: actor == null
+            ? PublicKey.staticValue(1)
+            : PublicKey.fromString(actor),
       ),
     );
     return peer;
@@ -969,14 +1257,23 @@ class _Harness {
 }
 
 class _Transport implements Transport {
-  final discovery = StreamController<PeerTransport>();
+  final discovery = StreamController<CandidateConnection>();
   Future<void> Function()? onStart;
   Future<void> Function()? onClose;
   int starts = 0;
   int closes = 0;
 
   @override
-  Stream<PeerTransport> get peerTransports => discovery.stream;
+  Stream<CandidateConnection> get candidateConnections => discovery.stream;
+
+  @override
+  Future<void> get done => discovery.done;
+
+  @override
+  Future<void> enableDiscovery() async {}
+
+  @override
+  Future<void> disableDiscovery() async {}
 
   @override
   Future<void> start() {
@@ -993,62 +1290,90 @@ class _Transport implements Transport {
 }
 
 class _Peer {
-  final peeringMessages = <PeeringReplicationMessageState>[];
+  static final _commandCodec = CommandReplicationMessageCodec();
+  static final _blobCodec = BlobReplicationMessageCodec();
+
+  final peeringMessages = <PeeringReplicationMessage>[];
   final blobMessages = <BlobReplicationMessage>[];
-  int blobSessions = 0;
-  final channel = StreamChannelController<String>();
+  final numbers = <String, int>{};
+  final starts = <SessionMessageStart>[];
+  final acks = <SessionMessageStartAck>[];
+  final closes = <SessionMessageClose>[];
+  final channel = StreamChannelController<Uint8List>();
   final messages = <CommandReplicationMessage>[];
   bool closed = false;
-  late final PeerMultiplexer multiplexer;
+  int keepalives = 0;
 
-  _Peer() {
-    multiplexer = PeerMultiplexer(channel.foreign);
-    multiplexer.sessions('peering').listen((session) {
-      if (!identical(multiplexer.channel('peering'), session)) return;
-      session.stream.listen((value) {
-        peeringMessages.add(
-          const PeeringReplicationMessageCodec().decode(value)
-              as PeeringReplicationMessageState,
-        );
-      });
-    });
-    multiplexer.sessions('blobs').listen((session) {
-      blobSessions++;
-      session.stream.listen(
-        (value) =>
-            blobMessages.add(const BlobReplicationMessageCodec().decode(value)),
-      );
+  void sendFrame(ConnectivityMessage frame) =>
+      channel.foreign.sink.add(ConnectivityMessage.codec.toBinary(frame));
+
+  void sendSession(SessionMessage message) => sendFrame(
+    ConnectivityMessageData(data: SessionMessage.codec.toBinary(message)),
+  );
+
+  _Peer({String? ignore}) {
+    channel.foreign.stream.listen((bytes) {
+      switch (ConnectivityMessage.codec.fromBinary(bytes)) {
+        case ConnectivityMessageHandshake():
+          break;
+        case ConnectivityMessageKeepalive():
+          keepalives++;
+        case ConnectivityMessageData(:final data):
+          final message = SessionMessage.codec.fromBinary(data);
+          final protocol = message.protocol;
+          switch (message) {
+            case SessionMessageStart(:final number):
+              starts.add(message);
+              numbers[protocol] = number;
+              if (protocol != ignore) {
+                sendSession(SessionMessageStartAck(protocol, number));
+              }
+            case SessionMessageData(:final number, :final data):
+              expect(number, numbers[protocol]);
+              switch (protocol) {
+                case 'commands':
+                  messages.add(_commandCodec.fromBinary(data));
+                case 'blobs':
+                  blobMessages.add(_blobCodec.fromBinary(data));
+                case 'peering':
+                  peeringMessages.add(
+                    PeeringReplicationMessageCodec().fromBinary(data),
+                  );
+                default:
+                  fail('Unexpected protocol: $protocol');
+              }
+            case SessionMessageClose():
+              closes.add(message);
+            case SessionMessageStartAck():
+              acks.add(message);
+          }
+      }
     });
     unawaited(channel.foreign.sink.done.then((_) => closed = true));
-    multiplexer.sessions('commands').listen((session) {
-      if (!identical(multiplexer.channel('commands'), session)) return;
-      session.stream.listen(
-        (value) =>
-            messages.add(const CommandReplicationMessageCodec().decode(value)),
-      );
-    });
-    addTearDown(multiplexer.close);
+    addTearDown(channel.foreign.sink.close);
   }
 
-  void send(CommandReplicationMessage message) => multiplexer
-      .channel('commands')
-      .sink
-      .add(const CommandReplicationMessageCodec().encode(message));
+  void start(String protocol, int number) {
+    numbers[protocol] = number;
+    sendSession(SessionMessageStart(protocol, number));
+  }
 
-  void sendBlob(BlobReplicationMessage message) => multiplexer
-      .channel('blobs')
-      .sink
-      .add(const BlobReplicationMessageCodec().encode(message));
+  void sendData(String protocol, Uint8List data) =>
+      sendSession(SessionMessageData(protocol, numbers[protocol]!, data));
 
-  void sendPeering(PeeringReplicationMessage message) => multiplexer
-      .channel('peering')
-      .sink
-      .add(const PeeringReplicationMessageCodec().encode(message));
+  void send(CommandReplicationMessage message) =>
+      sendData('commands', _commandCodec.toBinary(message));
+
+  void sendBlob(BlobReplicationMessage message) =>
+      sendData('blobs', _blobCodec.toBinary(message));
+
+  void sendPeering(PeeringReplicationMessage message) =>
+      sendData('peering', PeeringReplicationMessageCodec().toBinary(message));
 }
 
 class _Store extends MemoryEventStore {
   Future<EventDatabaseState> Function()? readState;
-  Future<bool> Function(StoredCommand)? save;
+  Future<void> Function(StoredCommand)? save;
   int stateReads = 0;
   int saves = 0;
 
@@ -1059,7 +1384,7 @@ class _Store extends MemoryEventStore {
   }
 
   @override
-  Future<bool> addStoredCommand(StoredCommand command) {
+  Future<void> addStoredCommand(StoredCommand command) {
     saves++;
     return save?.call(command) ?? super.addStoredCommand(command);
   }
@@ -1079,8 +1404,8 @@ StoredCommand _command({String actor = 'writer'}) => StoredCommand(
   ],
 );
 
-Future<void> _closePromptly(_Harness h) =>
-    h.coordinator.close().timeout(const Duration(seconds: 1));
+Future<void> _closePromptly(Connectivity connectivity) =>
+    connectivity.close().timeout(const Duration(seconds: 1));
 
 void _expectSafeLogs(RecordingLogger logger) {
   expect(logger.entries, isNotEmpty);

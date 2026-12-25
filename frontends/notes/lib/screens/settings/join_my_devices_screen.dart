@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:notes/screens/settings/enrollment_qr_scanner_screen.dart';
 import 'package:peering/peering.dart';
@@ -31,7 +29,7 @@ class _JoinMyDevicesScreenState extends State<JoinMyDevicesScreen> {
   Future<void> _apply() async {
     if (_busy) return;
     try {
-      _pendingPairing = PeeringState.fromBytes(utf8.encode(_code.text.trim()));
+      _pendingPairing = PeeringState.fromBase64(_code.text.trim());
     } on FormatException {
       setState(() => _error = 'Enter a valid enrollment code.');
       return;

@@ -4,7 +4,6 @@ import 'package:cqrs/src/cqrs/blob_metadata.dart';
 
 import 'dart:typed_data';
 
-import 'package:common/common.dart';
 import 'package:cqrs/src/cqrs/command/stored_command.dart';
 import 'package:cqrs/src/cqrs/command/command_dependency.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
@@ -17,9 +16,11 @@ import 'package:cqrs/src/cqrs/event/system_event_kinds.dart';
 import 'package:cqrs/src/cqrs/event_store/event_store.dart';
 import 'package:cqrs/src/cqrs/exception/concurrency_problem.dart';
 import 'package:cqrs/src/cqrs/exception/event_store_exception.dart';
+import 'package:cqrs/src/cqrs/exception/out_of_order_exception.dart';
 import 'package:cqrs/src/cqrs/exception/stream_deleted_exception.dart';
 import 'package:cqrs/src/cqrs/log_filter.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
+import 'package:pro_binary/pro_binary.dart';
 
 final eventDatabaseMigrations =
     SqliteMigrations(migrationTable: 'migrations_event_database')..add(
@@ -76,7 +77,7 @@ final eventDatabaseMigrations =
 /// Stores commands and events in SQLite transactions.
 class SqliteEventStore implements EventStore {
   final _commandChanges = StreamController<CommandChange>.broadcast();
-  final _eventChanges = StreamController<EventChange>.broadcast();
+  final _streamChanges = StreamController<StreamChange>.broadcast();
   final _blobChanges = StreamController<BlobChange>.broadcast();
   final IsolateSqlite _database;
 
@@ -94,7 +95,7 @@ class SqliteEventStore implements EventStore {
   Stream<CommandChange> get commandChanges => _commandChanges.stream;
 
   @override
-  Stream<EventChange> get eventChanges => _eventChanges.stream;
+  Stream<StreamChange> get streamChanges => _streamChanges.stream;
 
   @override
   Stream<BlobChange> get blobChanges => _blobChanges.stream;
@@ -102,11 +103,11 @@ class SqliteEventStore implements EventStore {
   void _publishChanges(
     ChangeOrigin origin,
     CommandId commandId,
-    List<String> streams,
+    Set<String> streams,
   ) {
     _commandChanges.add(CommandChange(origin: origin, commandId: commandId));
     for (final stream in streams) {
-      _eventChanges.add(EventChange(stream: stream));
+      _streamChanges.add(StreamChange(stream: stream));
     }
   }
 
@@ -119,6 +120,8 @@ class SqliteEventStore implements EventStore {
     } on ConcurrencyProblem {
       rethrow;
     } on StreamDeletedException {
+      rethrow;
+    } on OutOfOrderException {
       rethrow;
     } on Exception catch (cause, stackTrace) {
       Error.throwWithStackTrace(
@@ -399,22 +402,24 @@ class SqliteEventStore implements EventStore {
     if (changes.blobs.isNotEmpty) {
       _blobChanges.add(const BlobChange(origin: ChangeOrigin.local));
     }
-    _publishChanges(ChangeOrigin.local, commandId, [
+    _publishChanges(ChangeOrigin.local, commandId, {
       for (final event in changes.events) event.streamPath,
-    ]);
+    });
   }
 
   @override
-  Future<bool> addStoredCommand(StoredCommand command) async {
+  Future<void> addStoredCommand(StoredCommand command) async {
     final added = await _transaction('Failed to add stored command', (tx) {
+      final frontier = _getState(tx).logVersion;
+      final id = command.commandId;
+      final sequence = frontier.value(id.actor);
+      if (id.sequence > 0 && id.sequence <= sequence) return false;
       if (command.events.isEmpty) {
         throw ArgumentError('stored command must contain events');
       }
-      final frontier = _getState(tx).logVersion;
       if (!frontier.contains(command.dependency) ||
-          frontier.value(command.commandId.actor) + 1 !=
-              command.commandId.sequence) {
-        return false;
+          id.sequence != sequence + 1) {
+        throw OutOfOrderException(id);
       }
       _append(
         tx,
@@ -438,11 +443,10 @@ class SqliteEventStore implements EventStore {
       if (command.blobs.isNotEmpty) {
         _blobChanges.add(const BlobChange(origin: ChangeOrigin.remote));
       }
-      _publishChanges(ChangeOrigin.remote, command.commandId, [
+      _publishChanges(ChangeOrigin.remote, command.commandId, {
         for (final event in command.events) event.streamPath,
-      ]);
+      });
     }
-    return added;
   }
 }
 
@@ -667,10 +671,13 @@ void _eraseStream(SyncContext tx, String streamPath) {
 DateTime _date(int value) =>
     DateTime.fromMillisecondsSinceEpoch(value, isUtc: true);
 
-Uint8List _encodeDependency(CommandDependency vector) =>
-    JsonConverter.encode(vector.toJson());
+Uint8List _encodeDependency(CommandDependency vector) {
+  final w = BinaryWriter();
+  vector.encode(w);
+  return w.takeBytes();
+}
 
-CommandDependency _decodeDependency(Uint8List value) =>
-    CommandDependency.fromJson(
-      JsonConverter.decode<Map<String, dynamic>>(value),
-    );
+CommandDependency _decodeDependency(Uint8List value) {
+  final r = BinaryReader(value);
+  return CommandDependency.decode(r);
+}

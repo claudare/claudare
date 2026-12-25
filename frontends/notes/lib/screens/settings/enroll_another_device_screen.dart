@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -14,7 +13,7 @@ class EnrollAnotherDeviceScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bytes = message.toBytes();
+    final bytes = PeeringStateBinaryCodec().toBinary(message);
     return Scaffold(
       appBar: AppBar(title: const Text('Enroll another device')),
       body: ListView(
@@ -36,7 +35,7 @@ class EnrollAnotherDeviceScreen extends StatelessWidget {
             onPressed: () async {
               try {
                 await Clipboard.setData(
-                  ClipboardData(text: utf8.decode(bytes)),
+                  ClipboardData(text: message.toBase64()),
                 );
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(

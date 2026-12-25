@@ -1,8 +1,7 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:claudare_crypto/crypto.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_zxing/scanner.dart';
@@ -13,6 +12,7 @@ import 'package:sync/sync.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
 import 'setup/setup_test_helpers.dart';
+import 'support/fake_connectivity.dart';
 
 void main() {
   testWidgets('scanning an enrollment code joins the peer and proxy', (
@@ -25,16 +25,18 @@ void main() {
     await other.updateProxyConfig(
       ProxyTransportConfig(url: 'wss://example.test', group: 'notes'),
     );
-    final message = other.getReplicationData();
+    final bytes = PeeringStateBinaryCodec().toBinary(
+      other.getReplicationData(),
+    );
     final barcode = await tester.runAsync(() async {
       final symbol = await const BarcodeWriter(BarcodeFormat.qrCode)
-          .encodeBytes(message.toBytes());
+          .encodeBytes(bytes);
       final image = await symbol.toImage();
       return const BarcodeReader().readPixels(
         PixelBuffer(image.pixels, width: image.width, height: image.height),
       );
     });
-    expect(barcode?.bytes, message.toBytes());
+    expect(barcode?.bytes, bytes);
     await _show(tester, peering);
     await _tap(tester, 'Join my devices');
     expect(find.text('Join my devices'), findsOneWidget);
@@ -114,7 +116,7 @@ void main() {
     expect(peering.proxyConfig, isNull);
   });
 
-  testWidgets('copies the contents of the enrollment QR code', (tester) async {
+  testWidgets('copies the enrollment code as Base64', (tester) async {
     final peering = await TestPeering().ready();
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -140,7 +142,7 @@ void main() {
     final qr = tester.widget<BarcodeView>(find.byType(BarcodeView));
     await _tap(tester, 'Copy enrollment code');
     expect(find.text('Enrollment code copied'), findsOneWidget);
-    expect(utf8.encode(copied!), qr.bytes);
+    expect(base64Decode(copied!), qr.bytes);
   });
 
   testWidgets('applying an enrollment code joins the peer', (tester) async {
@@ -155,7 +157,7 @@ void main() {
     expect(find.text('Enrollment code'), findsOneWidget);
     await tester.enterText(
       find.byType(TextField),
-      utf8.decode(other.getReplicationData().toBytes()),
+      other.getReplicationData().toBase64(),
     );
     await _tap(tester, 'Apply code');
     expect(find.text('Téléphone'), findsOneWidget);
@@ -167,7 +169,7 @@ void main() {
     final peering = await TestPeering().ready();
     await _show(tester, peering);
     await _tap(tester, 'Join my devices');
-    await tester.enterText(find.byType(TextField), 'invalid');
+    await tester.enterText(find.byType(TextField), 'AAA=');
     await _tap(tester, 'Apply code');
     expect(find.text('Enter a valid enrollment code.'), findsOneWidget);
     expect(peering.activePeers, isEmpty);
@@ -185,7 +187,9 @@ void main() {
       MemoryPeeringStore(),
       PublicKey.staticValue(42),
     );
-    await other.mergeReplicationData(PeeringState.fromBytes(qr.bytes!));
+    await other.mergeReplicationData(
+      PeeringStateBinaryCodec().fromBinary(qr.bytes!),
+    );
     expect(other.activePeers.single.publicKey, peering.key);
     expect(other.activePeers.single.name, 'Test device');
     expect(other.proxyConfig, isNull);
@@ -207,17 +211,17 @@ void main() {
     expect(tester.getSize(qr), const Size.square(360));
   });
 
-  testWidgets('updates peer status as sessions change', (tester) async {
+  testWidgets('updates peer status as connections change', (tester) async {
     final peering = await TestPeering().ready();
     final peer = PublicKey.staticValue(42);
     await peering.mergeReplicationData(
       (await Peering.create(MemoryPeeringStore(), peer)).getReplicationData(),
     );
-    final coordinator = _FakeCoordinator();
-    addTearDown(coordinator.updates.close);
+    final connectivity = FakeConnectivity();
+    addTearDown(connectivity.close);
     await tester.pumpWidget(
       NoteSyncProvider(
-        coordinator: coordinator,
+        connectivity: connectivity,
         child: MaterialApp(home: DevicesScreen(peering: peering)),
       ),
     );
@@ -231,36 +235,36 @@ void main() {
       tester.getTopLeft(find.text('Connection')).dy,
       lessThan(tester.getTopLeft(find.text('Actor ID')).dy),
     );
-    coordinator.updates.add(
-      SyncSnapshot(
-        connection: SyncConnectionState.connected,
-        activePeers: [peer.toString()],
+    connectivity.publish(
+      ConnectivitySnapshot(
+        connection: ConnectionState.connected,
+        activePeers: [peer],
         lastFailure: 'Other peer failed',
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Connected'), findsOneWidget);
     expect(find.text('Other peer failed'), findsNothing);
-    final replacement = _FakeCoordinator();
-    addTearDown(replacement.updates.close);
+    final replacement = FakeConnectivity();
+    addTearDown(replacement.close);
     await tester.pumpWidget(
       NoteSyncProvider(
-        coordinator: replacement,
+        connectivity: replacement,
         child: MaterialApp(home: DevicesScreen(peering: peering)),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
-    replacement.updates.add(
-      SyncSnapshot(
-        connection: SyncConnectionState.connected,
-        activePeers: [peer.toString()],
+    replacement.publish(
+      ConnectivitySnapshot(
+        connection: ConnectionState.connected,
+        activePeers: [peer],
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Connected'), findsOneWidget);
-    replacement.updates.add(
-      SyncSnapshot(connection: SyncConnectionState.connected),
+    replacement.publish(
+      ConnectivitySnapshot(connection: ConnectionState.connected),
     );
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
@@ -379,15 +383,4 @@ class _ControlledPeering extends TestPeering {
     if (failWrite) throw Exception('private data');
     await super.removePeer(actor);
   }
-}
-
-class _FakeCoordinator extends Fake implements SyncCoordinator {
-  final updates = StreamController<SyncSnapshot>.broadcast();
-
-  @override
-  SyncSnapshot get snapshot =>
-      SyncSnapshot(connection: SyncConnectionState.idle);
-
-  @override
-  Stream<SyncSnapshot> get changes => updates.stream;
 }

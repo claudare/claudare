@@ -212,7 +212,7 @@ Future<void> _execute(
   await executor.execute(_Command(handle));
 }
 
-Future<bool> _seedCommand(
+Future<void> _seedCommand(
   MemoryEventStore database, {
   required CommandId commandId,
   required List<String> streamPaths,

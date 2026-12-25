@@ -1,48 +1,45 @@
 import 'package:cqrs/cqrs.dart';
+import 'package:pro_binary/pro_binary.dart';
 
 /// A message exchanged within one replication session.
 sealed class CommandReplicationMessage {
+  static const _dependency = 1;
+  static const _command = 2;
+  static const _advanced = 3;
   const CommandReplicationMessage();
 
-  Map<String, dynamic> toJson() => switch (this) {
-    CommandReplicationMessageDependency(:final version) => {
-      'type': 'dependency',
-      'dependencies': version.toJson(),
-    },
-    CommandReplicationMessageCommand(:final command) => {
-      'type': 'command',
-      'command': command.toJson(),
-    },
-    CommandReplicationMessageCommandAck(:final commandId) => {
-      'type': 'commandAck',
-      'commandId': commandId.toJson(),
-    },
-  };
+  void encode(BinaryWriter w) {
+    switch (this) {
+      case CommandReplicationMessageDependency(:final version):
+        w.writeUint8(_dependency);
+        version.encode(w);
+      case CommandReplicationMessageCommand(:final command):
+        w.writeUint8(_command);
+        command.encode(w);
+      case CommandReplicationMessageCommandAdvanced(:final commandId):
+        w.writeUint8(_advanced);
+        commandId.encode(w);
+    }
+  }
 
-  /// Rejects malformed JSON, including nested command fields, with [FormatException].
-  factory CommandReplicationMessage.fromJson(Object? value) {
+  factory decode(BinaryReader r) {
     try {
-      final json = value as Map<String, dynamic>;
-      return switch (json['type']) {
-        'dependency' => CommandReplicationMessageDependency(
-          CommandDependency.fromJson(
-            json['dependencies'] as Map<String, dynamic>,
-          ),
+      final type = r.readUint8();
+      return switch (type) {
+        _dependency => CommandReplicationMessageDependency(
+          CommandDependency.decode(r),
         ),
-        'command' => CommandReplicationMessageCommand(
-          StoredCommand.fromJson(json['command'] as Map<String, dynamic>),
+        _command => CommandReplicationMessageCommand(StoredCommand.decode(r)),
+        _advanced => CommandReplicationMessageCommandAdvanced(
+          CommandId.decode(r),
         ),
-        'commandAck' => CommandReplicationMessageCommandAck(
-          CommandId.fromJson(json['commandId'] as List<dynamic>),
-        ),
-        _ => throw FormatException(
-          'Unknown replication message type: ${json['type']}',
-        ),
+        _ => throw FormatException('Unknown type $type'),
       };
-    } catch (_, stack) {
-      // Nested CQRS decoders use casts. Translate only at this wire boundary.
+    } catch (error, stack) {
+      // Binary reads and command validation can reject malformed input.
+      if (error is! ArgumentError && error is! StateError) rethrow;
       Error.throwWithStackTrace(
-        const FormatException('Invalid replication message fields'),
+        const FormatException('Invalid replication message'),
         stack,
       );
     }
@@ -56,16 +53,17 @@ class CommandReplicationMessageDependency extends CommandReplicationMessage {
   const CommandReplicationMessageDependency(this.version);
 }
 
-/// A complete command to save before acknowledging.
+/// A complete command to replicate.
 class CommandReplicationMessageCommand extends CommandReplicationMessage {
   final StoredCommand command;
 
   const CommandReplicationMessageCommand(this.command);
 }
 
-/// Confirms that saving the outstanding command succeeded.
-class CommandReplicationMessageCommandAck extends CommandReplicationMessage {
+/// Announces a committed command from any source.
+class CommandReplicationMessageCommandAdvanced
+    extends CommandReplicationMessage {
   final CommandId commandId;
 
-  const CommandReplicationMessageCommandAck(this.commandId);
+  const CommandReplicationMessageCommandAdvanced(this.commandId);
 }

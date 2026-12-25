@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:notes/application/note_sync_provider.dart';
 import 'package:notes/screens/settings/proxy_settings_screen.dart';
 import 'package:peering/peering.dart';
@@ -33,21 +33,21 @@ class _TransportsScreenState extends State<TransportsScreen> {
   );
 
   Widget _buildTransports(BuildContext context) {
-    final coordinator = NoteSyncProvider.maybeOf(context)?.coordinator;
+    final connectivity = NoteSyncProvider.maybeOf(context)?.connectivity;
     final config = widget.peering.proxyConfig;
     return Scaffold(
       appBar: AppBar(title: const Text('Transports')),
-      body: StreamBuilder<SyncSnapshot>(
-        key: ObjectKey(coordinator),
-        stream: coordinator?.changes,
-        initialData: coordinator?.snapshot,
+      body: StreamBuilder<ConnectivitySnapshot>(
+        key: ObjectKey(connectivity),
+        stream: connectivity?.changes,
+        initialData: connectivity?.snapshot,
         builder: (context, sync) {
           final status = config == null
               ? 'Disabled'
               : switch (sync.data?.connection) {
-                  SyncConnectionState.connected => 'Connected',
-                  SyncConnectionState.connecting => 'Connecting',
-                  SyncConnectionState.reconnecting => 'Error',
+                  ConnectionState.connected => 'Connected',
+                  ConnectionState.connecting => 'Connecting',
+                  ConnectionState.reconnecting => 'Error',
                   _ => 'Disconnected',
                 };
           return ListView(

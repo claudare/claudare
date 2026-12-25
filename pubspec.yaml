@@ -32,6 +32,7 @@ melos:
         failFast: true
       packageFilters:
         flutter: false
+        dirExists: test
     test:flutter:
       private: true
       exec:

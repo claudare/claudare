@@ -20,9 +20,16 @@ class MemoryTransportNetwork {
     if (_active.containsKey(transport.actor)) {
       throw StateError('Actor is already active');
     }
-    final peers = _active.values.toList();
     _active[transport.actor] = transport;
-    for (final peer in peers) {
+  }
+
+  void _discover(MemoryTransport transport) {
+    for (final peer in _active.values) {
+      if (identical(peer, transport) ||
+          !peer._discovering ||
+          transport._connections.containsKey(peer.actor)) {
+        continue;
+      }
       _MemoryConnection(transport, peer);
     }
   }
@@ -38,10 +45,12 @@ class MemoryTransportNetwork {
 class MemoryTransport implements Transport {
   final MemoryTransportNetwork _network;
 
-  /// Actor announced to other transports on the same network.
+  /// Unique address within the test network.
   final String actor;
 
-  final _peers = StreamController<PeerTransport>();
+  final _peers = StreamController<CandidateConnection>();
+  final _done = Completer<void>();
+  bool _discovering = false;
   final _connections = <String, _MemoryConnection>{};
   bool _started = false;
   bool _closed = false;
@@ -50,15 +59,31 @@ class MemoryTransport implements Transport {
   MemoryTransport._(this._network, this.actor);
 
   @override
-  Stream<PeerTransport> get peerTransports => _peers.stream;
+  Stream<CandidateConnection> get candidateConnections => _peers.stream;
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  Future<void> enableDiscovery() async {
+    if (!_started || _closed) throw StateError('Transport is not ready');
+    if (_discovering) return;
+    _discovering = true;
+    _network._discover(this);
+  }
+
+  @override
+  Future<void> disableDiscovery() async {
+    _discovering = false;
+  }
 
   @override
   Future<void> start() async {
     if (_started || _closed) {
       throw StateError('Transport cannot be started again');
     }
-    _started = true;
     _network._start(this);
+    _started = true;
   }
 
   void _attach(MemoryTransport peer, _MemoryConnection connection) {
@@ -82,22 +107,19 @@ class MemoryTransport implements Transport {
     unawaited(_peers.close());
     return _closing = Future.wait(
       connections.map((connection) => connection.close()),
-    ).then<void>((_) {});
+    ).then<void>((_) => _done.complete());
   }
 }
 
 class _MemoryConnection {
   final MemoryTransport first;
   final MemoryTransport second;
-  late final PeerTransport _firstPeer;
-  late final PeerTransport _secondPeer;
+  late final CandidateConnection _firstPeer;
+  late final CandidateConnection _secondPeer;
   Future<void>? _closing;
 
   _MemoryConnection(this.first, this.second) {
-    final pair = createMemoryPeerPair(
-      firstActor: first.actor,
-      secondActor: second.actor,
-    );
+    final pair = createMemoryPeerPair();
     _firstPeer = pair.first;
     _secondPeer = pair.second;
     first._attach(second, this);
@@ -106,7 +128,7 @@ class _MemoryConnection {
     unawaited(_secondPeer.channel.sink.done.then(_closed, onError: _failed));
   }
 
-  PeerTransport peerFor(MemoryTransport transport) =>
+  CandidateConnection peerFor(MemoryTransport transport) =>
       identical(transport, first) ? _firstPeer : _secondPeer;
 
   void _closed(Object? _) => unawaited(close());
@@ -123,7 +145,7 @@ class _MemoryConnection {
     return _closing!;
   }
 
-  Future<void> _closeSink(PeerTransport peer) async {
+  Future<void> _closeSink(CandidateConnection peer) async {
     try {
       await peer.channel.sink.close();
     } on Exception {

@@ -99,7 +99,7 @@ void main() {
         final bundle = (await store.getStoredCommand(
           CommandId('test-actor', 1),
         ))!;
-        expect(await store.addStoredCommand(bundle), isFalse);
+        await store.addStoredCommand(bundle);
         expect(await EventStoreTestUtils.getEventCount(store), 1);
         expect(
           (await store.getState()).logVersion,

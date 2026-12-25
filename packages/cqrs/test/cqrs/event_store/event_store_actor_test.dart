@@ -7,6 +7,7 @@ import 'package:cqrs/cqrs.dart';
 import 'package:cqrs/cqrs_test_utils.dart';
 import 'package:cqrs/src/cqrs/command/command_changes.dart';
 import 'package:cqrs/src/cqrs/event/event_append.dart';
+import 'package:pro_binary/pro_binary.dart';
 import 'package:test/test.dart';
 import 'package:time_provider/time_provider.dart';
 
@@ -81,7 +82,7 @@ void main() {
       test(
         'imported and local commands share the same actor sequence',
         () async {
-          expect(await store.addStoredCommand(_stored('alice')), isTrue);
+          await store.addStoredCommand(_stored('alice'));
           await store.saveChanges(_changes('alice', version: 0));
           expect(
             await store.getStoredCommand(const CommandId('alice', 2)),
@@ -96,13 +97,13 @@ void main() {
 
       for (final sequence in [-1, 0, 2]) {
         test('rejects first sequence $sequence without changes', () async {
-          expect(
-            await store.addStoredCommand(_stored('alice', sequence: sequence)),
-            isFalse,
+          await expectLater(
+            store.addStoredCommand(_stored('alice', sequence: sequence)),
+            throwsA(isA<OutOfOrderException>()),
           );
           expect((await store.getState()).lastCommandLogPosition, -1);
           expect((await store.getStreamInfo('one')).version, -1);
-          expect(await store.addStoredCommand(_stored('alice')), isTrue);
+          await store.addStoredCommand(_stored('alice'));
           expect(
             (await store.getLogEvents(
               const LogFilter.all(),
@@ -120,32 +121,36 @@ void main() {
             'bob',
             dependency: CommandDependency({'alice': 2}),
           );
-          expect(await store.addStoredCommand(pending), isFalse);
-          expect(await store.addStoredCommand(_stored('alice')), isTrue);
-          expect(await store.addStoredCommand(pending), isFalse);
+          await expectLater(
+            store.addStoredCommand(pending),
+            throwsA(isA<OutOfOrderException>()),
+          );
+          await store.addStoredCommand(_stored('alice'));
+          await expectLater(
+            store.addStoredCommand(pending),
+            throwsA(isA<OutOfOrderException>()),
+          );
           expect(
             (await store.getState()).logVersion,
             CommandDependency({'alice': 1}),
           );
+          await store.addStoredCommand(_stored('alice', sequence: 2));
+          await store.addStoredCommand(pending);
           expect(
-            await store.addStoredCommand(_stored('alice', sequence: 2)),
-            isTrue,
-          );
-          expect(await store.addStoredCommand(pending), isTrue);
-          expect(
-            (await store.getStoredCommand(pending.commandId))!.toJson(),
-            pending.toJson(),
+            EventStoreTestUtils.commandFields(
+              await store.getStoredCommand(pending.commandId),
+            ),
+            EventStoreTestUtils.commandFields(pending),
           );
         },
       );
 
-      test('concurrent duplicate stored commands have one winner', () async {
+      test('concurrent duplicate stored commands append once', () async {
         final command = _stored('alice');
-        final results = await Future.wait([
+        await Future.wait([
           store.addStoredCommand(command),
           store.addStoredCommand(command),
         ]);
-        expect(results.where((accepted) => accepted), hasLength(1));
         expect(await EventStoreTestUtils.getEventCount(store), 1);
       });
 
@@ -169,16 +174,18 @@ void main() {
       });
 
       test('stored command dependencies can refer to the same actor', () async {
-        expect(await store.addStoredCommand(_stored('alice')), isTrue);
+        await store.addStoredCommand(_stored('alice'));
         final command = _stored(
           'alice',
           sequence: 2,
           dependency: CommandDependency({'alice': 1}),
         );
-        expect(await store.addStoredCommand(command), isTrue);
+        await store.addStoredCommand(command);
         expect(
-          (await store.getStoredCommand(command.commandId))!.toJson(),
-          command.toJson(),
+          EventStoreTestUtils.commandFields(
+            await store.getStoredCommand(command.commandId),
+          ),
+          EventStoreTestUtils.commandFields(command),
         );
       });
     });
@@ -196,10 +203,10 @@ void main() {
           // Establish histories in a different order to verify identity is unchanged.
           final alice = _stored('alice');
           final bob = _stored('bob');
-          expect(await source.store.addStoredCommand(alice), isTrue);
-          expect(await source.store.addStoredCommand(bob), isTrue);
-          expect(await target.store.addStoredCommand(bob), isTrue);
-          expect(await target.store.addStoredCommand(alice), isTrue);
+          await source.store.addStoredCommand(alice);
+          await source.store.addStoredCommand(bob);
+          await target.store.addStoredCommand(bob);
+          await target.store.addStoredCommand(alice);
           await source.store.saveChanges(
             _changes(
               'writer/actor',
@@ -210,13 +217,17 @@ void main() {
           final original = (await source.store.getStoredCommand(
             const CommandId('writer/actor', 1),
           ))!;
-          final transferred = StoredCommand.fromJson(
-            jsonDecode(jsonEncode(original.toJson())) as Map<String, dynamic>,
+          final writer = BinaryWriter();
+          original.encode(writer);
+          final transferred = StoredCommand.decode(
+            BinaryReader(writer.takeBytes()),
           );
-          expect(await target.store.addStoredCommand(transferred), isTrue);
+          await target.store.addStoredCommand(transferred);
           expect(
-            (await target.store.getStoredCommand(original.commandId))!.toJson(),
-            original.toJson(),
+            EventStoreTestUtils.commandFields(
+              await target.store.getStoredCommand(original.commandId),
+            ),
+            EventStoreTestUtils.commandFields(original),
           );
           expect(
             (await target.store.getState()).logVersion,

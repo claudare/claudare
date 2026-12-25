@@ -69,18 +69,18 @@ class _RemoteDeviceSettingsScreenState
         children: [
           Builder(
             builder: (context) {
-              final coordinator = NoteSyncProvider.maybeOf(context)
-                  ?.coordinator;
-              return StreamBuilder<SyncSnapshot>(
-                key: ObjectKey(coordinator),
-                stream: coordinator?.changes,
-                initialData: coordinator?.snapshot,
+              final connectivity = NoteSyncProvider.maybeOf(context)
+                  ?.connectivity;
+              return StreamBuilder<ConnectivitySnapshot>(
+                key: ObjectKey(connectivity),
+                stream: connectivity?.changes,
+                initialData: connectivity?.snapshot,
                 builder: (context, snapshot) => ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Connection'),
                   subtitle: Text(
                     snapshot.data?.activePeers.contains(
-                              widget.device.publicKey.toString(),
+                              widget.device.publicKey,
                             ) ==
                             true
                         ? 'Connected'

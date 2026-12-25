@@ -31,7 +31,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   );
 
   Widget _buildDevices(BuildContext context) {
-    final coordinator = NoteSyncProvider.maybeOf(context)?.coordinator;
+    final connectivity = NoteSyncProvider.maybeOf(context)?.connectivity;
     final membership = widget.peering;
     final own = PeerData(
       publicKey: membership.ownPublicKey,
@@ -72,12 +72,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                StreamBuilder<SyncSnapshot>(
-                  key: ObjectKey(coordinator),
-                  stream: coordinator?.changes,
-                  initialData: coordinator?.snapshot,
+                StreamBuilder<ConnectivitySnapshot>(
+                  key: ObjectKey(connectivity),
+                  stream: connectivity?.changes,
+                  initialData: connectivity?.snapshot,
                   builder: (context, sync) {
-                    final active = sync.data?.activePeers ?? const <String>[];
+                    final active = sync.data?.activePeers;
                     return Column(
                       children: [
                         _deviceTile(
@@ -94,7 +94,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                           const Divider(height: 1),
                           _deviceTile(
                             peer,
-                            active.contains(peer.publicKey.toString())
+                            active?.contains(peer.publicKey) == true
                                 ? 'Connected'
                                 : 'Disconnected',
                             () => _open(

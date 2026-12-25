@@ -26,7 +26,10 @@ void main() {
         await store.saveChanges(_changes(version: 1, blobs: [deleted]));
 
         final page = await store.getNextBlobMetadatas(0, 3);
-        expect(page.data.single.toJson(), deleted.toJson());
+        expect(
+          page.data.single,
+          isA<BlobDeleted>().having((blob) => blob.blobId, 'blobId', 'b'),
+        );
         expect(page.next, 3);
       });
 
@@ -54,53 +57,62 @@ void main() {
         expect((await store.getNextBlobMetadatas(0, 1)).data, isEmpty);
       });
 
-      test('local write emits one command and one change per event', () async {
-        final command = store.commandChanges.first;
-        final events = store.eventChanges.take(4).toList();
+      test(
+        'local write emits one change for repeated writes to a stream',
+        () async {
+          final command = store.commandChanges.first;
+          final streams = <String>[];
+          addTearDown(
+            store.streamChanges
+                .listen((change) => streams.add(change.stream))
+                .cancel,
+          );
 
-        await store.saveChanges(_changes(count: 4));
+          await store.saveChanges(_changes(count: 4));
+          await Future<void>.delayed(Duration.zero);
 
-        final change = await command;
-        expect(change.origin, ChangeOrigin.local);
-        expect(change.commandId, CommandId('actor', 1));
-        expect(
-          (await store.getState()).logVersion,
-          CommandDependency({'actor': 1}),
-        );
-        expect((await events).map((event) => event.stream), [
-          'test',
-          'test',
-          'test',
-          'test',
-        ]);
-      });
+          final change = await command;
+          expect(change.origin, ChangeOrigin.local);
+          expect(change.commandId, CommandId('actor', 1));
+          expect(
+            (await store.getState()).logVersion,
+            CommandDependency({'actor': 1}),
+          );
+          expect(streams, ['test']);
+        },
+      );
 
-      test('remote write preserves command ID and event order', () async {
-        final command = store.commandChanges.first;
-        final events = store.eventChanges.take(3).toList();
-        final stored = _storedCommand(CommandId('remote', 1), [
-          'test',
-          'other',
-          'test',
-        ]);
+      test(
+        'remote write emits one change per affected stream in order',
+        () async {
+          final command = store.commandChanges.first;
+          final streams = <String>[];
+          addTearDown(
+            store.streamChanges
+                .listen((change) => streams.add(change.stream))
+                .cancel,
+          );
+          final stored = _storedCommand(CommandId('remote', 1), [
+            'test',
+            'other',
+            'test',
+          ]);
 
-        expect(await store.addStoredCommand(stored), isTrue);
+          await store.addStoredCommand(stored);
+          await Future<void>.delayed(Duration.zero);
 
-        final change = await command;
-        expect(change.origin, ChangeOrigin.remote);
-        expect(change.commandId, stored.commandId);
-        expect((await events).map((event) => event.stream), [
-          'test',
-          'other',
-          'test',
-        ]);
-      });
+          final change = await command;
+          expect(change.origin, ChangeOrigin.remote);
+          expect(change.commandId, stored.commandId);
+          expect(streams, ['test', 'other']);
+        },
+      );
 
       test('empty and rejected local writes emit no changes', () async {
         final commands = <CommandChange>[];
-        final events = <EventChange>[];
+        final events = <StreamChange>[];
         final commandSubscription = store.commandChanges.listen(commands.add);
-        final eventSubscription = store.eventChanges.listen(events.add);
+        final eventSubscription = store.streamChanges.listen(events.add);
         addTearDown(commandSubscription.cancel);
         addTearDown(eventSubscription.cancel);
 
@@ -119,9 +131,9 @@ void main() {
 
       test('rolled back write emits no changes', () async {
         final commands = <CommandChange>[];
-        final events = <EventChange>[];
+        final events = <StreamChange>[];
         final commandSubscription = store.commandChanges.listen(commands.add);
-        final eventSubscription = store.eventChanges.listen(events.add);
+        final eventSubscription = store.streamChanges.listen(events.add);
         addTearDown(commandSubscription.cancel);
         addTearDown(eventSubscription.cancel);
         final valid = _changes();
@@ -149,23 +161,20 @@ void main() {
 
       test('rejected remote write emits no changes', () async {
         final commands = <CommandChange>[];
-        final events = <EventChange>[];
+        final events = <StreamChange>[];
         final commandSubscription = store.commandChanges.listen(commands.add);
-        final eventSubscription = store.eventChanges.listen(events.add);
+        final eventSubscription = store.streamChanges.listen(events.add);
         addTearDown(commandSubscription.cancel);
         addTearDown(eventSubscription.cancel);
 
-        expect(
-          await store.addStoredCommand(
+        await expectLater(
+          store.addStoredCommand(
             _storedCommand(CommandId('remote', 2), ['test']),
           ),
-          isFalse,
+          throwsA(isA<OutOfOrderException>()),
         );
-        expect(
-          await store.addStoredCommand(
-            _storedCommand(CommandId('remote', 1), ['test']),
-          ),
-          isTrue,
+        await store.addStoredCommand(
+          _storedCommand(CommandId('remote', 1), ['test']),
         );
         await Future<void>.delayed(Duration.zero);
 
@@ -173,11 +182,34 @@ void main() {
         expect(events, hasLength(1));
       });
 
+      test('a duplicate remote command emits no changes', () async {
+        final command = _storedCommand(
+          CommandId('remote', 1),
+          ['test'],
+          blobs: const [BlobCreated(blobId: 'b')],
+        );
+        await store.addStoredCommand(command);
+
+        final commands = <CommandChange>[];
+        final events = <StreamChange>[];
+        final blobs = <BlobChange>[];
+        addTearDown(store.commandChanges.listen(commands.add).cancel);
+        addTearDown(store.streamChanges.listen(events.add).cancel);
+        addTearDown(store.blobChanges.listen(blobs.add).cancel);
+
+        await store.addStoredCommand(command);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(commands, isEmpty);
+        expect(events, isEmpty);
+        expect(blobs, isEmpty);
+      });
+
       test('both channels broadcast to concurrent listeners', () async {
         final firstCommand = store.commandChanges.first;
         final secondCommand = store.commandChanges.first;
-        final firstEvent = store.eventChanges.first;
-        final secondEvent = store.eventChanges.first;
+        final firstEvent = store.streamChanges.first;
+        final secondEvent = store.streamChanges.first;
 
         await store.saveChanges(_changes());
 
@@ -190,7 +222,7 @@ void main() {
       test('new listeners receive only future writes', () async {
         await store.saveChanges(_changes());
         final command = store.commandChanges.first;
-        final event = store.eventChanges.first;
+        final event = store.streamChanges.first;
 
         await store.saveChanges(_changes(version: 0));
 

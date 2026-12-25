@@ -13,6 +13,7 @@ import 'package:cqrs/src/cqrs/event/stored_event.dart';
 import 'package:cqrs/src/cqrs/event_store/event_store.dart';
 import 'package:cqrs/src/cqrs/exception/concurrency_problem.dart';
 import 'package:cqrs/src/cqrs/exception/event_store_exception.dart';
+import 'package:cqrs/src/cqrs/exception/out_of_order_exception.dart';
 import 'package:cqrs/src/cqrs/exception/stream_deleted_exception.dart';
 import 'package:cqrs/src/cqrs/log_filter.dart';
 import 'package:mutex/mutex.dart';
@@ -23,7 +24,7 @@ import 'package:mutex/mutex.dart';
 /// It is slow yet correct.
 class MemoryEventStore implements EventStore {
   final _commandChanges = StreamController<CommandChange>.broadcast();
-  final _eventChanges = StreamController<EventChange>.broadcast();
+  final _streamChanges = StreamController<StreamChange>.broadcast();
   final _blobChanges = StreamController<BlobChange>.broadcast();
 
   final List<_MemoryLogCommand> _commands = [];
@@ -49,7 +50,7 @@ class MemoryEventStore implements EventStore {
   Stream<CommandChange> get commandChanges => _commandChanges.stream;
 
   @override
-  Stream<EventChange> get eventChanges => _eventChanges.stream;
+  Stream<StreamChange> get streamChanges => _streamChanges.stream;
 
   @override
   Stream<BlobChange> get blobChanges => _blobChanges.stream;
@@ -60,8 +61,9 @@ class MemoryEventStore implements EventStore {
     List<EventAppend> events,
   ) {
     _commandChanges.add(CommandChange(origin: origin, commandId: commandId));
-    for (final event in events) {
-      _eventChanges.add(EventChange(stream: event.streamPath));
+    final streams = {for (final event in events) event.streamPath};
+    for (final stream in streams) {
+      _streamChanges.add(StreamChange(stream: stream));
     }
   }
 
@@ -77,6 +79,8 @@ class MemoryEventStore implements EventStore {
     } on ConcurrencyProblem {
       rethrow;
     } on StreamDeletedException {
+      rethrow;
+    } on OutOfOrderException {
       rethrow;
     } on Exception catch (cause, stackTrace) {
       Error.throwWithStackTrace(
@@ -380,16 +384,18 @@ class MemoryEventStore implements EventStore {
   }
 
   @override
-  Future<bool> addStoredCommand(StoredCommand command) =>
+  Future<void> addStoredCommand(StoredCommand command) =>
       _write('Failed to add stored command', () {
+        final frontier = _logVersion();
+        final id = command.commandId;
+        final sequence = frontier.value(id.actor);
+        if (id.sequence > 0 && id.sequence <= sequence) return;
         if (command.events.isEmpty) {
           throw ArgumentError('stored command must contain events');
         }
-        final frontier = _logVersion();
         if (!frontier.contains(command.dependency) ||
-            frontier.value(command.commandId.actor) + 1 !=
-                command.commandId.sequence) {
-          return false;
+            id.sequence != sequence + 1) {
+          throw OutOfOrderException(id);
         }
         final events = [
           for (final event in command.events)
@@ -411,7 +417,6 @@ class MemoryEventStore implements EventStore {
           _blobChanges.add(const BlobChange(origin: ChangeOrigin.remote));
         }
         _publishChanges(ChangeOrigin.remote, command.commandId, events);
-        return true;
       });
 
   @override

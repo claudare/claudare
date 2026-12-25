@@ -108,7 +108,7 @@ void main() {
     await write('one', 'Content');
     await waitForIndex(fts);
     final time = DateTime.utc(2026);
-    final accepted = await store.addStoredCommand(
+    await store.addStoredCommand(
       StoredCommand(
         blobs: const [],
         commandId: const CommandId('deleting-actor', 1),
@@ -123,7 +123,6 @@ void main() {
         ],
       ),
     );
-    expect(accepted, isTrue);
     await waitForIndex(fts);
 
     expect(await application.query.noteSearch('content'), isEmpty);

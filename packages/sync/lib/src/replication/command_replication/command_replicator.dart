@@ -1,248 +1,189 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:collection';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
-import 'package:sync/sync.dart';
 
-/// Continuously exchanges stored commands over one [CommandReplicationChannel].
-///
-/// Each writer must own a unique actor ID. Observe [run] for session failures
-/// and use [close] to stop. A replicator cannot be restarted.
+import '../../replication_session.dart';
+import 'command_replication_exception.dart';
+import 'command_replication_message.dart';
+import 'command_replication_message_codec.dart';
+
+/// Starts command exchanges with at most [inFlight] outstanding commands per peer.
+class CommandReplicationFactory
+    implements ReplicationSessionFactory<CommandReplicationMessage> {
+  final EventStoreReplication eventStore;
+  final Logger logger;
+  final int inFlight;
+
+  @override
+  final codec = CommandReplicationMessageCodec();
+
+  new({required this.eventStore, required this.logger, this.inFlight = 5}) {
+    if (inFlight <= 0) throw ArgumentError.value(inFlight, 'inFlight');
+  }
+
+  @override
+  String get name => 'commands';
+
+  @override
+  void create(ctx) {
+    CommandReplicator(ctx, this);
+  }
+}
+
+/// Exchanges commands with one peer. Each writer must own a unique actor ID.
 class CommandReplicator {
-  final CommandReplicationChannel _channel;
+  final ReplicationSessionContext<CommandReplicationMessage> _ctx;
   final EventStoreReplication _eventStore;
-  final Logger _logger;
-  final Completer<void> _done = Completer<void>();
-
-  StreamSubscription<CommandReplicationMessage>? _messages;
-  StreamSubscription<CommandChange>? _changes;
-  Future<void> _work = Future<void>.value();
-  Future<void>? _closing;
+  final int _limit;
+  final _queue = Queue<CommandId>();
+  final _inFlight = <CommandId>{};
+  final _incoming = Queue<StoredCommand>();
   CommandDependency _peerKnowledge = CommandDependency();
-  CommandId? _pending;
-  bool _started = false;
-  bool _closed = false;
+  CommandDependency _queueDependency = CommandDependency();
+  Future<void>? _initializing;
+  Future<void>? _fetching;
+  Future<void>? _sending;
+  Future<void>? _writing;
+  bool _initialFetch = true;
+  bool _hasMore = true;
   bool _receiving = false;
   bool _peerSubscribed = false;
-  Object? _failure;
-  StackTrace? _failureStack;
 
-  CommandReplicator({
-    required this._channel,
-    required this._eventStore,
-    required this._logger,
-  });
-
-  /// Starts once and completes on closure, or fails with the original error.
-  /// Set [receive] to false to send no subscription and accept no commands.
-  Future<void> run({bool receive = true}) {
-    if (_started) {
-      throw StateError('CommandReplicator has already been started');
-    }
-    _started = true;
-    try {
+  new(this._ctx, CommandReplicationFactory factory)
+    : _eventStore = factory.eventStore,
+      _limit = factory.inFlight {
+    _ctx.listen(_receive);
+    if (_ctx.closed) return;
+    final changes = _eventStore.commandChanges.listen((change) {
       unawaited(
-        _channel.sink.done.then<void>(
-          (_) {},
-          onError: (Object error, StackTrace stack) =>
-              _fail(error, stack, 'writing to the peer'),
-        ),
+        _ctx.guard(() {
+          _ctx.send(CommandReplicationMessageCommandAdvanced(change.commandId));
+          _hasMore = true;
+          _pump();
+        }),
       );
-      _changes = _eventStore.commandChanges.listen(
-        (_) => _enqueue('sending a store change', _sendNext),
-        onError: (Object error, StackTrace stack) =>
-            _fail(error, stack, 'observing store changes'),
+    }, onError: _ctx.failure);
+    _ctx.onClose(() async {
+      _queue.clear();
+      _inFlight.clear();
+      _incoming.clear();
+      // Let active store calls finish even if cancellation fails.
+      await Future.wait([
+        Future<void>.sync(changes.cancel),
+        ?_initializing,
+        ?_fetching,
+        ?_sending,
+        ?_writing,
+      ]);
+    });
+    changes.pause();
+    _initializing = _ctx.guard(() async {
+      final state = await _eventStore.getState();
+      if (_ctx.closed) return;
+      _receiving = true;
+      _ctx.send(CommandReplicationMessageDependency(state.logVersion));
+      if (_ctx.closed) return;
+      changes.resume();
+      _pump();
+      factory.logger.debug(
+        'Subscribed to peer commands at local log position '
+        '${state.lastCommandLogPosition}',
       );
-      _enqueue('subscribing to remote commands', () async {
-        if (!receive) return;
-        final state = await _eventStore.getState();
-        if (_closed) return;
-        _receiving = true;
-        _channel.sink.add(
-          CommandReplicationMessageDependency(state.logVersion),
-        );
-        _logger.debug(
-          'Subscribed to peer commands at local log position '
-          '${state.lastCommandLogPosition}',
-        );
-      });
-      _messages = _channel.stream.listen(
-        _onMessage,
-        onError: (Object error, StackTrace stack) =>
-            _fail(error, stack, 'reading a peer message'),
-        onDone: () => unawaited(close()),
-      );
-    } catch (error, stackTrace) {
-      _fail(error, stackTrace);
-    }
-    return _done.future;
-  }
-
-  /// Stops both directions and releases subscriptions and pending ACK state.
-  /// Session failures are reported through [run]. Active store calls finish.
-  Future<void> close() {
-    if (!_started) throw StateError('CommandReplicator has not been started');
-    _closed = true;
-    _pending = null;
-    return _closing ??= Future<void>.microtask(_cleanup);
-  }
-
-  void _enqueue(String operation, Future<void> Function() action) {
-    if (_closed) return;
-    _work = _work.then((_) async {
-      if (_closed) return;
-      try {
-        await action();
-      } catch (error, stackTrace) {
-        _fail(error, stackTrace, operation);
-      }
     });
   }
 
-  void _onMessage(CommandReplicationMessage message) {
-    if (_closed) return;
-    if (message is CommandReplicationMessageCommand && !_receiving) {
-      _fail(
-        const CommandReplicationException(
-          'Command received without subscription',
-        ),
-        StackTrace.current,
-      );
-      return;
-    }
-    if (message is CommandReplicationMessageCommandAck &&
-        _pending != message.commandId) {
-      _fail(
-        const CommandReplicationException('Unexpected command ACK'),
-        StackTrace.current,
-      );
-      return;
-    }
-    _enqueue('processing ${message.runtimeType}', () => _receive(message));
-  }
-
-  Future<void> _receive(CommandReplicationMessage message) async {
+  void _receive(CommandReplicationMessage message) {
     switch (message) {
       case CommandReplicationMessageDependency(:final version):
         if (_peerSubscribed) {
           throw const CommandReplicationException('Repeated subscription');
         }
-        _merge(version);
         _peerSubscribed = true;
-        _logger.debug(
-          'Peer subscribed to commands with history for '
-          '${version.values.length} actors',
-        );
+        _peerKnowledge = _peerKnowledge.merge(version);
       case CommandReplicationMessageCommand(:final command):
-        // Record knowledge before saving can publish a store change.
-        _merge(command.dependency);
-        _remember(command.commandId);
-        if (!await _eventStore.addStoredCommand(command)) {
-          if (_closed) return;
-          final stored = await _eventStore.getStoredCommand(command.commandId);
-          if (stored == null) {
-            throw const CommandReplicationException(
-              'Command sequence or dependencies are ahead of local history',
-            );
-          }
-          if (jsonEncode(stored.toJson()) != jsonEncode(command.toJson())) {
-            throw const CommandReplicationException(
-              'Command ID conflicts with different stored content',
-            );
-          }
-          _logger.debug('Acknowledging an already committed command');
+        if (!_receiving) {
+          throw const CommandReplicationException(
+            'Command received without subscription',
+          );
         }
-        if (_closed) return;
-        _channel.sink.add(
-          CommandReplicationMessageCommandAck(command.commandId),
+        _peerKnowledge = _peerKnowledge.mergeVector(command.commandId);
+        _incoming.add(command);
+      case CommandReplicationMessageCommandAdvanced(:final commandId):
+        _peerKnowledge = _peerKnowledge.mergeVector(commandId);
+    }
+    _queueDependency = _queueDependency.merge(_peerKnowledge);
+    _queue.removeWhere(_known);
+    _inFlight.removeWhere(_known);
+    _pump();
+  }
+
+  bool _known(CommandId id) => _peerKnowledge.value(id.actor) >= id.sequence;
+
+  bool get _canSend => _queue.isNotEmpty && _inFlight.length < _limit;
+
+  void _pump() {
+    if (_ctx.closed || !_receiving) return;
+    if (_incoming.isNotEmpty) {
+      _writing ??= _ctx.guard(_write).whenComplete(() {
+        _writing = null;
+        _pump();
+      });
+    }
+    if (!_peerSubscribed) return;
+    _prefetch();
+    if (_canSend) {
+      _sending ??= _ctx.guard(_transmit).whenComplete(() {
+        _sending = null;
+        _pump();
+      });
+    }
+  }
+
+  void _prefetch() {
+    if (_hasMore && _queue.length <= _limit) {
+      _fetching ??= _ctx.guard(_fetch).whenComplete(() {
+        _fetching = null;
+        _pump();
+      });
+    }
+  }
+
+  Future<void> _write() async {
+    while (!_ctx.closed && _incoming.isNotEmpty) {
+      await _eventStore.addStoredCommand(_incoming.removeFirst());
+    }
+  }
+
+  Future<void> _fetch() async {
+    final count = _initialFetch ? _limit * 10 : _limit;
+    _initialFetch = false;
+    // A commit during the read sets this again, even for a short batch.
+    _hasMore = false;
+    final ids = await _eventStore.getNextCommandIds(_queueDependency, count);
+    if (_ctx.closed) return;
+    if (ids.length == count) _hasMore = true;
+    for (final id in ids) {
+      _queueDependency = _queueDependency.mergeVector(id);
+      if (!_known(id)) _queue.add(id);
+    }
+  }
+
+  Future<void> _transmit() async {
+    while (!_ctx.closed && _canSend) {
+      final id = _queue.removeFirst();
+      _prefetch();
+      final command = await _eventStore.getStoredCommand(id);
+      if (_ctx.closed) return;
+      if (_known(id)) continue;
+      if (command == null) {
+        throw const CommandReplicationException(
+          'Selected command is absent from the store',
         );
-      case CommandReplicationMessageCommandAck(:final commandId):
-        if (_pending != commandId) {
-          throw const CommandReplicationException('Unexpected command ACK');
-        }
-        _remember(commandId);
-        _pending = null;
-    }
-    await _sendNext();
-  }
-
-  Future<void> _sendNext() async {
-    if (_closed || !_peerSubscribed || _pending != null) return;
-    final ids = await _eventStore.getNextCommandIds(_peerKnowledge, 1);
-    if (_closed || ids.isEmpty) return;
-    final command = await _eventStore.getStoredCommand(ids.single);
-    if (_closed) return;
-    if (command == null) {
-      throw const CommandReplicationException(
-        'Selected command is absent from the store',
-      );
-    }
-    _pending = command.commandId;
-    _channel.sink.add(CommandReplicationMessageCommand(command));
-  }
-
-  void _remember(CommandId id) =>
-      _merge(CommandDependency({id.actor: id.sequence}));
-
-  void _merge(CommandDependency dependency) {
-    final values = Map<String, int>.of(_peerKnowledge.values);
-    for (final entry in dependency.values.entries) {
-      if (entry.value > (values[entry.key] ?? 0)) {
-        values[entry.key] = entry.value;
       }
-    }
-    _peerKnowledge = CommandDependency(values);
-  }
-
-  void _recordFailure(Object error, StackTrace stackTrace, String operation) {
-    if (_failure != null) return;
-    _failure = error;
-    _failureStack = stackTrace;
-    final reason = switch (error) {
-      CommandReplicationException(:final message) => message,
-      EventStoreException(:final cause) =>
-        'event store failure (${cause.runtimeType})',
-      _ => error.runtimeType.toString(),
-    };
-    _logger.error(
-      'Command replication failed while $operation: $reason',
-      null,
-      stackTrace,
-    );
-  }
-
-  void _fail(
-    Object error,
-    StackTrace stackTrace, [
-    String operation = 'exchanging command messages',
-  ]) {
-    if (_done.isCompleted) return;
-    _recordFailure(error, stackTrace, operation);
-    unawaited(close());
-  }
-
-  Future<void> _cleanup() async {
-    // Start every cleanup operation even if another one fails.
-    await Future.wait([
-      _cleanupOperation(() => _channel.sink.close()),
-      _cleanupOperation(() async => _messages?.cancel()),
-      _cleanupOperation(() async => _changes?.cancel()),
-    ]);
-    await _work;
-    final failure = _failure;
-    if (failure == null) {
-      _done.complete();
-    } else {
-      _done.completeError(failure, _failureStack);
-    }
-  }
-
-  Future<void> _cleanupOperation(Future<void> Function() operation) async {
-    try {
-      await operation();
-    } catch (error, stackTrace) {
-      _recordFailure(error, stackTrace, 'closing the session');
+      _inFlight.add(id);
+      _ctx.send(CommandReplicationMessageCommand(command));
     }
   }
 }

@@ -15,6 +15,15 @@ class _Proxy {
   new({required this.config, required this.version, required this.writer});
 }
 
+/// Encodes and decodes peering snapshots.
+class PeeringStateBinaryCodec extends BinaryCodec<PeeringState> {
+  PeeringStateBinaryCodec()
+    : super(
+        encode: (message, writer) => message.encode(writer),
+        decode: PeeringState.decode,
+      );
+}
+
 /// Immutable snapshot shared by storage and QR pairing.
 class PeeringState {
   final Map<PublicKey, _Peer> _peers;
@@ -58,81 +67,55 @@ class PeeringState {
     return changed ? PeeringState._(peers, removed, current) : this;
   }
 
-  Uint8List toBytes() => JsonConverter.encode({
-    'peers': {
-      for (final entry in _peers.entries)
-        entry.key.toString(): [entry.value.name, entry.value.version],
-    },
-    'removed': [for (final key in _removed) key.toString()],
-    'proxy': switch (_proxy) {
-      null => null,
-      final proxy => {
-        'writer': proxy.writer.toString(),
-        'version': proxy.version,
-        'url': proxy.config?.url,
-        'group': proxy.config?.group,
-      },
-    },
-  });
+  void encode(BinaryWriter w) {
+    w.writeMap(_peers, (entry) {
+      entry.key.encode(w);
+      w.writeVarString(entry.value.name);
+      w.writeVarUint(entry.value.version);
+    });
 
-  factory PeeringState.fromBytes(Uint8List bytes) {
-    const invalid = FormatException('Invalid peering snapshot');
-    PublicKey parseKey(String value) {
-      try {
-        return PublicKey.fromString(value);
-      } on ArgumentError {
-        throw invalid;
-      }
-    }
+    w.writeSet(_removed, (elem) => elem.encode(w));
 
-    final json = JsonConverter.decode<Object?>(bytes);
-    if (json case {
-      'peers': final Map<String, dynamic> records,
-      'removed': final List<dynamic> keys,
-      'proxy': final proxy,
-    }) {
-      final removed = <PublicKey>{};
-      for (final key in keys) {
-        if (key is! String) throw invalid;
-        removed.add(parseKey(key));
-      }
-      final peers = <PublicKey, _Peer>{};
-      for (final entry in records.entries) {
-        if (entry.value case [final String name, final int version]
-            when version >= 0) {
-          final key = parseKey(entry.key);
-          if (!removed.contains(key)) {
-            peers[key] = _Peer(name: name, version: version);
-          }
-        } else {
-          throw invalid;
-        }
-      }
-      final _Proxy? setting = switch (proxy) {
-        null => null,
-        {
-          'writer': final String writer,
-          'version': final int version,
-          'url': final url,
-          'group': final group,
-        }
-            when version > 0 =>
-          _Proxy(
-            writer: parseKey(writer),
-            version: version,
-            config: switch ((url, group)) {
-              (null, null) => null,
-              (final String endpoint, final String id) => ProxyTransportConfig(
-                url: endpoint,
-                group: id,
-              ),
-              _ => throw invalid,
-            },
+    w.writeNullable(_proxy, (proxy) {
+      proxy.writer.encode(w);
+      w.writeVarUint(proxy.version);
+      w.writeNullable(proxy.config, (config) => config.encode(w));
+    });
+  }
+
+  factory decode(BinaryReader r) {
+    try {
+      return PeeringState._(
+        r.readMap(
+          (r) => MapEntry(
+            PublicKey.decode(r),
+            _Peer(name: r.readVarString(), version: r.readVarUint()),
           ),
-        _ => throw invalid,
-      };
-      return PeeringState._(peers, removed, setting);
+        ),
+        r.readSet((r) => PublicKey.decode(r)),
+        r.readNullable(
+          (r) => _Proxy(
+            writer: PublicKey.decode(r),
+            version: r.readVarUint(),
+            config: r.readNullable(ProxyTransportConfig.decode),
+          ),
+        ),
+      );
+    } on RangeError catch (_, stackTrace) {
+      Error.throwWithStackTrace(
+        const FormatException('Invalid peering snapshot'),
+        stackTrace,
+      );
     }
-    throw invalid;
+  }
+
+  String toBase64() {
+    final binary = PeeringStateBinaryCodec().toBinary(this);
+    return base64Encode(binary);
+  }
+
+  factory fromBase64(String source) {
+    final binary = base64Decode(source);
+    return PeeringStateBinaryCodec().fromBinary(binary);
   }
 }

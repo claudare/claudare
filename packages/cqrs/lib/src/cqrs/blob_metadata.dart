@@ -1,3 +1,5 @@
+import 'package:pro_binary/pro_binary.dart';
+
 /// Metadata assigned to the blob. Currently, it is just an Id.
 /// The whole metadata is replicated.
 sealed class BlobMetadata {
@@ -5,15 +7,14 @@ sealed class BlobMetadata {
 
   const BlobMetadata({required this.blobId});
 
-  Map<String, dynamic> toJson() => {
-    'blobId': blobId,
-    'deleted': this is BlobDeleted,
-  };
+  void encode(BinaryWriter w) {
+    w.writeBool(this is BlobDeleted);
+    w.writeVarString(blobId);
+  }
 
-  factory BlobMetadata.fromJson(Map<String, dynamic> json) =>
-      json['deleted'] as bool
-      ? BlobDeleted(blobId: json['blobId'] as String)
-      : BlobCreated(blobId: json['blobId'] as String);
+  factory decode(BinaryReader r) => r.readBool()
+      ? BlobDeleted(blobId: r.readVarString())
+      : BlobCreated(blobId: r.readVarString());
 }
 
 /// It would be possible to store per-blob encryption key here. Or blob size

@@ -14,23 +14,21 @@ import 'package:transport/transport.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
 /// Creates a fresh transport for the saved Notes configuration.
-typedef NoteTransportFactory = Transport Function({
-  required String url,
-  required String actor,
-  required String group,
-});
+/// Used for test dependency injection.
+typedef NoteTransportFactory = Transport Function(ProxyTransportConfig config);
 
-/// Owns the Notes database and optional background sync lifetime.
+/// Owns the Notes database, connectivity and replication lifetimes.
 class NoteBootstrap {
   final Logger logger;
   final TimeProvider timeProvider;
   final IsolateSqlite _sqlite;
-  final NoteTransportFactory? _createTransport;
+  final NoteTransportFactory _createTransport;
   NotesApp? _application;
+  Connectivity? _connectivity;
   SyncCoordinator? _syncCoordinator;
 
-  /// The coordinator for the initialized Notes application.
-  SyncCoordinator? get syncCoordinator => _syncCoordinator;
+  /// Connection status is available once Notes has initialized.
+  Connectivity? get connectivity => _connectivity;
 
   Future<NoteSystem>? _systemInitialization;
   Future<NotesApp>? _initialization;
@@ -41,8 +39,15 @@ class NoteBootstrap {
     required this.logger,
     required this.timeProvider,
     IsolateSqlite? sqlite,
-    this._createTransport,
-  }) : _sqlite = sqlite ?? IsolateSqlite();
+    NoteTransportFactory? createTransport,
+  }) : _sqlite = sqlite ?? IsolateSqlite(),
+       _createTransport = createTransport ?? _proxyFactory(logger);
+
+  static NoteTransportFactory _proxyFactory(Logger logger) {
+    final ids = IdGeneratorRandom();
+    return (config) =>
+        ProxyTransport(config: config, logger: logger, idGenerator: ids);
+  }
 
   /// Opens and migrates all stores in [dbFilepath] once.
   Future<NoteSystem> initializeSystem({required String dbFilepath}) {
@@ -113,31 +118,22 @@ class NoteBootstrap {
   }
 
   void _startSync(NoteSystem system) {
-    final actor = system.identity.publicKey.toString();
-    final ids = IdGeneratorRandom();
-    final coordinator = _syncCoordinator = SyncCoordinator(
+    final connectivity = _connectivity = Connectivity(
       timeProvider: timeProvider,
-      eventStore: system.eventStore,
       peering: system.peering,
       createTransport: () {
         final config = system.peering.proxyConfig;
-        if (config == null) return null;
-        return _createTransport?.call(
-              url: config.url,
-              actor: actor,
-              group: config.group,
-            ) ??
-            ProxyTransport(
-              config: config,
-              thisActor: actor,
-              logger: logger,
-              idGenerator: ids,
-              timeProvider: timeProvider,
-            );
+        return config == null ? null : _createTransport(config);
       },
       logger: logger,
     );
+    final coordinator = _syncCoordinator = SyncCoordinator(
+      connectivity: connectivity,
+      eventStore: system.eventStore,
+      logger: logger,
+    );
     coordinator.start();
+    connectivity.start();
   }
 
   Future<void> _closeDatabase() async {
@@ -170,6 +166,7 @@ class NoteBootstrap {
       await _application?.stopProjections();
     } finally {
       await _syncCoordinator?.close();
+      await _connectivity?.close();
       await _closeDatabase();
     }
   }
