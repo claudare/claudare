@@ -173,7 +173,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       child: NoteSystemProvider(
         system: _system!,
         child: NoteSyncProvider(
-          coordinator: widget.bootstrap.syncCoordinator,
+          connectivity: widget.bootstrap.connectivity,
           child: app,
         ),
       ),

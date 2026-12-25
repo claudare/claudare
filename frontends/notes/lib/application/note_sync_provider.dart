@@ -1,11 +1,11 @@
 import 'package:flutter/widgets.dart';
 import 'package:sync/sync.dart';
 
-/// Provides the current sync runtime.
+/// Provides connectivity for the Notes status screens.
 class NoteSyncProvider extends InheritedWidget {
-  final SyncCoordinator? coordinator;
+  final Connectivity? connectivity;
 
-  const NoteSyncProvider({super.key, required super.child, this.coordinator});
+  const NoteSyncProvider({super.key, required super.child, this.connectivity});
 
   static NoteSyncProvider? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<NoteSyncProvider>();
@@ -15,5 +15,5 @@ class NoteSyncProvider extends InheritedWidget {
 
   @override
   bool updateShouldNotify(NoteSyncProvider oldWidget) =>
-      coordinator != oldWidget.coordinator;
+      connectivity != oldWidget.connectivity;
 }

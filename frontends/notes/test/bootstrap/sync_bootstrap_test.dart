@@ -11,7 +11,6 @@ import 'package:notes/application/note_system.dart';
 import 'package:peering/peering.dart';
 import 'package:sync/sync.dart';
 import 'package:time_provider/time_provider.dart';
-import 'package:transport_test/transport_test.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 import 'package:support_directory/support_directory.dart';
 
@@ -25,11 +24,11 @@ void main() {
       'applying settings creates a fresh configured transport from enabled=$initiallyEnabled',
       () async {
         final transports = <TestTransport>[];
-        final configurations = <(String, String, String)>[];
+        final configurations = <ProxyTransportConfig>[];
         final bootstrap = _bootstrap(
           TestTransport(),
-          createTransport: ({required url, required actor, required group}) {
-            configurations.add((url, actor, group));
+          createTransport: (config) {
+            configurations.add(config);
             final transport = TestTransport();
             transports.add(transport);
             return transport;
@@ -38,13 +37,15 @@ void main() {
         final system = await _system(bootstrap, enabled: initiallyEnabled);
         final app = await bootstrap.initialize(system: system);
         await app.command.createNote('retained-note');
-        final coordinator = bootstrap.syncCoordinator!;
-        final connected = coordinator.changes.firstWhere(
-          (sync) => sync.connection == ConnectionState.connected,
-        );
+        final connectivity = bootstrap.connectivity!;
         final config = ProxyTransportConfig(
           url: 'wss://replacement.test',
           group: 'replacement',
+        );
+        final connected = connectivity.changes.firstWhere(
+          (sync) =>
+              sync.connection == ConnectionState.connected &&
+              configurations.last == config,
         );
         if (initiallyEnabled) {
           await system.peering.updateProxyConfig(config);
@@ -57,12 +58,8 @@ void main() {
           await system.peering.mergeReplicationData(peer.getReplicationData());
         }
         await connected;
-        expect(bootstrap.syncCoordinator, same(coordinator));
-        expect(configurations.last, (
-          'wss://replacement.test',
-          system.identity.publicKey.toString(),
-          'replacement',
-        ));
+        expect(bootstrap.connectivity, same(connectivity));
+        expect(configurations.last, config);
         expect(transports.last.starts, 1);
         expect(transports, hasLength(initiallyEnabled ? 2 : 1));
         if (initiallyEnabled) expect(transports.first.closed, isTrue);
@@ -75,7 +72,7 @@ void main() {
     final transports = <TestTransport>[];
     final bootstrap = _bootstrap(
       TestTransport(),
-      createTransport: ({required url, required actor, required group}) {
+      createTransport: (_) {
         final transport = TestTransport();
         transports.add(transport);
         return transport;
@@ -100,7 +97,7 @@ void main() {
       final application = await bootstrap.initialize(system: system);
       expect(transport.starts, 1);
       expect(
-        bootstrap.syncCoordinator!.snapshot.connection,
+        bootstrap.connectivity!.snapshot.connection,
         ConnectionState.connecting,
       );
       await application.command.createNote('offline-note');
@@ -109,14 +106,14 @@ void main() {
     },
   );
 
-  test('repeated initialization starts only one coordinator', () async {
+  test('repeated initialization keeps the same connectivity', () async {
     final transport = TestTransport();
     final bootstrap = _bootstrap(transport);
     final system = await _system(bootstrap);
     final application = await bootstrap.initialize(system: system);
-    final coordinator = bootstrap.syncCoordinator;
+    final connectivity = bootstrap.connectivity!;
     expect(await bootstrap.initialize(system: system), same(application));
-    expect(bootstrap.syncCoordinator, same(coordinator));
+    expect(bootstrap.connectivity, same(connectivity));
     expect(transport.starts, 1);
   });
 
@@ -127,10 +124,7 @@ void main() {
       final system = await _system(bootstrap, enabled: enabled);
       await bootstrap.initialize(system: system);
       expect(transport.starts, 0);
-      expect(
-        bootstrap.syncCoordinator!.snapshot.connection,
-        ConnectionState.idle,
-      );
+      expect(bootstrap.connectivity!.snapshot.connection, ConnectionState.idle);
     });
   }
 
@@ -144,7 +138,7 @@ void main() {
       final application = await bootstrap.initialize(system: system);
       await application.command.createNote('local-note');
       expect(
-        bootstrap.syncCoordinator!.snapshot.connection,
+        bootstrap.connectivity!.snapshot.connection,
         ConnectionState.reconnecting,
       );
       expect(await readNoteList(application), hasLength(1));
@@ -172,7 +166,7 @@ void main() {
     final local = await second.initialize(system: reopened);
     await local.command.updateNoteTitle('local', 'Edited offline');
     expect((await readNote(local, 'local')).title, 'Edited offline');
-    expect(second.syncCoordinator!.snapshot.connection, ConnectionState.idle);
+    expect(second.connectivity!.snapshot.connection, ConnectionState.idle);
   });
 
   test('local removal stops the running transport', () async {
@@ -185,14 +179,14 @@ void main() {
       PublicKey.staticValue(2),
     );
     await remote.removePeer(system.identity.publicKey);
-    final coordinator = bootstrap.syncCoordinator!;
-    final stopped = coordinator.changes.firstWhere(
+    final connectivity = bootstrap.connectivity!;
+    final stopped = connectivity.changes.firstWhere(
       (sync) => sync.connection == ConnectionState.idle,
     );
     await system.peering.mergeReplicationData(remote.getReplicationData());
     await stopped;
     expect(transport.closed, isTrue);
-    expect(bootstrap.syncCoordinator, same(coordinator));
+    expect(bootstrap.connectivity, same(connectivity));
   });
 
   for (final config in [
@@ -206,8 +200,8 @@ void main() {
         final groups = <String>[];
         final bootstrap = _bootstrap(
           TestTransport(),
-          createTransport: ({required url, required actor, required group}) {
-            groups.add(group);
+          createTransport: (settings) {
+            groups.add(settings.group);
             final transport = TestTransport();
             transports.add(transport);
             return transport;
@@ -222,6 +216,9 @@ void main() {
           MemoryPeeringStore(),
           PublicKey.staticValue(3),
         );
+        await observer.mergeReplicationData(
+          system.peering.getReplicationData(),
+        );
         await remote.mergeReplicationData(system.peering.getReplicationData());
         await system.peering.mergeReplicationData(remote.getReplicationData());
         await system.peering.mergeReplicationData(
@@ -229,55 +226,30 @@ void main() {
         );
         await remote.updateProxyConfig(config);
         await bootstrap.initialize(system: system);
-        final pair = createMemoryPeerPair(
-          firstActor: system.identity.publicKey.toString(),
-          secondActor: remote.ownPublicKey.toString(),
+        final initial = observer.changes.firstWhere(
+          (_) =>
+              observer.getPeerStatus(remote.ownPublicKey) == PeerStatus.active,
         );
-        final mux = ProtocolMultiplexer(pair.second.channel);
-        addTearDown(mux.close);
-        final channel = mux.channel('peering');
-        final initial = Completer<void>();
-        final messages = channel.stream.listen((_) {
-          if (!initial.isCompleted) initial.complete();
-        });
-        addTearDown(messages.cancel);
-        final observerPair = createMemoryPeerPair(
-          firstActor: system.identity.publicKey.toString(),
-          secondActor: observer.ownPublicKey.toString(),
-        );
-        final observerMux = ProtocolMultiplexer(observerPair.second.channel);
-        addTearDown(observerMux.close);
-        final observerMessages = StreamIterator(
-          observerMux.channel('peering').stream,
-        );
-        addTearDown(observerMessages.cancel);
-        transports.first.discovery.add(pair.first);
-        transports.first.discovery.add(observerPair.first);
-        await initial.future;
-        expect(await observerMessages.moveNext(), isTrue);
-        final codec = PeeringReplicationMessageCodec();
-        final initialState = codec.fromBinary(observerMessages.current);
-        await observer.mergeReplicationData(initialState.state);
+        _connectPeer(transports.first, observer);
+        await initial.timeout(const Duration(seconds: 5));
         expect(observer.proxyConfig?.group, 'notes');
-        final forwarded = observerMessages.moveNext();
-        final coordinator = bootstrap.syncCoordinator!;
-        final applied = coordinator.changes.firstWhere(
-          (sync) =>
-              sync.connection ==
-              (config == null
-                  ? ConnectionState.idle
-                  : ConnectionState.connected),
+        final forwarded = observer.changes.firstWhere(
+          (_) => observer.proxyConfig == config,
         );
-        channel.sink.add(
-          codec.toBinary(
-            PeeringReplicationMessage(remote.getReplicationData()),
-          ),
+        final connectivity = bootstrap.connectivity!;
+        final applied = connectivity.changes.firstWhere(
+          (sync) => config == null
+              ? sync.connection == ConnectionState.idle
+              : transports.length == 2 &&
+                    sync.connection == ConnectionState.connected,
         );
-        await applied;
-        expect(bootstrap.syncCoordinator, same(coordinator));
-        expect(await forwarded, isTrue);
-        final update = codec.fromBinary(observerMessages.current);
-        await observer.mergeReplicationData(update.state);
+        _connectPeer(transports.first, remote);
+        await applied.timeout(const Duration(seconds: 5));
+        expect(bootstrap.connectivity, same(connectivity));
+        expect(
+          await forwarded.timeout(const Duration(seconds: 5)),
+          system.identity.publicKey,
+        );
         expect(observer.proxyConfig?.group, config?.group);
         expect(transports.first.closed, isTrue);
         if (config == null) {
@@ -295,13 +267,13 @@ void main() {
     final bootstrap = _bootstrap(transport);
     final system = await _system(bootstrap);
     await bootstrap.initialize(system: system);
-    final coordinator = bootstrap.syncCoordinator!;
-    final stopped = coordinator.changes.firstWhere(
+    final connectivity = bootstrap.connectivity!;
+    final stopped = connectivity.changes.firstWhere(
       (sync) => sync.connection == ConnectionState.idle,
     );
     await system.peering.updateProxyConfig(null);
     await stopped;
-    expect(bootstrap.syncCoordinator, same(coordinator));
+    expect(bootstrap.connectivity, same(connectivity));
     expect(transport.closed, isTrue);
     expect(transport.starts, 1);
   });
@@ -316,10 +288,7 @@ void main() {
     await bootstrap.close();
     await bootstrap.close();
     expect(order, ['transport', 'database']);
-    expect(
-      bootstrap.syncCoordinator!.snapshot.connection,
-      ConnectionState.closed,
-    );
+    expect(bootstrap.connectivity!.snapshot.connection, ConnectionState.closed);
   });
 
   test(
@@ -336,12 +305,7 @@ void main() {
       final secondApp = await second.initialize(system: secondSystem);
       await firstApp.command.createNote('shared-note');
       final catchup = secondSystem.eventStore.commandChanges.first;
-      final pair = createMemoryPeerPair(
-        firstActor: firstSystem.identity.publicKey.toString(),
-        secondActor: secondSystem.identity.publicKey.toString(),
-      );
-      firstTransport.discovery.add(pair.first);
-      secondTransport.discovery.add(pair.second);
+      firstTransport.connect(secondTransport);
       await catchup.timeout(const Duration(seconds: 5));
       expect(await readNoteList(secondApp), hasLength(1));
 
@@ -357,76 +321,72 @@ void main() {
         (await readNote(firstApp, 'shared-note')).title,
         'From the other device',
       );
-      expect(first.syncCoordinator!.snapshot.activePeers, [
-        secondSystem.identity.publicKey.toString(),
+      expect(first.connectivity!.snapshot.activePeers, [
+        secondSystem.identity.publicKey,
       ]);
-      expect(second.syncCoordinator!.snapshot.activePeers, [
-        firstSystem.identity.publicKey.toString(),
+      expect(second.connectivity!.snapshot.activePeers, [
+        firstSystem.identity.publicKey,
       ]);
     },
   );
 
-  test('reset stops replication with a SQLite write response still pending', () async {
-    final support = TempSupportDirectory();
-    addTearDown(support.delete);
-    final filepath = await support.getFilePath('main.sqlite');
-    final transport = TestTransport();
-    final sqlite = _ObservedSqlite();
-    final bootstrap = _bootstrap(transport, sqlite: sqlite);
-    final system = await _system(bootstrap, filepath: filepath);
-    await system.peering.mergeReplicationData(
-      (await Peering.create(
-        MemoryPeeringStore(),
-        PublicKey.staticValue(2),
-      )).getReplicationData(),
-    );
-    await bootstrap.initialize(system: system);
-    final pair = createMemoryPeerPair(
-      firstActor: _actor(1),
-      secondActor: _actor(2),
-    );
-    final codec = CommandReplicationMessageCodec();
-    final commands = ProtocolMultiplexer(pair.second.channel)
-        .channel('commands');
-    final subscribed = Completer<void>();
-    final messages = <CommandReplicationMessage>[];
-    final subscription = commands.stream.listen((message) {
-      final decoded = codec.fromBinary(message);
-      messages.add(decoded);
-      if (decoded is CommandReplicationMessageDependency) subscribed.complete();
-    });
-    addTearDown(subscription.cancel);
-    transport.discovery.add(pair.first);
-    await subscribed.future.timeout(const Duration(seconds: 5));
-    // Use a real Notes command so the received write follows the normal codec.
-    final sourceBootstrap = _bootstrap(TestTransport());
-    final sourceSystem = await _system(sourceBootstrap, enabled: false);
-    final sourceApp = await sourceBootstrap.initialize(system: sourceSystem);
-    await sourceApp.command.createNote('incoming-note');
-    final command = await sourceSystem.eventStore.getStoredCommand(
-      CommandId(sourceSystem.identity.publicKey.toString(), 1),
-    );
-    sqlite.holdNextTransaction = true;
-    commands.sink.add(
-      codec.toBinary(CommandReplicationMessageCommand(command!)),
-    );
-    await sqlite.transactionHeld.future.timeout(const Duration(seconds: 5));
-    await bootstrap.close();
-    await support.delete();
-    expect(transport.closed, isTrue);
-    expect(File(filepath).existsSync(), isFalse);
-    final published = system.eventStore.commandChanges.first;
-    sqlite.releaseTransaction.complete();
-    await published.timeout(const Duration(seconds: 5));
-    expect(
-      messages.whereType<CommandReplicationMessageCommandAdvanced>(),
-      isEmpty,
-    );
-    expect(bootstrap.syncCoordinator!.snapshot.activePeers, isEmpty);
-  });
+  test(
+    'reset stops replication with a SQLite write response still pending',
+    () async {
+      final support = TempSupportDirectory();
+      addTearDown(support.delete);
+      final filepath = await support.getFilePath('main.sqlite');
+      final transport = TestTransport();
+      final sqlite = _ObservedSqlite();
+      final bootstrap = _bootstrap(transport, sqlite: sqlite);
+      final system = await _system(bootstrap, filepath: filepath);
+      final sourceTransport = TestTransport();
+      final sourceBootstrap = _bootstrap(sourceTransport);
+      final sourceSystem = await _system(sourceBootstrap);
+      await _pairIdentities(system, sourceSystem);
+      await bootstrap.initialize(system: system);
+      final sourceApp = await sourceBootstrap.initialize(system: sourceSystem);
+      await sourceApp.command.createNote('incoming-note');
+      sqlite.holdCommandWrite = true;
+      transport.connect(sourceTransport);
+      await sqlite.transactionHeld.future.timeout(const Duration(seconds: 5));
+      final disconnected = sourceBootstrap.connectivity!.changes.firstWhere(
+        (snapshot) => snapshot.activePeers.isEmpty,
+      );
+      await bootstrap.close();
+      await disconnected.timeout(const Duration(seconds: 5));
+      await support.delete();
+      expect(transport.closed, isTrue);
+      expect(File(filepath).existsSync(), isFalse);
+      final published = system.eventStore.commandChanges.first;
+      sqlite.releaseTransaction.complete();
+      final change = await published.timeout(const Duration(seconds: 5));
+      expect(change.origin, ChangeOrigin.remote);
+      expect(bootstrap.connectivity!.snapshot.activePeers, isEmpty);
+    },
+  );
 }
 
-String _actor(int value) => PublicKey.staticValue(value).toString();
+void _connectPeer(TestTransport local, Peering peering) {
+  const logger = NoopLogger();
+  final transport = TestTransport();
+  final connectivity = Connectivity(
+    peering: peering,
+    createTransport: () => transport,
+    timeProvider: FakeTimeProviderStatic.zero(),
+    logger: logger,
+  );
+  final coordinator = SyncCoordinator(
+    connectivity: connectivity,
+    eventStore: MemoryEventStore(),
+    logger: logger,
+  );
+  addTearDown(connectivity.close);
+  addTearDown(coordinator.close);
+  coordinator.start();
+  connectivity.start();
+  local.connect(transport);
+}
 
 NoteBootstrap _bootstrap(
   TestTransport transport, {
@@ -437,9 +397,7 @@ NoteBootstrap _bootstrap(
     logger: const NoopLogger(),
     timeProvider: FakeTimeProviderStatic.zero(),
     sqlite: sqlite,
-    createTransport:
-        createTransport ??
-        ({required url, required actor, required group}) => transport,
+    createTransport: createTransport ?? (_) => transport,
   );
   addTearDown(bootstrap.close);
   return bootstrap;
@@ -478,17 +436,16 @@ class _ObservedSqlite extends IsolateSqlite {
 
   _SqliteObservation get _observation => _observations[this]!;
   set onClose(void Function() callback) => _observation.onClose = callback;
-  set holdNextTransaction(bool value) =>
-      _observation.holdNextTransaction = value;
+  set holdCommandWrite(bool value) => _observation.holdCommandWrite = value;
   Completer<void> get transactionHeld => _observation.transactionHeld;
   Completer<void> get releaseTransaction => _observation.releaseTransaction;
 
   @override
   Future<T> transaction<T>(T Function(SyncContext) action) async {
-    final hold = _observation.holdNextTransaction;
-    holdNextTransaction = false;
     final result = await super.transaction(action);
-    if (hold) {
+    // The remote command insert returns true after committing a new command.
+    if (_observation.holdCommandWrite && result == true) {
+      holdCommandWrite = false;
       transactionHeld.complete();
       await releaseTransaction.future;
     }
@@ -504,7 +461,7 @@ class _ObservedSqlite extends IsolateSqlite {
 
 class _SqliteObservation {
   void Function()? onClose;
-  bool holdNextTransaction = false;
+  bool holdCommandWrite = false;
   final transactionHeld = Completer<void>();
   final releaseTransaction = Completer<void>();
 }

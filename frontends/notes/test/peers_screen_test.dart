@@ -1,8 +1,7 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:claudare_crypto/crypto.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_zxing/scanner.dart';
@@ -13,6 +12,7 @@ import 'package:sync/sync.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
 import 'setup/setup_test_helpers.dart';
+import 'support/fake_connectivity.dart';
 
 void main() {
   testWidgets('scanning an enrollment code joins the peer and proxy', (
@@ -211,17 +211,17 @@ void main() {
     expect(tester.getSize(qr), const Size.square(360));
   });
 
-  testWidgets('updates peer status as sessions change', (tester) async {
+  testWidgets('updates peer status as connections change', (tester) async {
     final peering = await TestPeering().ready();
     final peer = PublicKey.staticValue(42);
     await peering.mergeReplicationData(
       (await Peering.create(MemoryPeeringStore(), peer)).getReplicationData(),
     );
-    final coordinator = _FakeCoordinator();
-    addTearDown(coordinator.updates.close);
+    final connectivity = FakeConnectivity();
+    addTearDown(connectivity.close);
     await tester.pumpWidget(
       NoteSyncProvider(
-        coordinator: coordinator,
+        connectivity: connectivity,
         child: MaterialApp(home: DevicesScreen(peering: peering)),
       ),
     );
@@ -235,36 +235,36 @@ void main() {
       tester.getTopLeft(find.text('Connection')).dy,
       lessThan(tester.getTopLeft(find.text('Actor ID')).dy),
     );
-    coordinator.updates.add(
-      PeerConnectionsSnapshot(
+    connectivity.publish(
+      ConnectivitySnapshot(
         connection: ConnectionState.connected,
-        activePeers: [peer.toString()],
+        activePeers: [peer],
         lastFailure: 'Other peer failed',
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Connected'), findsOneWidget);
     expect(find.text('Other peer failed'), findsNothing);
-    final replacement = _FakeCoordinator();
-    addTearDown(replacement.updates.close);
+    final replacement = FakeConnectivity();
+    addTearDown(replacement.close);
     await tester.pumpWidget(
       NoteSyncProvider(
-        coordinator: replacement,
+        connectivity: replacement,
         child: MaterialApp(home: DevicesScreen(peering: peering)),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
-    replacement.updates.add(
-      PeerConnectionsSnapshot(
+    replacement.publish(
+      ConnectivitySnapshot(
         connection: ConnectionState.connected,
-        activePeers: [peer.toString()],
+        activePeers: [peer],
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Connected'), findsOneWidget);
-    replacement.updates.add(
-      PeerConnectionsSnapshot(connection: ConnectionState.connected),
+    replacement.publish(
+      ConnectivitySnapshot(connection: ConnectionState.connected),
     );
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
@@ -383,15 +383,4 @@ class _ControlledPeering extends TestPeering {
     if (failWrite) throw Exception('private data');
     await super.removePeer(actor);
   }
-}
-
-class _FakeCoordinator extends Fake implements SyncCoordinator {
-  final updates = StreamController<PeerConnectionsSnapshot>.broadcast();
-
-  @override
-  PeerConnectionsSnapshot get snapshot =>
-      PeerConnectionsSnapshot(connection: ConnectionState.idle);
-
-  @override
-  Stream<PeerConnectionsSnapshot> get changes => updates.stream;
 }
