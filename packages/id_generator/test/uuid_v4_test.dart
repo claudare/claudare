@@ -1,11 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:id_generator/src/uuid_v4.dart';
+import 'package:id_generator/src/uuid4.dart';
 import 'package:test/test.dart';
 
 void main() {
   test('round trips UUID bytes through lowercase hyphenated hex', () {
-    final uuid = UuidV4(
+    final uuid = Uuid4(
       Uint8List.fromList([
         0x00,
         0x12,
@@ -29,11 +29,11 @@ void main() {
     final encoded = uuid.toString();
 
     expect(encoded, '00123456-789a-4cde-8f01-23456789abcd');
-    expect(UuidV4.fromString(encoded), uuid);
+    expect(Uuid4.fromString(encoded), uuid);
   });
 
   test('accepts uppercase hex digits', () {
-    final uuid = UuidV4.fromString('00123456-789A-4CDE-8F01-23456789ABCD');
+    final uuid = Uuid4.fromString('00123456-789A-4CDE-8F01-23456789ABCD');
 
     expect(uuid.toString(), '00123456-789a-4cde-8f01-23456789abcd');
   });
@@ -44,7 +44,7 @@ void main() {
     '00123456-789a-4cde-8f01-23456789abcg',
   ]) {
     test('rejects malformed UUID string "$value"', () {
-      expect(() => UuidV4.fromString(value), throwsFormatException);
+      expect(() => Uuid4.fromString(value), throwsFormatException);
     });
   }
 }
