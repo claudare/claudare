@@ -1,25 +1,29 @@
 import 'dart:typed_data';
 
+import 'package:id_generator/uuid.dart';
 import 'package:stream_channel/stream_channel.dart';
 
 /// Returns null while no transport is configured.
 typedef TransportFactory = Transport? Function();
 
-/// A provisional channel to a peer whose identity is still unknown.
+/// A provisional channel identified by the remote peer's discovery ID.
 ///
 /// Each channel event carries one whole protocol record in order.
 /// Close the sink to retire the connection.
 class CandidateConnection {
+  final Uuid4 discoveryId;
   final StreamChannel<Uint8List> channel;
 
-  new(this.channel);
+  new(this.discoveryId, this.channel);
 
   @override
   bool operator ==(Object other) =>
-      other is CandidateConnection && identical(channel, other.channel);
+      other is CandidateConnection &&
+      identical(channel, other.channel) &&
+      discoveryId == other.discoveryId;
 
   @override
-  int get hashCode => channel.hashCode;
+  int get hashCode => Object.hashAll([discoveryId.hashCode, channel.hashCode]);
 }
 
 /// A BLE, LAN, or proxy transport configured for a single application.
@@ -36,8 +40,13 @@ abstract interface class Transport {
   Stream<CandidateConnection> get candidateConnections;
 
   /// Enables advertising, search, and automatic dialing.
-  /// Repeated calls are safe.
-  Future<void> enableDiscovery();
+  /// Advertises [ownDiscoveryId] and dials peers in [peerDiscoveryIds].
+  /// Repeated calls replace the peer filter. The local ID stays fixed for
+  /// the lifetime of this transport.
+  Future<void> enableDiscovery(
+    Uuid4 ownDiscoveryId,
+    List<Uuid4> peerDiscoveryIds,
+  );
 
   /// Stops discovery and leaves existing channels open.
   /// Repeated calls are safe.
@@ -51,5 +60,6 @@ abstract interface class Transport {
   Future<void> start();
 
   /// Stops discovery and closes all channels. Repeated calls are safe.
+  /// Restart requires a new transport.
   Future<void> close();
 }

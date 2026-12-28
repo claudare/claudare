@@ -5,7 +5,6 @@ import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:transport/transport.dart';
-import 'package:transport_proxy/transport_proxy.dart';
 
 import 'connectivity.dart';
 import 'peer_connection.dart';

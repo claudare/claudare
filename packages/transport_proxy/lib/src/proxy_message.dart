@@ -1,13 +1,18 @@
+import 'package:id_generator/uuid.dart';
+
 /// Discovery is broadcast. All other messages address a single transport.
 sealed class ProxyMessage {
-  /// Destination on send, socket's sender ID on receipt.
-  final String transportId;
+  /// Destination socket on send, sender socket on receipt.
+  /// Only outgoing discovery announcements omit this value.
+  int? get socketId;
 
-  const ProxyMessage({required this.transportId});
+  const ProxyMessage();
 
-  /// The relay supplies [sender] from the socket's initialization headers.
-  Map<String, dynamic> toJson({String? sender}) => {
-    'transportId': sender ?? transportId,
+  /// The relay supplies [senderSocket] from the registered socket.
+  Map<String, dynamic> toJson({int? senderSocket}) => {
+    if (this case ProxyMessageDiscovery(:final discoveryId))
+      'discoveryId': discoveryId,
+    'socketId': ?(senderSocket ?? socketId),
     'type': switch (this) {
       ProxyMessageDiscovery() => 'discovery',
       ProxyMessageConnectRequest() => 'connectRequest',
@@ -37,29 +42,31 @@ sealed class ProxyMessage {
       throw FormatException('Invalid $name');
     }
 
-    int connectionId() {
-      final value = json['connectionId'];
+    int number(String name) {
+      final value = json[name];
       if (value is int && value > 0) return value;
-      throw const FormatException('Invalid connection ID');
+      throw FormatException('Invalid $name');
     }
 
-    final id = field('transportId');
-    if (id.contains('/')) throw const FormatException('Invalid transport ID');
+    int socket() => number('socketId');
     return switch (json['type']) {
-      'discovery' => ProxyMessageDiscovery(transportId: id),
-      'connectRequest' => ProxyMessageConnectRequest(transportId: id),
+      'discovery' => ProxyMessageDiscovery(
+        discoveryId: Uuid4.fromString(field('discoveryId')).toString(),
+        socketId: json.containsKey('socketId') ? socket() : null,
+      ),
+      'connectRequest' => ProxyMessageConnectRequest(socketId: socket()),
       'connect' => ProxyMessageConnect(
-        transportId: id,
-        connectionId: connectionId(),
+        socketId: socket(),
+        connectionId: number('connectionId'),
       ),
       'data' => ProxyMessageData(
-        transportId: id,
-        connectionId: connectionId(),
+        socketId: socket(),
+        connectionId: number('connectionId'),
         data: field('data'),
       ),
       'disconnect' => ProxyMessageDisconnect(
-        transportId: id,
-        connectionId: connectionId(),
+        socketId: socket(),
+        connectionId: number('connectionId'),
       ),
       _ => throw const FormatException('Unknown proxy message type'),
     };
@@ -67,41 +74,52 @@ sealed class ProxyMessage {
 }
 
 class ProxyMessageDiscovery extends ProxyMessage {
-  const ProxyMessageDiscovery({required super.transportId});
+  final String discoveryId;
+  @override
+  final int? socketId;
+
+  const ProxyMessageDiscovery({required this.discoveryId, this.socketId});
 }
 
-/// Asks the peer with the smaller transport ID to initiate a connection.
-class ProxyMessageConnectRequest extends ProxyMessage {
-  const ProxyMessageConnectRequest({required super.transportId});
+/// A frame addressed to one socket within the sender's group.
+sealed class ProxyDirectMessage extends ProxyMessage {
+  @override
+  final int socketId;
+
+  const ProxyDirectMessage({required this.socketId});
 }
 
-/// Opens a virtual channel. Each initiating transport numbers its connections
-/// consecutively from one, sharing the counter across all peers.
-class ProxyMessageConnect extends ProxyMessage {
+/// Asks the peer with the smaller discovery ID to initiate a connection.
+class ProxyMessageConnectRequest extends ProxyDirectMessage {
+  const ProxyMessageConnectRequest({required super.socketId});
+}
+
+/// Opens a virtual channel numbered consecutively per remote socket.
+class ProxyMessageConnect extends ProxyDirectMessage {
   final int connectionId;
 
   const ProxyMessageConnect({
-    required super.transportId,
+    required super.socketId,
     required this.connectionId,
   });
 }
 
-class ProxyMessageData extends ProxyMessage {
+class ProxyMessageData extends ProxyDirectMessage {
   final int connectionId;
   final String data;
 
   const ProxyMessageData({
-    required super.transportId,
+    required super.socketId,
     required this.connectionId,
     required this.data,
   });
 }
 
-class ProxyMessageDisconnect extends ProxyMessage {
+class ProxyMessageDisconnect extends ProxyDirectMessage {
   final int connectionId;
 
   const ProxyMessageDisconnect({
-    required super.transportId,
+    required super.socketId,
     required this.connectionId,
   });
 }

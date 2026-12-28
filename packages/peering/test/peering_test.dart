@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
+import 'package:id_generator/uuid.dart';
 import 'package:isolate_sqlite/isolate_sqlite.dart';
 import 'package:peering/peering.dart';
 import 'package:test/test.dart';
@@ -45,6 +46,14 @@ void main() {
         expect(reopened.proxyConfig?.url, first.url);
       });
 
+      test('reopening preserves the discovery ID after a rename', () async {
+        final device = await Peering.create(store, a);
+        final id = device.ownData.discoveryId;
+        await device.changeName('Phone');
+        final reopened = await Peering.create(store, a, Uuid4.staticValue(3));
+        expect(reopened.ownData.discoveryId, id);
+      });
+
       test('a removed local identity stays removed on reopen', () async {
         final device = await Peering.create(store, a);
         final other = await _device(b);
@@ -63,6 +72,33 @@ void main() {
       });
     });
   }
+
+  test('only enrolled remote discovery IDs resolve after pairing', () async {
+    final device = await _device(a);
+    final peer = await _device(b);
+    final id = peer.ownData.discoveryId;
+    expect(device.getPublicKeyFromDiscoveryId(id), isNull);
+    await device.mergeReplicationData(
+      PeeringState.fromBase64(peer.getReplicationData().toBase64()),
+    );
+    expect(device.getPublicKeyFromDiscoveryId(id), b);
+    expect(
+      device.getPublicKeyFromDiscoveryId(device.ownData.discoveryId),
+      isNull,
+    );
+    await device.removePeer(b);
+    expect(device.getPublicKeyFromDiscoveryId(id), isNull);
+  });
+
+  test('a discovery ID shared by two peers cannot identify either', () async {
+    final device = await _device(a);
+    final id = Uuid4.staticValue(10);
+    for (final key in [b, PublicKey.staticValue(3)]) {
+      final peer = await Peering.create(MemoryPeeringStore(), key, id);
+      await device.mergeReplicationData(peer.getReplicationData());
+    }
+    expect(device.getPublicKeyFromDiscoveryId(id), isNull);
+  });
 
   test('an older name cannot replace a newer name', () async {
     final device = await _device(a);

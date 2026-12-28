@@ -33,10 +33,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Widget _buildDevices(BuildContext context) {
     final connectivity = NoteSyncProvider.maybeOf(context)?.connectivity;
     final membership = widget.peering;
-    final own = PeerData(
-      publicKey: membership.ownPublicKey,
-      name: membership.name,
-    );
+    late final own = membership.ownData;
     return Scaffold(
       appBar: AppBar(title: const Text('Devices')),
       body: membership.isRemoved

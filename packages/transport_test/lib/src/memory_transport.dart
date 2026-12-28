@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:id_generator/uuid.dart';
 import 'package:transport/transport.dart';
 
 import 'memory_peer_pair.dart';
@@ -27,6 +28,8 @@ class MemoryTransportNetwork {
     for (final peer in _active.values) {
       if (identical(peer, transport) ||
           !peer._discovering ||
+          !peer._allowed.contains(transport._own) ||
+          !transport._allowed.contains(peer._own) ||
           transport._connections.containsKey(peer.actor)) {
         continue;
       }
@@ -51,6 +54,8 @@ class MemoryTransport implements Transport {
   final _peers = StreamController<CandidateConnection>();
   final _done = Completer<void>();
   bool _discovering = false;
+  Uuid4? _own;
+  Set<Uuid4> _allowed = {};
   final _connections = <String, _MemoryConnection>{};
   bool _started = false;
   bool _closed = false;
@@ -65,9 +70,16 @@ class MemoryTransport implements Transport {
   Future<void> get done => _done.future;
 
   @override
-  Future<void> enableDiscovery() async {
+  Future<void> enableDiscovery(
+    Uuid4 ownDiscoveryId,
+    List<Uuid4> peerDiscoveryIds,
+  ) async {
     if (!_started || _closed) throw StateError('Transport is not ready');
-    if (_discovering) return;
+    if (_own != null && _own != ownDiscoveryId) {
+      throw StateError('Discovery ID changed');
+    }
+    _own = ownDiscoveryId;
+    _allowed = peerDiscoveryIds.toSet();
     _discovering = true;
     _network._discover(this);
   }
@@ -119,7 +131,7 @@ class _MemoryConnection {
   Future<void>? _closing;
 
   _MemoryConnection(this.first, this.second) {
-    final pair = createMemoryPeerPair();
+    final pair = createMemoryPeerPair(first._own!, second._own!);
     _firstPeer = pair.first;
     _secondPeer = pair.second;
     first._attach(second, this);

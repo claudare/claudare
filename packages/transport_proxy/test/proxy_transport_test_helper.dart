@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:claudare_logging/claudare_logging.dart';
-import 'package:id_generator/id_generator.dart';
+import 'package:id_generator/uuid.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';
@@ -64,7 +64,12 @@ class TestTimer implements Timer {
   }
 }
 
+Uuid4 device(String actor) => Uuid4.staticValue(actor.codeUnitAt(0));
+
 class TestProxy {
+  int _next = 0;
+  final _routes = <(String, int), StreamChannel<Object?>>{};
+  final sockets = <String, int>{};
   final connections = <String, StreamChannel<Object?>>{};
   final groups = <String, String>{};
   final sent = <ProxyMessage>[];
@@ -76,31 +81,47 @@ class TestProxy {
     final init = ProxyInit.fromHeaders(headers);
     final controller = StreamChannelController<Object?>();
     final server = controller.foreign;
-    connections[init.transportId] = server;
-    groups[init.transportId] = init.group;
+    final socket = ++_next;
+    String? actor;
     server.stream.listen(
       (frame) {
         final envelope = ProxyMessage.fromJson(
           jsonDecode(frame as String) as Map<String, dynamic>,
         );
         sent.add(envelope);
-        final rewritten = jsonEncode(envelope.toJson(sender: init.transportId));
-        if (envelope is! ProxyMessageDiscovery) {
-          if (groups[envelope.transportId] == init.group) {
-            connections[envelope.transportId]?.sink.add(rewritten);
+        final rewritten = jsonEncode(envelope.toJson(senderSocket: socket));
+        if (envelope is ProxyMessageDiscovery) {
+          if (actor == null) {
+            actor = String.fromCharCode(
+              Uuid4.fromString(envelope.discoveryId).bytes.last,
+            );
+            for (final entry in connections.entries) {
+              if (groups[entry.key] != init.group) continue;
+              final announcement = ProxyMessageDiscovery(
+                discoveryId: device(entry.key).toString(),
+                socketId: sockets[entry.key],
+              );
+              server.sink.add(jsonEncode(announcement.toJson()));
+            }
+            connections[actor!] = server;
+            sockets[actor!] = socket;
+            groups[actor!] = init.group;
+            _routes[(init.group, socket)] = server;
           }
-        } else {
           for (final entry in connections.entries) {
             if (groups[entry.key] == init.group) {
               entry.value.sink.add(rewritten);
             }
           }
+        } else if (envelope is ProxyDirectMessage) {
+          _routes[(init.group, envelope.socketId)]?.sink.add(rewritten);
         }
       },
       onDone: () {
-        if (identical(connections[init.transportId], server)) {
-          connections.remove(init.transportId);
-          groups.remove(init.transportId);
+        _routes.remove((init.group, socket));
+        if (identical(connections[actor], server)) {
+          connections.remove(actor);
+          groups.remove(actor);
         }
       },
     );
@@ -118,10 +139,11 @@ class TestTransport {
   late final ProxyTransport transport;
   void Function(CandidateConnection)? onPeer;
 
+  final String actor;
   TestTransport(
     TestProxy proxy,
     TestClock clock,
-    String actor, {
+    this.actor, {
     String group = 'test',
     ProxyConnectionOpener? open,
     Logger logger = const NoopLogger(),
@@ -129,7 +151,6 @@ class TestTransport {
     transport = ProxyTransport(
       config: ProxyTransportConfig(url: 'ws://unused', group: group),
       logger: logger,
-      idGenerator: TestIds(actor),
       openConnection: open ?? proxy.open,
       timerFactory: clock.schedule,
     );
@@ -146,18 +167,14 @@ class TestTransport {
 
   Future<void> start() async {
     await transport.start();
-    await transport.enableDiscovery();
+    await enable();
   }
 
+  Future<void> enable() => transport.enableDiscovery(
+    device(actor),
+    ['a', 'b', 'c'].map(device).toList(),
+  );
   Future<void> close() => transport.close();
-}
-
-class TestIds implements IdGenerator {
-  final String actor;
-  TestIds(this.actor);
-
-  @override
-  String generateId() => actor;
 }
 
 Future<void> flushMessages() => Future<void>.delayed(Duration.zero);

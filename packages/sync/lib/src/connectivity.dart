@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
+import 'package:id_generator/uuid.dart';
 import 'package:peering/peering.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:time_provider/time_provider.dart';
@@ -16,7 +17,7 @@ import 'connectivity_snapshot.dart';
 
 /// Owns discovery, membership checks, peer liveness and transport recovery.
 ///
-/// The prototype trusts claimed public keys without proof of possession.
+/// Discovery IDs identify enrolled peers without authenticating them.
 class Connectivity {
   /// Time between peer keepalive messages.
   static const keepaliveInterval = Duration(seconds: 30);
@@ -30,7 +31,13 @@ class Connectivity {
   final Timer Function(Duration delay, void Function() callback) timerFactory;
 
   final _active = <PublicKey, _Link>{};
-  final _pending = <_Link>{};
+
+  // can this be non-nullable?
+  Uuid4? get _ownDiscoveryId =>
+      peering.isRemoved ? null : peering.ownData.discoveryId;
+  // can this be just a getter also?
+  Set<Uuid4> _known = {};
+
   late final _peers = StreamController<PeerConnection>(
     onCancel: () => _peerStreamCancelled = true,
   );
@@ -170,7 +177,12 @@ class Connectivity {
         onDone: () => _recover(generation),
       );
       await transport.start();
-      if (_current(generation)) await transport.enableDiscovery();
+      if (_current(generation)) {
+        do {
+          _known = _peerIds();
+          await transport.enableDiscovery(_ownDiscoveryId!, _known.toList());
+        } while (_current(generation) && _idsChanged());
+      }
       // Startup may complete after recovery or shutdown already closed it.
       if (!_current(generation)) {
         _cleanup(transport.close);
@@ -229,23 +241,30 @@ class Connectivity {
     final transport = _transport;
     _candidateConnectionStream = null;
     _transport = null;
-    for (final link in [..._active.values, ..._pending]) {
+    for (final link in _active.values.toList()) {
       _retire(link);
     }
     if (candidateConnections != null) _cleanup(candidateConnections.cancel);
     if (transport != null) _cleanup(transport.close);
   }
 
-  void _discover(int generation, CandidateConnection peer) {
+  void _discover(int generation, CandidateConnection candidate) {
     if (!_current(generation)) {
-      _cleanup(peer.channel.sink.close);
+      _cleanup(candidate.channel.sink.close);
       return;
     }
-    final link = _Link(peer.channel);
-    _pending.add(link);
-    link.expiry = timerFactory(reconnectInterval, () {
-      if (_pending.contains(link)) _retire(link);
-    });
+
+    final peerPublicKey = peering.getPublicKeyFromDiscoveryId(
+      candidate.discoveryId,
+    );
+    if (peerPublicKey == null || peering.isRemoved) {
+      _cleanup(candidate.channel.sink.close);
+      return;
+    }
+    final previous = _active[peerPublicKey];
+    if (previous != null) _retire(previous);
+    final link = _Link(peerPublicKey, candidate.discoveryId, candidate.channel);
+    _active[peerPublicKey] = link;
     void failed(Object error, StackTrace stack) {
       if (link.closed) return;
       logger.warning('Peer channel failed (${error.runtimeType})', null, stack);
@@ -271,45 +290,33 @@ class Connectivity {
     unawaited(
       link.wire.sink.done.then<void>((_) => _retire(link), onError: failed),
     );
-    _send(link, ConnectivityMessageHandshake(key: peering.ownPublicKey));
+
+    _refreshExpiry(link);
+    _keepalive(link);
+    // A single-subscription stream cannot acquire another consumer.
+    // Keep tracking liveness without buffering data for abandoned channels.
+    if (!_peerStreamCancelled) {
+      final payload = link.payload = VirtualChannelController(
+        (data) => _send(link, ConnectivityMessageData(data: data)),
+        () => _retire(link),
+      );
+      _peers.add(PeerConnection(peerPublicKey, payload.channel));
+    }
+    _publish();
   }
 
   void _receive(_Link link, ConnectivityMessage message) {
-    if (link.key == null) {
-      if (message is! ConnectivityMessageHandshake) return _retire(link);
-      final key = message.key;
-      final reason = _rejection(key);
-      if (reason != null) {
-        logger.debug('Candidate rejected: $reason');
-        return _retire(link);
-      }
-      _pending.remove(link);
-      final previous = _active[key];
-      if (previous != null) _retire(previous);
-      link.key = key;
-      _active[key] = link;
-      _keepalive(link);
-      // A single-subscription stream cannot acquire another consumer.
-      // Keep tracking liveness without buffering data for abandoned channels.
-      if (!_peerStreamCancelled) {
-        final payload = link.payload = VirtualChannelController(
-          (data) => _send(link, ConnectivityMessageData(data: data)),
-          () => _retire(link),
-        );
-        _peers.add(PeerConnection(key, payload.channel));
-      }
-      _publish();
-    } else {
-      switch (message) {
-        case ConnectivityMessageHandshake():
-          return _retire(link);
-        case ConnectivityMessageData(:final data):
-          link.payload?.receive(data);
-          if (link.closed) return;
-        case ConnectivityMessageKeepalive():
-          break;
-      }
+    switch (message) {
+      case ConnectivityMessageData(:final data):
+        link.payload?.receive(data);
+        if (link.closed) return;
+      case ConnectivityMessageKeepalive():
+        break;
     }
+    _refreshExpiry(link);
+  }
+
+  void _refreshExpiry(_Link link) {
     link.expiry?.cancel();
     link.expiry = timerFactory(inactivityTimeout, () => _retire(link));
   }
@@ -331,23 +338,40 @@ class Connectivity {
     });
   }
 
-  String? _rejection(PublicKey peer) => peering.isRemoved
-      ? 'local device removed'
-      : peer == peering.ownPublicKey
-      ? 'local device'
-      : switch (peering.getPeerStatus(peer)) {
-          PeerStatus.unknown => 'unknown device',
-          PeerStatus.removed => 'removed device',
-          PeerStatus.active => null,
-        };
+  Set<Uuid4> _peerIds() =>
+      peering.activePeers.map((peer) => peer.discoveryId).toSet();
+
+  bool _idsChanged() {
+    final ids = _peerIds();
+    return ids.length != _known.length || !_known.containsAll(ids);
+  }
+
+  Future<void> _updateDiscovery(Transport transport, int generation) async {
+    _known = _peerIds();
+    try {
+      await transport.enableDiscovery(_ownDiscoveryId!, _known.toList());
+    } on Exception {
+      _recover(generation);
+    }
+  }
 
   void _peeringChanged() {
     if (_closed) return;
     for (final entry in _active.entries.toList()) {
-      if (_rejection(entry.key) != null) _retire(entry.value);
+      if (peering.getPublicKeyFromDiscoveryId(entry.value.discoveryId) !=
+          entry.key) {
+        _retire(entry.value);
+      }
     }
     final removed = peering.isRemoved;
-    if (!removed && _transportConfig == peering.proxyConfig) return;
+    if (!removed &&
+        _transportConfig == peering.proxyConfig &&
+        _ownDiscoveryId == peering.ownData.discoveryId) {
+      if (_snapshot.connection == ConnectionState.connected && _idsChanged()) {
+        unawaited(_updateDiscovery(_transport!, _generation));
+      }
+      return;
+    }
 
     _generation++;
     _reconnect?.cancel();
@@ -365,7 +389,6 @@ class Connectivity {
     link.closed = true;
     link.expiry?.cancel();
     link.keepalive?.cancel();
-    _pending.remove(link);
     if (identical(_active[link.key], link)) {
       _active.remove(link.key);
       _publish();
@@ -387,15 +410,15 @@ class Connectivity {
   }
 }
 
-/// Retains the same wire subscription across admission.
 class _Link {
   final StreamChannel<Uint8List> wire;
   late final StreamSubscription<Uint8List> subscription;
-  PublicKey? key;
+  final PublicKey key;
+  final Uuid4 discoveryId;
   VirtualChannelController? payload;
   Timer? expiry;
   Timer? keepalive;
   bool closed = false;
 
-  _Link(this.wire);
+  _Link(this.key, this.discoveryId, this.wire);
 }

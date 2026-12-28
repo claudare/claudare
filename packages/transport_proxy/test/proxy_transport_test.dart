@@ -43,8 +43,8 @@ void main() {
       await clock.elapse(interval);
       expect(a.peers, isEmpty);
       expect(b.peers, isEmpty);
-      await a.transport.enableDiscovery();
-      await a.transport.enableDiscovery();
+      await a.enable();
+      await a.enable();
       await flushMessages();
       expect(a.peers, hasLength(1));
       expect(clock.activeTimers, 2);
@@ -71,6 +71,67 @@ void main() {
       expect(b.peers, hasLength(1));
     });
   }
+
+  for (final actor in ['a', 'b']) {
+    test('reconnecting $actor replaces only the old socket', () async {
+      await connect();
+      final previous = actor == 'a' ? a : b;
+      final survivor = actor == 'a' ? b : a;
+      final stale = proxy.sockets[actor]!;
+      final old = survivor.peers.single.channel;
+      await previous.close();
+      final replacement = TestTransport(proxy, clock, actor);
+      addTearDown(replacement.close);
+      await replacement.start();
+      await flushMessages();
+      expect(survivor.peers, hasLength(2));
+      await old.sink.done;
+      final channel = survivor.peers.last.channel;
+      expect(survivor.peers.last.discoveryId, device(actor));
+      final id = proxy.sent.whereType<ProxyMessageConnect>().last.connectionId;
+      for (final message in [
+        ProxyMessageData(
+          socketId: stale,
+          connectionId: id,
+          data: base64Encode([0]),
+        ),
+        ProxyMessageDisconnect(socketId: stale, connectionId: id),
+      ]) {
+        proxy.injectRaw(survivor.actor, jsonEncode(message.toJson()));
+      }
+      replacement.peers.single.channel.sink.add(Uint8List.fromList([1]));
+      expect(await channel.stream.first, [1]);
+    });
+  }
+
+  test(
+    'a connection from an undiscovered socket cannot replace a channel',
+    () async {
+      await connect();
+      proxy.injectRaw(
+        'b',
+        jsonEncode(
+          const ProxyMessageConnect(socketId: 999, connectionId: 2).toJson(),
+        ),
+      );
+      a.peers.single.channel.sink.add(Uint8List.fromList([7]));
+      expect(await b.peers.single.channel.stream.first, [7]);
+      expect(b.peers, hasLength(1));
+    },
+  );
+
+  test('adding a discovery ID enables dialing without restarting', () async {
+    await a.transport.start();
+    await a.transport.enableDiscovery(device('a'), []);
+    await b.start();
+    await clock.elapse(interval);
+    expect(a.peers, isEmpty);
+    expect(b.peers, isEmpty);
+    await a.enable();
+    await flushMessages();
+    expect(a.peers.single.discoveryId, device('b'));
+    expect(b.peers.single.discoveryId, device('a'));
+  });
 
   test('ignores its own discovery and isolates groups', () async {
     final other = TestTransport(proxy, clock, 'c', group: 'other');
@@ -155,8 +216,8 @@ void main() {
       await Future.wait([left.sink.done, right.sink.done]);
       expect(await right.stream.toList(), isEmpty);
       expect(
-        proxy.sent.whereType<ProxyMessageDisconnect>().single.transportId,
-        'b',
+        proxy.sent.whereType<ProxyMessageDisconnect>().single.socketId,
+        proxy.sockets['b'],
       );
       await clock.elapse(interval);
       expect(a.peers, hasLength(2));
@@ -164,7 +225,7 @@ void main() {
     });
   }
 
-  test('each initiator numbers connections across peers and retries', () async {
+  test('each initiator numbers retries independently per socket', () async {
     await connect();
     final c = TestTransport(proxy, clock, 'c');
     addTearDown(c.close);
@@ -176,11 +237,11 @@ void main() {
 
     final connects = proxy.sent.whereType<ProxyMessageConnect>();
     Iterable<int> idsTo(String remote) => connects
-        .where((message) => message.transportId == remote)
+        .where((message) => message.socketId == proxy.sockets[remote])
         .map((message) => message.connectionId);
     // a opens b, then c, then b again. b opens its first connection to c.
-    expect(idsTo('b'), [1, 3]);
-    expect(idsTo('c'), unorderedEquals([2, 1]));
+    expect(idsTo('b'), [1, 2]);
+    expect(idsTo('c'), [1, 1]);
   });
 
   test('late connection messages cannot affect a replacement', () async {
@@ -199,7 +260,10 @@ void main() {
         .toList();
     await clock.elapse(interval);
     for (final message in stale) {
-      proxy.injectRaw('b', jsonEncode(message.toJson(sender: 'a')));
+      proxy.injectRaw(
+        'b',
+        jsonEncode(message.toJson(senderSocket: proxy.sockets['a'])),
+      );
     }
     a.peers.last.channel.sink.add(utf8.encode('new'));
     expect(await b.peers.last.channel.stream.map(utf8.decode).first, 'new');
@@ -250,7 +314,7 @@ void main() {
     opening.complete(
       await proxy.open(
         'ws://unused',
-        const ProxyInit(transportId: 'a', group: 'test').toHeaders(),
+        const ProxyInit(group: 'test').toHeaders(),
       ),
     );
     await starting;
@@ -317,7 +381,6 @@ void main() {
     final transport = ProxyTransport(
       config: ProxyTransportConfig(url: 'ws://unused', group: 'test'),
       logger: const NoopLogger(),
-      idGenerator: TestIds('c'),
       openConnection: proxy.open,
       timerFactory: clock.schedule,
     );

@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:id_generator/uuid.dart';
 import 'package:test/test.dart';
 import 'package:transport/transport.dart';
 import 'package:transport_test/transport_test.dart';
 
 void main() {
+  final ids = [for (var i = 0; i < 3; i++) Uuid4.staticValue(i)];
   test('transports discover each other and exchange messages', () async {
     final network = MemoryTransportNetwork();
     final first = network.createTransport(actor: 'first');
@@ -17,7 +19,10 @@ void main() {
     second.candidateConnections.listen(secondPeers.add);
 
     await Future.wait([first.start(), second.start()]);
-    await Future.wait([first.enableDiscovery(), second.enableDiscovery()]);
+    await Future.wait([
+      first.enableDiscovery(ids[0], [ids[1]]),
+      second.enableDiscovery(ids[1], [ids[0]]),
+    ]);
     await _flush();
 
     final received = <Uint8List>[];
@@ -47,7 +52,7 @@ void main() {
     for (final transport in transports) {
       transport.candidateConnections.listen(discovered[transport.actor]!.add);
       await transport.start();
-      await transport.enableDiscovery();
+      await transport.enableDiscovery(ids[transports.indexOf(transport)], ids);
     }
     await _flush();
 
@@ -64,7 +69,10 @@ void main() {
     second.candidateConnections.listen(secondPeers.add);
 
     await Future.wait([first.start(), second.start()]);
-    await Future.wait([first.enableDiscovery(), second.enableDiscovery()]);
+    await Future.wait([
+      first.enableDiscovery(ids[0], [ids[1]]),
+      second.enableDiscovery(ids[1], [ids[0]]),
+    ]);
     await _flush();
 
     expect(firstPeers, isEmpty);
@@ -79,7 +87,10 @@ void main() {
     final firstPeer = first.candidateConnections.first;
     final secondPeer = second.candidateConnections.first;
     await Future.wait([first.start(), second.start()]);
-    await Future.wait([first.enableDiscovery(), second.enableDiscovery()]);
+    await Future.wait([
+      first.enableDiscovery(ids[0], [ids[1]]),
+      second.enableDiscovery(ids[1], [ids[0]]),
+    ]);
     final firstEndpoint = await firstPeer;
     final secondEndpoint = await secondPeer;
     final firstDone = firstEndpoint.channel.stream.drain<void>();

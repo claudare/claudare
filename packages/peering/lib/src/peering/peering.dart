@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:claudare_crypto/crypto.dart';
+import 'package:id_generator/uuid.dart';
 import 'package:mutex/mutex.dart';
 import 'package:pro_binary/pro_binary.dart';
 import 'package:pro_binary_ext/pro_binary_ext.dart';
@@ -14,9 +15,10 @@ part 'state.dart';
 /// Public metadata of an active device.
 class PeerData {
   final PublicKey publicKey;
+  final Uuid4 discoveryId;
   final String name;
 
-  new({required this.publicKey, required this.name});
+  new({required this.publicKey, required this.discoveryId, required this.name});
 }
 
 enum PeerStatus { active, removed, unknown }
@@ -34,12 +36,18 @@ class Peering {
   /// Opens one instance per store, preserving any removal of this device.
   static Future<Peering> create(
     PeeringStore store,
-    PublicKey ownPublicKey,
-  ) async {
+    PublicKey ownPublicKey, [
+    Uuid4? discoveryId,
+  ]) async {
     var state = await store.get() ?? PeeringState._({}, {}, null);
     if (!state._peers.containsKey(ownPublicKey) &&
         !state._removed.contains(ownPublicKey)) {
-      state = state._withPeer(ownPublicKey, '', 0);
+      state = state._withPeer(
+        ownPublicKey,
+        discoveryId ?? Uuid4.random(),
+        '',
+        0,
+      );
       await store.set(state);
     }
     return Peering._(store, ownPublicKey, state);
@@ -55,11 +63,39 @@ class Peering {
   bool get isRemoved => _state._removed.contains(ownPublicKey);
   ProxyTransportConfig? get proxyConfig => _state._proxy?.config;
 
+  /// Local metadata. Throws [StateError] after this device is removed.
+  PeerData get ownData {
+    final current = _state._peers[ownPublicKey];
+    if (current == null) {
+      throw StateError('Own state was not found');
+    }
+    return PeerData(
+      publicKey: ownPublicKey,
+      discoveryId: current.discoveryId,
+      name: current.name,
+    );
+  }
+
   List<PeerData> get activePeers => List.unmodifiable([
     for (final entry in _state._peers.entries)
       if (entry.key != ownPublicKey)
-        PeerData(publicKey: entry.key, name: entry.value.name),
+        PeerData(
+          publicKey: entry.key,
+          discoveryId: entry.value.discoveryId,
+          name: entry.value.name,
+        ),
   ]);
+
+  /// Returns the unique active remote key for [discoveryId], or null.
+  PublicKey? getPublicKeyFromDiscoveryId(Uuid4 discoveryId) {
+    PublicKey? result;
+    for (final entry in _state._peers.entries) {
+      if (entry.value.discoveryId != discoveryId) continue;
+      if (entry.key == ownPublicKey || result != null) return null;
+      result = entry.key;
+    }
+    return result;
+  }
 
   PeerStatus getPeerStatus(PublicKey publicKey) {
     _checkRemote(publicKey);
@@ -76,7 +112,12 @@ class Peering {
   Future<void> changeName(String name) => _write((state) {
     final current = state._peers[ownPublicKey]!;
     if (current.name == name) return state;
-    return state._withPeer(ownPublicKey, name, current.version + 1);
+    return state._withPeer(
+      ownPublicKey,
+      current.discoveryId,
+      name,
+      current.version + 1,
+    );
   });
 
   Future<void> removePeer(PublicKey publicKey) => _write((state) {

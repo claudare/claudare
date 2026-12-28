@@ -44,9 +44,7 @@ class NoteBootstrap {
        _createTransport = createTransport ?? _proxyFactory(logger);
 
   static NoteTransportFactory _proxyFactory(Logger logger) {
-    final ids = IdGeneratorRandom();
-    return (config) =>
-        ProxyTransport(config: config, logger: logger, idGenerator: ids);
+    return (config) => ProxyTransport(config: config, logger: logger);
   }
 
   /// Opens and migrates all stores in [dbFilepath] once.

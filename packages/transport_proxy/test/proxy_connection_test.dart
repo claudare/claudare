@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:claudare_logging/claudare_logging.dart';
-import 'package:id_generator/id_generator.dart';
 import 'package:test/test.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
@@ -35,7 +34,6 @@ ProxyTransport _transport(_Client client) {
   final transport = ProxyTransport(
     config: ProxyTransportConfig(url: 'ws://unused', group: 'notes'),
     logger: const NoopLogger(),
-    idGenerator: IdGeneratorRandom(),
     createHttpClient: () => client,
   );
   final subscription = transport.candidateConnections.listen((_) {});

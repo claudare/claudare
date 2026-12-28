@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:claudare_logging/claudare_logging.dart';
+import 'package:id_generator/uuid.dart';
 import 'package:proxy/proxy.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
@@ -21,113 +22,125 @@ void main() {
     addTearDown(() => server.close(force: true));
   });
 
-  test('direct messages reach the addressed transport', () async {
-    final sender = await _ProxyClient.connect(baseUrl, 'sender', 'group');
-    final receiver = await _ProxyClient.connect(baseUrl, 'receiver', 'group');
-
-    sender.send(
-      const ProxyMessageData(
-        connectionId: 42,
-        transportId: 'receiver',
-        data: 'direct payload',
-      ),
-    );
-
-    final received = await receiver.receive() as ProxyMessageData;
-    expect(received.connectionId, 42);
-    expect(received.data, 'direct payload');
-  });
-
-  test('discovery reaches all transports in the sender group', () async {
-    final sender = await _ProxyClient.connect(baseUrl, 'sender', 'group');
-    final receiver = await _ProxyClient.connect(baseUrl, 'receiver', 'group');
-
-    sender.send(const ProxyMessageDiscovery(transportId: 'ignored'));
-
-    for (final client in [sender, receiver]) {
-      final received = await client.receive();
-      expect(received, isA<ProxyMessageDiscovery>());
-      expect(received.transportId, 'sender');
-    }
-  });
-
-  for (final message in const [
-    ProxyMessageDiscovery(transportId: 'outsider'),
-    ProxyMessageConnectRequest(transportId: 'outsider'),
-    ProxyMessageConnect(transportId: 'outsider', connectionId: 1),
-    ProxyMessageData(transportId: 'outsider', connectionId: 1, data: 'payload'),
-    ProxyMessageDisconnect(transportId: 'outsider', connectionId: 1),
-  ]) {
-    test('${message.runtimeType} stays within its group', () async {
-      final sender = await _ProxyClient.connect(baseUrl, 'sender', 'first');
-      final outsider = await _ProxyClient.connect(
-        baseUrl,
-        'outsider',
-        'second',
+  test(
+    'proxy transports exchange a record using discovered socket IDs',
+    () async {
+      final config = ProxyTransportConfig(
+        url: baseUrl.toString(),
+        group: 'pair',
       );
+      final first = ProxyTransport(config: config, logger: const NoopLogger());
+      final second = ProxyTransport(config: config, logger: const NoopLogger());
+      addTearDown(first.close);
+      addTearDown(second.close);
+      final one = Uuid4.staticValue(1);
+      final two = Uuid4.staticValue(2);
+      final outgoing = first.candidateConnections.first;
+      final incoming = second.candidateConnections.first;
+      await Future.wait([first.start(), second.start()]);
+      await first.enableDiscovery(one, [two]);
+      await second.enableDiscovery(two, [one]);
+      final sender = await outgoing;
+      final receiver = await incoming;
+      expect(sender.discoveryId, two);
+      expect(receiver.discoveryId, one);
+      sender.channel.sink.add(utf8.encode('record'));
+      expect(await receiver.channel.stream.map(utf8.decode).first, 'record');
+    },
+  );
 
-      sender.send(message);
-      if (message is ProxyMessageDiscovery) {
-        await sender.receive();
-      }
-      // Wait for the server to process the preceding message.
-      sender.send(
-        const ProxyMessageData(
-          connectionId: 1,
-          transportId: 'sender',
-          data: 'processed',
-        ),
-      );
-      expect((await sender.receive() as ProxyMessageData).data, 'processed');
-
-      // Any leaked message would arrive before this same-group marker.
-      outsider.send(
-        const ProxyMessageData(
-          connectionId: 1,
-          transportId: 'outsider',
-          data: 'marker',
-        ),
-      );
-      expect((await outsider.receive() as ProxyMessageData).data, 'marker');
-    });
-
-    test('${message.runtimeType} identifies the connected sender', () async {
-      final sender = await _ProxyClient.connect(baseUrl, 'sender', 'group');
-      final receiver = await _ProxyClient.connect(baseUrl, 'outsider', 'group');
-      sender.send(message);
-
-      final received = await receiver.receive();
-      expect(received.runtimeType, message.runtimeType);
-      expect(received.transportId, 'sender');
-    });
-  }
+  final a = Uuid4.staticValue(1).toString();
+  final b = Uuid4.staticValue(2).toString();
 
   test(
-    'direct routing distinguishes identical IDs in separate groups',
+    'discovery identifies the registered socket throughout its group',
     () async {
-      final first = await _ProxyClient.connect(baseUrl, 'receiver', 'first');
-      final second = await _ProxyClient.connect(baseUrl, 'receiver', 'second');
+      final sender = await _ProxyClient.connect(baseUrl, 'group');
+      final receiver = await _ProxyClient.connect(baseUrl, 'group');
+      sender.send(ProxyMessageDiscovery(discoveryId: a, socketId: 999));
+      final announcement = await sender.receive() as ProxyMessageDiscovery;
+      expect(announcement.socketId, isPositive);
+      expect(announcement.socketId, isNot(999));
+      expect((await receiver.receive()).toJson(), announcement.toJson());
+      expect(announcement.discoveryId, a);
+    },
+  );
 
+  test(
+    'a late registration receives existing group members only once',
+    () async {
+      final owner = await _ProxyClient.connect(baseUrl, 'group');
+      final socket = await owner.register(a);
+      final outsider = await _ProxyClient.connect(baseUrl, 'other');
+      await outsider.register(a);
+      final newcomer = await _ProxyClient.connect(baseUrl, 'group');
+      newcomer.send(ProxyMessageDiscovery(discoveryId: b));
+      final replay = await newcomer.receive() as ProxyMessageDiscovery;
+      expect(replay.discoveryId, a);
+      expect(replay.socketId, socket);
+      final own = await newcomer.receive() as ProxyMessageDiscovery;
+      expect(own.discoveryId, b);
+      expect(await newcomer.register(b), own.socketId);
+    },
+  );
+
+  test('duplicate registration preserves the original socket', () async {
+    final owner = await _ProxyClient.connect(baseUrl, 'group');
+    final socket = await owner.register(a);
+    final duplicate = await _ProxyClient.connect(baseUrl, 'group');
+    duplicate.send(ProxyMessageDiscovery(discoveryId: a));
+    expect(await duplicate._messages.moveNext(), isFalse);
+    expect(duplicate._socket.closeCode, 4008);
+    expect(await owner.register(a), socket);
+  });
+
+  test(
+    'identical IDs in separate groups receive only their own traffic',
+    () async {
+      final first = await _ProxyClient.connect(baseUrl, 'first');
+      final second = await _ProxyClient.connect(baseUrl, 'second');
+      final one = await first.register(a);
+      final two = await second.register(a);
       first.send(
-        const ProxyMessageData(
-          connectionId: 1,
-          transportId: 'receiver',
-          data: 'first payload',
-        ),
+        ProxyMessageData(socketId: two, connectionId: 1, data: 'wrong'),
       );
+      first.send(ProxyMessageData(socketId: one, connectionId: 1, data: 'one'));
+      expect((await first.receive() as ProxyMessageData).data, 'one');
       second.send(
-        const ProxyMessageData(
-          connectionId: 1,
-          transportId: 'receiver',
-          data: 'second payload',
-        ),
+        ProxyMessageData(socketId: two, connectionId: 1, data: 'two'),
       );
+      expect((await second.receive() as ProxyMessageData).data, 'two');
+    },
+  );
 
-      expect((await first.receive() as ProxyMessageData).data, 'first payload');
-      expect(
-        (await second.receive() as ProxyMessageData).data,
-        'second payload',
+  test(
+    'direct frames identify the sender and discard stale destinations',
+    () async {
+      final sender = await _ProxyClient.connect(baseUrl, 'group');
+      final source = await sender.register(a);
+      final receiver = await _ProxyClient.connect(baseUrl, 'group');
+      receiver.send(ProxyMessageDiscovery(discoveryId: b));
+      final existing = await receiver.receive() as ProxyMessageDiscovery;
+      expect(existing.discoveryId, a);
+      expect(existing.socketId, source);
+      final target = (await receiver.receive()).socketId!;
+      final announced = await sender.receive();
+      expect(announced.socketId, target);
+      sender.send(
+        ProxyMessageData(socketId: 999999, connectionId: 1, data: 'stale'),
       );
+      for (final message in [
+        ProxyMessageConnectRequest(socketId: target),
+        ProxyMessageConnect(socketId: target, connectionId: 1),
+        ProxyMessageData(socketId: target, connectionId: 1, data: 'payload'),
+        ProxyMessageDisconnect(socketId: target, connectionId: 1),
+      ]) {
+        sender.send(message);
+        expect(
+          (await receiver.receive()).toJson(),
+          message.toJson(senderSocket: source),
+        );
+      }
     },
   );
 }
@@ -138,14 +151,10 @@ class _ProxyClient {
 
   _ProxyClient(this._socket) : _messages = StreamIterator(_socket);
 
-  static Future<_ProxyClient> connect(
-    Uri baseUrl,
-    String actor,
-    String group,
-  ) async {
+  static Future<_ProxyClient> connect(Uri baseUrl, String group) async {
     final socket = await WebSocket.connect(
       baseUrl.toString(),
-      headers: ProxyInit(transportId: actor, group: group).toHeaders(),
+      headers: ProxyInit(group: group).toHeaders(),
     );
     final client = _ProxyClient(socket);
     addTearDown(() async {
@@ -153,6 +162,13 @@ class _ProxyClient {
       await client._messages.cancel();
     });
     return client;
+  }
+
+  Future<int> register(String id) async {
+    send(ProxyMessageDiscovery(discoveryId: id));
+    final message = await receive() as ProxyMessageDiscovery;
+    expect(message.discoveryId, id);
+    return message.socketId!;
   }
 
   void send(ProxyMessage message) {

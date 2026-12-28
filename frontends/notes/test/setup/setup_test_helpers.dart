@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:claudare_crypto/crypto.dart';
 import 'package:cqrs/cqrs.dart';
+import 'package:id_generator/uuid.dart';
 import 'package:notes/application/note_system.dart';
 import 'package:path/path.dart' as path;
 import 'package:peering/peering.dart';
@@ -33,6 +34,11 @@ class TestPeering implements Peering {
 
   @override
   PublicKey get ownPublicKey => key;
+  @override
+  PeerData get ownData => _peering.ownData;
+  @override
+  PublicKey? getPublicKeyFromDiscoveryId(Uuid4 id) =>
+      _peering.getPublicKeyFromDiscoveryId(id);
   @override
   String get name => _peering.name;
   @override

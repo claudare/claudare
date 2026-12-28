@@ -8,6 +8,7 @@ environment:
   sdk: ^3.13.4
 
 dependencies:
+  id_generator: ^1.0.0
   stream_channel: ^2.1.4
   transport: ^1.0.0
 

@@ -2,9 +2,10 @@ part of 'peering.dart';
 
 class _Peer {
   final String name;
+  final Uuid4 discoveryId;
   final int version;
 
-  new({required this.name, required this.version});
+  new({required this.name, required this.discoveryId, required this.version});
 }
 
 class _Proxy {
@@ -37,12 +38,19 @@ class PeeringState {
   ) : _peers = Map.unmodifiable(peers),
       _removed = Set.unmodifiable(removed);
 
-  PeeringState _withPeer(PublicKey key, String name, int version) =>
-      PeeringState._(
-        {..._peers, key: _Peer(name: name, version: version)},
-        _removed,
-        _proxy,
-      );
+  PeeringState _withPeer(
+    PublicKey key,
+    Uuid4 discoveryId,
+    String name,
+    int version,
+  ) => PeeringState._(
+    {
+      ..._peers,
+      key: _Peer(discoveryId: discoveryId, name: name, version: version),
+    },
+    _removed,
+    _proxy,
+  );
 
   PeeringState _merge(PeeringState other) {
     final removed = _removed.union(other._removed);
@@ -70,6 +78,7 @@ class PeeringState {
   void encode(BinaryWriter w) {
     w.writeMap(_peers, (entry) {
       entry.key.encode(w);
+      entry.value.discoveryId.encode(w);
       w.writeVarString(entry.value.name);
       w.writeVarUint(entry.value.version);
     });
@@ -89,7 +98,11 @@ class PeeringState {
         r.readMap(
           (r) => MapEntry(
             PublicKey.decode(r),
-            _Peer(name: r.readVarString(), version: r.readVarUint()),
+            _Peer(
+              discoveryId: Uuid4.decode(r),
+              name: r.readVarString(),
+              version: r.readVarUint(),
+            ),
           ),
         ),
         r.readSet((r) => PublicKey.decode(r)),
