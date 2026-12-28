@@ -1,9 +1,7 @@
-import 'package:uuid/uuid.dart';
 import 'package:id_generator/src/id_generator.dart';
+import 'package:id_generator/src/uuid_v4.dart';
 
 class IdGeneratorRandom implements IdGenerator {
-  final uuid = Uuid();
-
   @override
-  String generateId() => uuid.v4();
+  String generateId() => UuidV4.secureRandom().toString();
 }
