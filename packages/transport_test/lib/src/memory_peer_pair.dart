@@ -3,10 +3,9 @@ import 'dart:async';
 import 'package:id_generator/uuid.dart';
 import 'package:transport/transport.dart';
 
-/// Creates opposite ends of an identified in-memory connection.
+/// Creates an in-memory connection from the first endpoint to [responderId].
 ({CandidateConnection first, CandidateConnection second}) createMemoryPeerPair(
-  Uuid4 firstId,
-  Uuid4 secondId,
+  Uuid4 responderId,
 ) {
   late final VirtualChannelController first;
   late final VirtualChannelController second;
@@ -19,7 +18,7 @@ import 'package:transport/transport.dart';
     () => scheduleMicrotask(first.close),
   );
   return (
-    first: CandidateConnection(secondId, first.channel),
-    second: CandidateConnection(firstId, second.channel),
+    first: CandidateConnection(first.channel, peerDiscoveryId: responderId),
+    second: CandidateConnection(second.channel),
   );
 }

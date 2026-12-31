@@ -6,25 +6,29 @@ import 'package:stream_channel/stream_channel.dart';
 /// Returns null while no transport is configured.
 typedef TransportFactory = Transport? Function();
 
-/// An established bidirectional connection identified by the remote discovery ID.
+/// An established bidirectional connection awaiting peer identification.
 ///
 /// Each event carries one whole binary record in order. Closing the sink
 /// or cancelling the subscription terminates both endpoints. The transport
 /// detects connection loss and completes the stream and sink.done.
 class CandidateConnection {
-  final Uuid4 discoveryId;
+  /// The ID dialed by the initiator. Null for incoming connections.
+  final Uuid4? peerDiscoveryId;
   final StreamChannel<Uint8List> channel;
 
-  new(this.discoveryId, this.channel);
+  bool get isInitiator => peerDiscoveryId != null;
+
+  new(this.channel, {this.peerDiscoveryId});
 
   @override
   bool operator ==(Object other) =>
       other is CandidateConnection &&
       identical(channel, other.channel) &&
-      discoveryId == other.discoveryId;
+      peerDiscoveryId == other.peerDiscoveryId;
 
   @override
-  int get hashCode => Object.hashAll([discoveryId.hashCode, channel.hashCode]);
+  int get hashCode =>
+      Object.hashAll([peerDiscoveryId.hashCode, channel.hashCode]);
 }
 
 /// A BLE, LAN, or proxy transport configured for a single application.
@@ -41,11 +45,11 @@ abstract interface class Transport {
   Stream<CandidateConnection> get candidateConnections;
 
   /// Enables advertising, search, and automatic dialing.
-  /// Advertises [ownDiscoveryId]. Only dial or accept new connections for
-  /// [peerDiscoveryIds]. Transports can filter before opening a channel.
-  /// Repeated calls replace both the advertisement and peer filter.
+  /// Advertises [ownDiscoveryId] and dials [peerDiscoveryIds] when found.
+  /// Forwards all incoming connections to [candidateConnections].
+  /// Repeated calls replace both the advertisement and dialing filter.
   /// Existing channels survive changes. Several endpoints may advertise
-  /// the same ID. Both endpoints must accept a new connection.
+  /// the same ID.
   Future<void> enableDiscovery(
     Uuid4 ownDiscoveryId,
     List<Uuid4> peerDiscoveryIds,

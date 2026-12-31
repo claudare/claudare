@@ -24,16 +24,22 @@ class MemoryTransportNetwork {
     _active[transport.actor] = transport;
   }
 
-  void _discover(MemoryTransport transport, Set<Uuid4> renewed) {
+  void _discover(
+    MemoryTransport transport,
+    Set<Uuid4> renewed, {
+    required bool advertise,
+  }) {
     for (final peer in _active.values) {
       if (identical(peer, transport) ||
           !peer._discovering ||
-          !peer._allowed.contains(transport._own) ||
-          !renewed.contains(peer._own) ||
           transport._connections.containsKey(peer.actor)) {
         continue;
       }
-      _MemoryConnection(transport, peer);
+      if (renewed.contains(peer._own)) {
+        _MemoryConnection(transport, peer);
+      } else if (advertise && peer._allowed.contains(transport._own)) {
+        _MemoryConnection(peer, transport);
+      }
     }
   }
 
@@ -76,13 +82,12 @@ class MemoryTransport implements Transport {
   ) async {
     if (!_started || _closed) throw StateError('Transport is not ready');
     final next = peerDiscoveryIds.toSet();
-    final renewed = _discovering && _own == ownDiscoveryId
-        ? next.difference(_allowed)
-        : next;
+    final advertise = !_discovering || _own != ownDiscoveryId;
+    final renewed = advertise ? next : next.difference(_allowed);
     _own = ownDiscoveryId;
     _allowed = next;
     _discovering = true;
-    _network._discover(this, renewed);
+    _network._discover(this, renewed, advertise: advertise);
   }
 
   @override
@@ -131,7 +136,7 @@ class _MemoryConnection {
   late final CandidateConnection _secondPeer;
 
   _MemoryConnection(this.first, this.second) {
-    final pair = createMemoryPeerPair(first._own!, second._own!);
+    final pair = createMemoryPeerPair(second._own!);
     _firstPeer = pair.first;
     _secondPeer = pair.second;
     first._attach(second, this);

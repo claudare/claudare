@@ -18,10 +18,8 @@ class TestTransport implements Transport {
   }
 
   Future<void> _connect(TestTransport other) async {
-    final pair = createMemoryPeerPair(
-      await _own.future,
-      await other._own.future,
-    );
+    await _own.future;
+    final pair = createMemoryPeerPair(await other._own.future);
     discovery.add(pair.first);
     other.discovery.add(pair.second);
   }

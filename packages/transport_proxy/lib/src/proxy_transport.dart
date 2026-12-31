@@ -211,25 +211,33 @@ class ProxyTransport implements Transport {
   void _dial(_Remote remote) {
     if (_closed || remote.linkId != null) return;
     final linkId = remote.linkId = ++remote.lastId;
+    remote.dialedId = remote.id!;
     _send(ProxyClientMessageLink(socketId: remote.socketId, linkId: linkId));
   }
 
   void _incoming(int socketId, int linkId) {
-    final remote = _remotes[socketId];
-    if (remote == null) {
-      _sendClose(socketId, linkId);
-      return;
-    }
-    // Crossed requests share an ID. Each side waits for its own ack.
-    final crossed = remote.linkId == linkId && remote.link == null;
-    if (!crossed) {
+    final own = _own;
+    final remote = _remotes.putIfAbsent(socketId, () => _Remote(socketId));
+    // Crossed requests share a link. Both wait for their own ack, but only
+    // the lower discovery ID initiates the peer handshake.
+    final crossed =
+        own != null && remote.linkId == linkId && remote.link == null;
+    if (crossed) {
+      final dialed = remote.dialedId;
+      if (dialed == own) {
+        _closeLink(remote, linkId);
+        return;
+      }
+      if (dialed != null && own > dialed) remote.dialedId = null;
+    } else {
       if (linkId <= remote.lastId) return;
       remote.lastId = linkId;
-      if (remote.link != null || !_eligible(remote)) {
+      if (own == null || remote.link != null) {
         _sendClose(socketId, linkId);
         return;
       }
       remote.linkId = linkId;
+      remote.dialedId = null;
     }
     _send(ProxyClientMessageLinkAck(socketId: socketId, linkId: linkId));
     if (!crossed) _establish(remote, linkId);
@@ -244,7 +252,9 @@ class ProxyTransport implements Transport {
         );
       }
     }, () => _closeLink(remote, linkId));
-    _peers.add(CandidateConnection(remote.id!, link.channel));
+    _peers.add(
+      CandidateConnection(link.channel, peerDiscoveryId: remote.dialedId),
+    );
   }
 
   void _cancelDial(_Remote remote) {
@@ -310,12 +320,14 @@ class _Remote {
   // Declining a newer request advances the counter but keeps the live ID.
   int lastId = 0;
   int? linkId;
+  Uuid4? dialedId;
   VirtualChannelController? link;
 
   _Remote(this.socketId);
 
   void release() {
     linkId = null;
+    dialedId = null;
     link?.close();
     link = null;
   }

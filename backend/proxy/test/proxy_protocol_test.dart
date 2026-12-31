@@ -35,11 +35,11 @@ void main() {
     final incoming = second.candidateConnections.first;
     await Future.wait([first.start(), second.start()]);
     await first.enableDiscovery(one, [two]);
-    await second.enableDiscovery(two, [one]);
+    await second.enableDiscovery(two, []);
     final sender = await outgoing;
     final receiver = await incoming;
-    expect(sender.discoveryId, two);
-    expect(receiver.discoveryId, one);
+    expect(sender.peerDiscoveryId, two);
+    expect(receiver.isInitiator, isFalse);
     await first.disableDiscovery();
     await second.disableDiscovery();
     sender.channel.sink.add(utf8.encode('record'));

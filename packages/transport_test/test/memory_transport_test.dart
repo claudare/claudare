@@ -21,9 +21,8 @@ void main() {
     await first.enableDiscovery(ids[0], [ids[1]]);
     await second.enableDiscovery(ids[1], []);
     await _flush();
-    expect(local, isEmpty);
-    await second.enableDiscovery(ids[1], [ids[0]]);
-    await _flush();
+    expect(local.single.peerDiscoveryId, ids[1]);
+    expect(remote.single.isInitiator, isFalse);
     await local.single.channel.stream.listen(null).cancel();
     await remote.single.channel.sink.done;
     await first.enableDiscovery(ids[0], [ids[1], ids[2]]);

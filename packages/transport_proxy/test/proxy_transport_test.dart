@@ -56,6 +56,8 @@ void main() {
     await clock.elapse(interval * 3);
     expect(a.peers, hasLength(1));
     expect(b.peers, hasLength(1));
+    expect(a.peers.single.peerDiscoveryId, device('b'));
+    expect(b.peers.single.isInitiator, isFalse);
   });
 
   for (final first in ['a', 'b']) {
@@ -84,7 +86,10 @@ void main() {
       expect(survivor.peers, hasLength(2));
       await old.sink.done;
       final channel = survivor.peers.last.channel;
-      expect(survivor.peers.last.discoveryId, device(actor));
+      expect(
+        survivor.peers.last.isInitiator,
+        !replacement.peers.single.isInitiator,
+      );
       proxy.injectRaw(
         survivor.actor,
         ProxyServerMessage.codec.toBinary(
@@ -130,26 +135,78 @@ void main() {
     expect(b.peers, hasLength(1));
   });
 
-  test('adding a discovery ID enables dialing without restarting', () async {
+  test('incoming connections require no matching dial filter', () async {
     await a.transport.start();
     await a.transport.enableDiscovery(device('a'), []);
     await b.start();
-    await clock.elapse(interval);
+    await flushMessages();
+    expect(a.peers.single.isInitiator, isFalse);
+    expect(b.peers.single.peerDiscoveryId, device('a'));
+    expect(proxy.sent.whereType<ProxyClientMessageLink>(), hasLength(1));
+  });
+
+  test('adding a discovery ID enables dialing without restarting', () async {
+    await a.transport.start();
+    await a.transport.enableDiscovery(device('a'), []);
+    await b.transport.start();
+    await b.transport.enableDiscovery(device('b'), []);
+    await flushMessages();
     expect(a.peers, isEmpty);
     expect(b.peers, isEmpty);
-    expect(proxy.sent.whereType<ProxyClientMessageLinkClose>(), hasLength(1));
     await a.enable();
     await flushMessages();
-    expect(
-      proxy.sent.whereType<ProxyClientMessageLink>().map((m) => m.linkId),
-      [1, 2],
-    );
-    expect(a.peers.single.discoveryId, device('b'));
-    expect(b.peers.single.discoveryId, device('a'));
+    expect(proxy.sent.whereType<ProxyClientMessageLink>(), hasLength(1));
+    expect(a.peers.single.peerDiscoveryId, device('b'));
+    expect(b.peers.single.isInitiator, isFalse);
   });
 
   void inject(ProxyServerMessage message) =>
       proxy.injectRaw('a', ProxyServerMessage.codec.toBinary(message));
+
+  test('an incoming link needs no prior advertisement', () async {
+    await a.start();
+    inject(const ProxyServerMessageLink(socketId: 99, linkId: 1));
+    await flushMessages();
+    expect(a.peers.single.isInitiator, isFalse);
+    expect(
+      proxy.sent.whereType<ProxyClientMessageLinkAck>().single.socketId,
+      99,
+    );
+  });
+
+  test(
+    'a dial after discovery resumes advances past a declined link',
+    () async {
+      await a.start();
+      await a.transport.disableDiscovery();
+      inject(
+        ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('b')),
+      );
+      inject(const ProxyServerMessageLink(socketId: 99, linkId: 1));
+      await flushMessages();
+      expect(a.peers, isEmpty);
+      expect(
+        proxy.sent.whereType<ProxyClientMessageLinkClose>().single.linkId,
+        1,
+      );
+      await a.enable();
+      await flushMessages();
+      expect(proxy.sent.whereType<ProxyClientMessageLink>().single.linkId, 2);
+    },
+  );
+
+  test('crossed dials with identical discovery IDs close the link', () async {
+    await a.start();
+    inject(ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('a')));
+    inject(const ProxyServerMessageLink(socketId: 99, linkId: 1));
+    inject(const ProxyServerMessageLinkAck(socketId: 99, linkId: 1));
+    await flushMessages();
+    expect(a.peers, isEmpty);
+    expect(
+      proxy.sent.whereType<ProxyClientMessageLinkClose>().single.linkId,
+      1,
+    );
+  });
 
   Future<int> unansweredDial() async {
     await a.start();

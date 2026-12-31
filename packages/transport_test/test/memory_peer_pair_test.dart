@@ -7,10 +7,7 @@ import 'package:transport_test/transport_test.dart';
 
 void main() {
   test('pair exchanges ordered messages', () async {
-    final pair = createMemoryPeerPair(
-      Uuid4.staticValue(1),
-      Uuid4.staticValue(2),
-    );
+    final pair = createMemoryPeerPair(Uuid4.staticValue(2));
     final firstMessages = <Uint8List>[];
     final secondMessages = <Uint8List>[];
     pair.first.channel.stream.listen(firstMessages.add);
@@ -31,10 +28,7 @@ void main() {
   });
 
   test('closing one endpoint closes both directions', () async {
-    final pair = createMemoryPeerPair(
-      Uuid4.staticValue(1),
-      Uuid4.staticValue(2),
-    );
+    final pair = createMemoryPeerPair(Uuid4.staticValue(2));
     final firstDone = Completer<void>();
     final secondDone = Completer<void>();
     pair.first.channel.stream.listen(null, onDone: firstDone.complete);

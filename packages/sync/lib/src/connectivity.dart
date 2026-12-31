@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:async/async.dart';
 import 'package:claudare_crypto/crypto.dart';
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:id_generator/uuid.dart';
 import 'package:peering/peering.dart';
+import 'package:stream_channel/stream_channel.dart';
 import 'package:time_provider/time_provider.dart';
 import 'package:transport/transport.dart';
 import 'package:transport_proxy/transport_proxy.dart';
@@ -20,10 +24,15 @@ class Connectivity {
   final TransportFactory createTransport;
   final Logger logger;
   final TimeProvider timeProvider;
+
+  /// Retry delay and deadline for transport startup and peer handshakes.
   final Duration reconnectInterval;
   final Timer Function(Duration delay, void Function() callback) timerFactory;
 
   final _active = <PublicKey, ({Uuid4 id, PeerConnection peer})>{};
+  final _pending = <_Handshake>{};
+  // A null timer waits for the next discovery update to withdraw the ID.
+  final _discoveryRetries = <Uuid4, Timer?>{};
   bool _ready = false;
   bool _updating = false;
   Uuid4? _advertised;
@@ -65,7 +74,8 @@ class Connectivity {
     }
   }
 
-  /// Single consumer of admitted channels. Subscribe before [start].
+  /// Channels after the plaintext discovery ID and OK exchange.
+  /// Subscribe once before [start].
   Stream<PeerConnection> get peerConnectionStream => _peers.stream;
 
   /// A queued connection may have closed or been replaced before delivery.
@@ -239,18 +249,79 @@ class Connectivity {
     if (transport != null) _cleanup(transport.close);
   }
 
+  bool _accepting(int generation) =>
+      _current(generation) && !_peerStreamCancelled && !peering.isRemoved;
+
   void _discover(int generation, CandidateConnection candidate) {
-    final key = peering.getPublicKeyFromDiscoveryId(candidate.discoveryId);
-    if (!_current(generation) ||
-        _peerStreamCancelled ||
-        peering.isRemoved ||
-        key == null ||
-        _active.containsKey(key)) {
+    final id = candidate.peerDiscoveryId;
+    final key = id == null ? null : peering.getPublicKeyFromDiscoveryId(id);
+    if (!_accepting(generation) ||
+        (id != null && (key == null || _active.containsKey(key)))) {
       _cleanup(candidate.channel.sink.close);
       return;
     }
-    final peer = PeerConnection(key, candidate.channel);
-    _active[key] = (id: candidate.discoveryId, peer: peer);
+    final pending = _Handshake(candidate, key);
+    _pending.add(pending);
+    // The responder may time out and close before our own deadline.
+    void interrupted() => _reject(pending, retry: true);
+    pending.timer = timerFactory(reconnectInterval, interrupted);
+    unawaited(
+      candidate.channel.sink.done.then<void>(
+        (_) => interrupted(),
+        onError: (Object _) => interrupted(),
+      ),
+    );
+    unawaited(_handshake(generation, pending));
+  }
+
+  Future<void> _handshake(int generation, _Handshake pending) async {
+    final own = peering.ownData.discoveryId;
+    final Uuid4? id;
+    final PeerConnection peer;
+    try {
+      id = await pending.identify(own);
+      if (id == null) return _reject(pending, retry: true);
+      if (!_pending.contains(pending) ||
+          !_accepting(generation) ||
+          peering.ownData.discoveryId != own) {
+        return _reject(pending);
+      }
+
+      final key = peering.getPublicKeyFromDiscoveryId(id);
+      if (key == null || _active.containsKey(key)) return _reject(pending);
+      if (pending.candidate.isInitiator) {
+        if (key != pending.dialedKey) return _reject(pending);
+      } else if (own < id && _pending.any((other) => other.dialedKey == key)) {
+        // Both endpoints keep the lower discovery ID's outgoing connection.
+        return _reject(pending);
+      }
+      peer = pending.accept(key);
+    } on Exception {
+      return _reject(pending);
+    }
+
+    pending.timer.cancel();
+    _pending.remove(pending);
+    for (final other in _pending.toList()) {
+      if (other.dialedKey == peer.key) _reject(other);
+    }
+    _admit(id, peer);
+  }
+
+  void _reject(_Handshake pending, {bool retry = false}) {
+    if (!_pending.remove(pending)) return;
+    pending.timer.cancel();
+    _cleanup(() async => await pending.incoming.cancel(immediate: true));
+    _cleanup(pending.candidate.channel.sink.close);
+    final id = pending.candidate.peerDiscoveryId;
+    if (retry && id != null) {
+      _discoveryRetries.putIfAbsent(id, () => null);
+      unawaited(_updateDiscovery());
+    }
+  }
+
+  void _admit(Uuid4 id, PeerConnection peer) {
+    _active[peer.key] = (id: id, peer: peer);
     unawaited(
       peer.channel.sink.done.then<void>(
         (_) => _lost(peer),
@@ -278,6 +349,11 @@ class Connectivity {
   }
 
   void _releasePeers() {
+    for (final timer in _discoveryRetries.values) {
+      timer?.cancel();
+    }
+    _discoveryRetries.clear();
+    _pending.toList().forEach(_reject);
     for (final entry in _active.values) {
       _cleanup(entry.peer.channel.sink.close);
     }
@@ -316,6 +392,17 @@ class Connectivity {
                     peer.publicKey)
               peer.discoveryId,
         };
+        // Transports dial again only when an ID returns to the filter.
+        for (final id in _discoveryRetries.keys.toList()) {
+          if (!ids.remove(id)) {
+            _discoveryRetries.remove(id)?.cancel();
+            continue;
+          }
+          _discoveryRetries[id] ??= timerFactory(reconnectInterval, () {
+            _discoveryRetries.remove(id);
+            unawaited(_updateDiscovery());
+          });
+        }
         if (_advertised == own &&
             ids.length == _known.length &&
             _known.containsAll(ids)) {
@@ -336,6 +423,13 @@ class Connectivity {
     if (_closed) return;
     final removed = peering.isRemoved;
     if (!removed && _transportConfig == peering.proxyConfig) {
+      for (final pending in _pending.toList()) {
+        final id = pending.candidate.peerDiscoveryId;
+        if (id != null &&
+            peering.getPublicKeyFromDiscoveryId(id) != pending.dialedKey) {
+          _reject(pending);
+        }
+      }
       for (final entry in _active.values.toList()) {
         if (peering.getPublicKeyFromDiscoveryId(entry.id) != entry.peer.key) {
           _active.remove(entry.peer.key);
@@ -366,6 +460,40 @@ class Connectivity {
           logger.error('Sync cleanup failed');
         },
       ),
+    );
+  }
+}
+
+class _Handshake {
+  final CandidateConnection candidate;
+  final PublicKey? dialedKey;
+  final StreamQueue<Uint8List> incoming;
+  late final Timer timer;
+
+  _Handshake(this.candidate, this.dialedKey)
+    : incoming = StreamQueue(candidate.channel.stream);
+
+  Future<Uuid4?> identify(Uuid4 own) async {
+    if (candidate.isInitiator) candidate.channel.sink.add(own.bytes);
+    // take(1) returns an empty list if the peer disconnects before replying.
+    final records = await incoming.take(1);
+    if (records.isEmpty) return null;
+    final record = records.single;
+    if (candidate.peerDiscoveryId case final dialed?) {
+      if (record.length != 2 || ascii.decode(record) != 'OK') {
+        throw const FormatException('Expected OK');
+      }
+      return dialed;
+    }
+    return record.length == Uuid4.uuidLength ? Uuid4(record) : null;
+  }
+
+  PeerConnection accept(PublicKey key) {
+    final sink = candidate.channel.sink;
+    if (!candidate.isInitiator) sink.add(ascii.encode('OK'));
+    return PeerConnection(
+      key,
+      StreamChannel.withCloseGuarantee(incoming.rest, sink),
     );
   }
 }

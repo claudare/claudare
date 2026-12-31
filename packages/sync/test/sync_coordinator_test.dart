@@ -38,20 +38,244 @@ void main() {
   });
 
   test(
-    'admission preserves the candidate channel and its subscription',
+    'admission delivers records queued immediately after OK in order',
     () async {
       final h = await _Harness.create(start: false);
       final iterator = StreamIterator(h.connectivity.peerConnectionStream);
       addTearDown(iterator.cancel);
       h.connectivity.start();
-      final peer = h.discover();
+      final remote = h.outgoing();
+      final received = <Uint8List>[];
+      remote.stream.listen(received.add);
+      await flushMessages();
+      expect(received, [h.identities.ownData.discoveryId.bytes]);
+      expect(h.connectivity.snapshot.activePeers, isEmpty);
+      remote.sink.add(ascii.encode('OK'));
+      remote.sink.add(Uint8List.fromList([42]));
+      remote.sink.add(Uint8List(0));
       expect(await iterator.moveNext(), isTrue);
       final channel = iterator.current.channel;
-      expect(channel, same(peer.channel.local));
-      peer.channel.foreign.sink.add(Uint8List.fromList([42]));
-      expect(await channel.stream.first, [42]);
+      expect(await channel.stream.take(2).toList(), [
+        [42],
+        [],
+      ]);
+      await remote.sink.done;
     },
   );
+
+  test(
+    'closing an admitted sink discards queued application records',
+    () async {
+      final h = await _Harness.create(start: false);
+      final peers = StreamIterator(h.connectivity.peerConnectionStream);
+      addTearDown(peers.cancel);
+      h.connectivity.start();
+      final remote = h.outgoing();
+      remote.sink.add(ascii.encode('OK'));
+      remote.sink.add(Uint8List.fromList([42]));
+      expect(await peers.moveNext(), isTrue);
+      final channel = peers.current.channel;
+      await channel.sink.close();
+      expect(await channel.stream.toList(), isEmpty);
+    },
+  );
+
+  test('an incoming peer receives plain OK before application data', () async {
+    final h = await _Harness.create(start: false);
+    final peers = StreamIterator(h.connectivity.peerConnectionStream);
+    addTearDown(peers.cancel);
+    h.connectivity.start();
+    final remote = h.incoming();
+    final received = <Uint8List>[];
+    remote.stream.listen(received.add);
+    remote.sink.add(Uuid4.staticValue(1).bytes);
+    expect(await peers.moveNext(), isTrue);
+    expect(peers.current.key, PublicKey.staticValue(1));
+    peers.current.channel.sink.add(Uint8List.fromList([7]));
+    await flushMessages();
+    expect(received, [
+      ascii.encode('OK'),
+      [7],
+    ]);
+  });
+
+  for (final (reason, record) in [
+    ('truncated', Uint8List(15)),
+    ('oversized', Uint8List(17)),
+    ('unknown', Uuid4.staticValue(3).bytes),
+    ('local', Uuid4.staticValue(0).bytes),
+  ]) {
+    test('a $reason discovery ID is closed without OK', () async {
+      final h = await _Harness.create();
+      final remote = h.incoming();
+      remote.sink.add(record);
+      expect(await remote.stream.toList(), isEmpty);
+      expect(h.connectivity.snapshot.activePeers, isEmpty);
+    });
+  }
+
+  test('an ambiguous incoming ID is closed without OK', () async {
+    final h = await _Harness.create();
+    final id = Uuid4.staticValue(1);
+    final other = await Peering.create(
+      MemoryPeeringStore(),
+      PublicKey.staticValue(3),
+      id,
+    );
+    await h.identities.mergeReplicationData(other.getReplicationData());
+    final remote = h.incoming();
+    remote.sink.add(id.bytes);
+    expect(await remote.stream.toList(), isEmpty);
+  });
+
+  for (final reply in ['ok', 'OK!', '']) {
+    test('an invalid reply "$reply" prevents admission', () async {
+      final h = await _Harness.create();
+      final remote = h.outgoing();
+      remote.sink.add(ascii.encode(reply));
+      expect(await remote.stream.toList(), [
+        h.identities.ownData.discoveryId.bytes,
+      ]);
+      expect(h.connectivity.snapshot.activePeers, isEmpty);
+      expect(h.clock.activeTimers, 0);
+    });
+  }
+
+  test('a silent peer expires without delaying other handshakes', () async {
+    final h = await _Harness.create(
+      reconnectInterval: const Duration(seconds: 2),
+    );
+    final silent = h.incoming();
+    var closed = false;
+    unawaited(silent.sink.done.then((_) => closed = true));
+    final admitted = h.discover();
+    await flushMessages();
+    await h.clock.elapse(const Duration(seconds: 1));
+    expect(closed, isFalse);
+    expect(h.connectivity.snapshot.activePeers, [PublicKey.staticValue(1)]);
+    await h.clock.elapse(const Duration(seconds: 1));
+    expect(closed, isTrue);
+    expect(admitted.closed, isFalse);
+    expect(h.transports.single.closes, 0);
+    expect(h.clock.activeTimers, 0);
+  });
+
+  test('a handshake timeout retries only the dialed peer', () async {
+    final h = await _Harness.create();
+    final transport = h.transports.single;
+    final admitted = h.discover(id: Uuid4.staticValue(2));
+    final silent = h.outgoing();
+    await flushMessages();
+    expect(transport.allowed, [Uuid4.staticValue(1)]);
+
+    await h.clock.elapse(SyncDefaults.reconnectInterval);
+    await silent.sink.done;
+    expect(transport.allowed, isEmpty);
+    await h.clock.elapse(SyncDefaults.reconnectInterval);
+    expect(transport.allowed, [Uuid4.staticValue(1)]);
+    expect(h.clock.activeTimers, 0);
+    expect(admitted.closed, isFalse);
+    expect(transport.closes, 0);
+  });
+
+  test('peer closure before OK retries after one interval', () async {
+    final h = await _Harness.create();
+    final remote = h.outgoing();
+    await flushMessages();
+    await remote.sink.close();
+    await flushMessages();
+    expect(h.transports.single.allowed, [Uuid4.staticValue(2)]);
+    expect(h.clock.activeTimers, 1);
+    await h.clock.elapse(SyncDefaults.reconnectInterval);
+    expect(
+      h.transports.single.allowed,
+      unorderedEquals([Uuid4.staticValue(1), Uuid4.staticValue(2)]),
+    );
+    expect(h.clock.activeTimers, 0);
+    expect(h.connectivity.snapshot.activePeers, isEmpty);
+  });
+
+  test('removing a peer cancels its pending discovery retry', () async {
+    final h = await _Harness.create();
+    h.outgoing();
+    await flushMessages();
+    await h.clock.elapse(SyncDefaults.reconnectInterval);
+    expect(h.clock.activeTimers, 1);
+    await h.identities.removePeer(PublicKey.staticValue(1));
+    await flushMessages();
+    expect(h.clock.activeTimers, 0);
+    expect(h.transports.single.allowed, [Uuid4.staticValue(2)]);
+  });
+
+  test('a failed handshake stream closes only its candidate', () async {
+    final h = await _Harness.create();
+    final channel = StreamChannelController<Uint8List>();
+    h.transports.single.discovery.add(CandidateConnection(channel.local));
+    channel.foreign.sink.addError(Exception('private data'));
+    expect(await channel.foreign.stream.toList(), isEmpty);
+    expect(h.connectivity.snapshot.activePeers, isEmpty);
+    expect(h.transports.single.closes, 0);
+    expect(h.clock.activeTimers, 0);
+  });
+
+  test('removal closes an outgoing candidate still waiting for OK', () async {
+    final h = await _Harness.create();
+    final remote = h.outgoing();
+    await flushMessages();
+    await h.identities.removePeer(PublicKey.staticValue(1));
+    await remote.sink.done;
+    expect(h.connectivity.snapshot.activePeers, isEmpty);
+    expect(h.clock.activeTimers, 0);
+  });
+
+  test('transport retirement closes unidentified candidates', () async {
+    final h = await _Harness.create();
+    final remote = h.incoming();
+    await flushMessages();
+    h.transports.single.discovery.addError(Exception('offline'));
+    await remote.sink.done;
+    expect(h.connectivity.snapshot.connection, ConnectionState.reconnecting);
+    expect(h.clock.activeTimers, 1);
+  });
+
+  test(
+    'opposite dials keep the connection started by the lower discovery ID',
+    () async {
+      final low = await _Harness.create();
+      final high = await _Harness.create(ownKey: 1);
+      final preferred = createMemoryPeerPair(
+        high.identities.ownData.discoveryId,
+      );
+      final duplicate = createMemoryPeerPair(
+        low.identities.ownData.discoveryId,
+      );
+      high.transports.single.discovery.add(duplicate.first);
+      low.transports.single.discovery.add(preferred.first);
+      low.transports.single.discovery.add(duplicate.second);
+      high.transports.single.discovery.add(preferred.second);
+      await flushMessages();
+      await duplicate.first.channel.sink.done;
+      expect(low.connectivity.snapshot.activePeers, [
+        high.identities.ownPublicKey,
+      ]);
+      expect(high.connectivity.snapshot.activePeers, [
+        low.identities.ownPublicKey,
+      ]);
+      await preferred.first.channel.sink.close();
+      await flushMessages();
+      expect(high.connectivity.snapshot.activePeers, isEmpty);
+    },
+  );
+
+  test('an incoming duplicate receives no OK for an admitted peer', () async {
+    final h = await _Harness.create();
+    final admitted = h.discover();
+    await flushMessages();
+    final remote = h.incoming();
+    remote.sink.add(Uuid4.staticValue(1).bytes);
+    expect(await remote.stream.toList(), isEmpty);
+    expect(admitted.closed, isFalse);
+  });
 
   test('a duplicate cannot replace an idle connection', () async {
     final h = await _Harness.create();
@@ -209,10 +433,7 @@ void main() {
     () async {
       final first = await _Harness.create();
       final second = await _Harness.create(ownKey: 1);
-      final pair = createMemoryPeerPair(
-        first.identities.ownData.discoveryId,
-        second.identities.ownData.discoveryId,
-      );
+      final pair = createMemoryPeerPair(second.identities.ownData.discoveryId);
       first.transports.single.discovery.add(pair.first);
       second.transports.single.discovery.add(pair.second);
       await flushMessages();
@@ -909,14 +1130,11 @@ void main() {
     () async {
       final first = await _Harness.create();
       final second = await _Harness.create(ownKey: 1);
-      final pair = createMemoryPeerPair(
-        first.identities.ownData.discoveryId,
-        second.identities.ownData.discoveryId,
-      );
+      final pair = createMemoryPeerPair(first.identities.ownData.discoveryId);
       second.store.save = (_) async => throw Exception('write failed');
       await first.store.addStoredCommand(_command());
-      first.transports.single.discovery.add(pair.first);
-      second.transports.single.discovery.add(pair.second);
+      second.transports.single.discovery.add(pair.first);
+      first.transports.single.discovery.add(pair.second);
       await flushMessages();
       expect(
         second.connectivity.snapshot.lastFailure,
@@ -1099,10 +1317,11 @@ void main() {
     final outgoing = StreamController<Uint8List>();
     h.transports.single.discovery.add(
       CandidateConnection(
-        Uuid4.staticValue(1),
         StreamChannel(incoming.stream, outgoing.sink),
+        peerDiscoveryId: Uuid4.staticValue(1),
       ),
     );
+    incoming.add(ascii.encode('OK'));
     await flushMessages();
     await h.coordinator.close().timeout(const Duration(seconds: 1));
     expect(cancellationStarted, isTrue);
@@ -1165,8 +1384,10 @@ void main() {
   test('consumer cancellation disables discovery and releases peers', () async {
     final h = await _Harness.create();
     final admitted = h.discover();
+    final pending = h.incoming();
     await flushMessages();
     await h.coordinator.close();
+    await pending.sink.done;
     final latePeer = h.discover();
     await flushMessages();
     expect(h.transports.single.ownId, isNull);
@@ -1309,10 +1530,25 @@ class _Harness {
     return harness;
   }
 
+  StreamChannel<Uint8List> incoming() {
+    final pair = createMemoryPeerPair(identities.ownData.discoveryId);
+    transports.last.discovery.add(pair.second);
+    return pair.first.channel;
+  }
+
+  StreamChannel<Uint8List> outgoing() {
+    final pair = createMemoryPeerPair(Uuid4.staticValue(1));
+    transports.last.discovery.add(pair.first);
+    return pair.second.channel;
+  }
+
   _Peer discover({Uuid4? id, String? ignore}) {
     final peer = _Peer(ignore: ignore);
     transports.last.discovery.add(
-      CandidateConnection(id ?? Uuid4.staticValue(1), peer.channel.local),
+      CandidateConnection(
+        peer.channel.local,
+        peerDiscoveryId: id ?? Uuid4.staticValue(1),
+      ),
     );
     return peer;
   }
@@ -1382,7 +1618,13 @@ class _Peer {
       channel.foreign.sink.add(SessionMessage.codec.toBinary(message));
 
   _Peer({String? ignore}) {
+    var handshake = true;
     channel.foreign.stream.listen((bytes) {
+      if (handshake) {
+        handshake = false;
+        channel.foreign.sink.add(ascii.encode('OK'));
+        return;
+      }
       final message = SessionMessage.codec.fromBinary(bytes);
       final protocol = message.protocol;
       switch (message) {
