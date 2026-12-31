@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:claudare_logging/claudare_logging.dart';
 import 'package:id_generator/uuid.dart';
@@ -8,9 +8,11 @@ import 'package:stream_channel/stream_channel.dart';
 import 'package:transport/transport.dart';
 import 'package:web_socket_channel/io.dart';
 
+import 'proxy_client_message.dart';
 import 'proxy_config.dart';
+import 'proxy_heartbeat.dart';
 import 'proxy_init.dart';
-import 'proxy_message.dart';
+import 'proxy_server_message.dart';
 
 /// Opens a ready connection using the supplied proxy initialization headers.
 typedef ProxyConnectionOpener = Future<StreamChannel<Object?>> Function(
@@ -18,29 +20,23 @@ typedef ProxyConnectionOpener = Future<StreamChannel<Object?>> Function(
   Map<String, String> headers,
 );
 
-/// Creates a cancellable, one-shot timer.
-typedef TransportTimerFactory = Timer Function(Duration delay, void Function());
-
 /// Discovers virtual channels over a single shared WebSocket.
 class ProxyTransport implements Transport {
-  static const defaultDiscoveryInterval = Duration(seconds: 15);
-
   final ProxyTransportConfig _config;
   Uuid4? _own;
   Set<Uuid4> _allowed = {};
-  final _sockets = <Uuid4, int>{};
   final _remotes = <int, _Remote>{};
   final Logger _logger;
   final ProxyConnectionOpener? _openConnection;
   final HttpClient Function() _createHttpClient;
   HttpClient? _connectingClient;
   final TransportTimerFactory _timerFactory;
-  final Duration _discoveryInterval;
+
   final _peers = StreamController<CandidateConnection>();
   final _done = Completer<void>();
   StreamChannel<Object?>? _socket;
   StreamSubscription<Object?>? _messages;
-  Timer? _discovery;
+  ProxyHeartbeat? _heartbeat;
   bool _started = false;
   bool _closed = false;
   Future<void>? _closing;
@@ -51,11 +47,7 @@ class ProxyTransport implements Transport {
     this._openConnection,
     this._createHttpClient = HttpClient.new,
     this._timerFactory = Timer.new,
-    Duration discoveryInterval = defaultDiscoveryInterval,
-  }) : _discoveryInterval = discoveryInterval {
-    if (discoveryInterval <= Duration.zero) {
-      throw ArgumentError('Discovery interval must be positive');
-    }
+  }) {
     _done.future.ignore();
   }
 
@@ -108,6 +100,11 @@ class ProxyTransport implements Transport {
         return;
       }
       _socket = socket;
+      _heartbeat = ProxyHeartbeat(
+        _timerFactory,
+        () => _send(const ProxyClientMessageKeepalive()),
+        () => _fail(TimeoutException('Proxy timed out'), StackTrace.current),
+      );
       _messages = socket.stream.listen(
         _receive,
         onError: _fail,
@@ -127,35 +124,38 @@ class ProxyTransport implements Transport {
     List<Uuid4> peerDiscoveryIds,
   ) async {
     if (_closed || _socket == null) throw StateError('Transport is not ready');
-    if (_own != null && _own != ownDiscoveryId) {
-      throw StateError('Discovery ID changed');
-    }
+    final changed = _own != ownDiscoveryId;
+    final previous = _allowed;
     _own = ownDiscoveryId;
-    final next = peerDiscoveryIds.toSet();
-    final added = next.difference(_allowed).isNotEmpty;
-    _allowed = next;
-    if (_discovery == null || added) {
-      _discovery?.cancel();
-      _sendDiscovery();
+    _allowed = peerDiscoveryIds.toSet();
+    if (changed) {
+      _send(ProxyClientMessageDiscovery(discoveryId: ownDiscoveryId));
+    }
+    for (final remote in _remotes.values) {
+      if (!_eligible(remote)) {
+        _cancelDial(remote);
+      } else if (changed || !previous.contains(remote.id)) {
+        _dial(remote);
+      }
     }
   }
 
   @override
   Future<void> disableDiscovery() async {
-    _discovery?.cancel();
-    _discovery = null;
+    if (_own == null) return;
+    _own = null;
+    _allowed = {};
+    for (final remote in _remotes.values) {
+      _cancelDial(remote);
+    }
+    _send(const ProxyClientMessageWithdraw());
   }
 
-  void _sendDiscovery() {
-    if (_closed) return;
-    _discovery = _timerFactory(_discoveryInterval, _sendDiscovery);
-    _send(ProxyMessageDiscovery(discoveryId: _own!.toString()));
-  }
-
-  void _send(ProxyMessage message) {
+  void _send(ProxyClientMessage message) {
     if (_closed) return;
     try {
-      _socket!.sink.add(jsonEncode(message.toJson()));
+      _socket!.sink.add(ProxyClientMessage.codec.toBinary(message));
+      _heartbeat!.sent();
     } on Exception catch (error, stack) {
       _fail(error, stack);
     }
@@ -163,98 +163,103 @@ class ProxyTransport implements Transport {
 
   void _receive(Object? frame) {
     if (_closed) return;
+    final ProxyServerMessage message;
     try {
-      if (frame is! String) throw const FormatException('Expected text');
-      final message = ProxyMessage.fromJson(jsonDecode(frame));
-      final socket = message.socketId;
-      final own = _own;
-      if (own == null || socket == null) return;
-      if (message is ProxyMessageDiscovery) {
-        final id = Uuid4.fromString(message.discoveryId);
-        if (id == own) return;
-        final previous = _sockets[id];
-        if (previous != null && previous > socket) return;
-        if (previous != socket) {
-          if (previous != null) _remotes.remove(previous)?.link?.close();
-          _sockets[id] = socket;
-          _remotes[socket] = _Remote(id, socket);
+      if (frame is! Uint8List) {
+        throw const FormatException('Expected binary frame');
+      }
+      message = ProxyServerMessage.codec.fromBinary(frame);
+    } on FormatException catch (error, stack) {
+      _fail(error, stack);
+      return;
+    }
+    _heartbeat!.received();
+    switch (message) {
+      case ProxyServerMessageKeepalive():
+        return;
+      case ProxyServerMessageDiscovery(:final socketId, :final discoveryId):
+        final remote = _remotes.putIfAbsent(socketId, () => _Remote(socketId));
+        if (remote.id == discoveryId) return;
+        _cancelDial(remote);
+        remote.id = discoveryId;
+        if (_eligible(remote)) _dial(remote);
+      case ProxyServerMessageWithdraw(:final socketId):
+        final remote = _remotes[socketId];
+        if (remote == null) return;
+        remote.id = null;
+        _cancelDial(remote);
+      case ProxyServerMessageLeft(:final socketId):
+        _remotes.remove(socketId)?.release();
+      case ProxyServerMessageReceiveData(:final socketId, :final data):
+        _remotes[socketId]?.link?.receive(data);
+      case ProxyServerMessageLink(:final socketId, :final linkId):
+        _incoming(socketId, linkId);
+      case ProxyServerMessageLinkAck(:final socketId, :final linkId):
+        final remote = _remotes[socketId];
+        if (remote != null && remote.linkId == linkId && remote.link == null) {
+          _establish(remote, linkId);
         }
-      }
-
-      final remote = _remotes[socket];
-      if (remote == null) return;
-      final enabled =
-          _discovery != null && _allowed.contains(remote.discoveryId);
-      final initiator = own < remote.discoveryId;
-      switch (message) {
-        case ProxyMessageDiscovery():
-          if (!enabled || remote.link != null) return;
-          if (initiator) {
-            _connectPeer(remote);
-          } else {
-            _send(ProxyMessageConnectRequest(socketId: socket));
-          }
-        case ProxyMessageConnectRequest():
-          if (initiator && remote.link == null && enabled) _connectPeer(remote);
-        case ProxyMessageConnect(:final connectionId):
-          if (initiator || connectionId <= remote.connectionId) return;
-          if (!enabled) {
-            _disconnect(socket, connectionId);
-            return;
-          }
-          remote.connectionId = connectionId;
-          remote.link?.close();
-          _open(remote);
-        case ProxyMessageData(:final connectionId, :final data):
-          if (remote.connectionId == connectionId) {
-            remote.link?.receive(base64Decode(data));
-          }
-        case ProxyMessageDisconnect(:final connectionId):
-          if (remote.connectionId == connectionId) {
-            remote.link?.close();
-            remote.link = null;
-          }
-      }
-    } on FormatException {
-      _logger.warning('Ignored malformed proxy transport message');
+      case ProxyServerMessageLinkClose(:final socketId, :final linkId):
+        final remote = _remotes[socketId];
+        if (remote?.linkId == linkId) remote!.release();
     }
   }
 
-  void _connectPeer(_Remote remote) {
-    // The ordered socket delivers this before the first channel record.
-    _send(
-      ProxyMessageConnect(
-        socketId: remote.socketId,
-        connectionId: ++remote.connectionId,
-      ),
-    );
-    if (!_closed) _open(remote);
+  bool _eligible(_Remote remote) =>
+      _own != null && _allowed.contains(remote.id);
+
+  void _dial(_Remote remote) {
+    if (_closed || remote.linkId != null) return;
+    final linkId = remote.linkId = ++remote.lastId;
+    _send(ProxyClientMessageLink(socketId: remote.socketId, linkId: linkId));
   }
 
-  void _open(_Remote remote) {
-    final socket = remote.socketId;
-    final id = remote.connectionId;
-    final link = VirtualChannelController(
-      (data) => _send(
-        ProxyMessageData(
-          socketId: socket,
-          connectionId: id,
-          data: base64Encode(data),
-        ),
-      ),
-      () {
-        if (remote.connectionId != id || _remotes[socket] != remote) return;
-        remote.link = null;
-        _disconnect(socket, id);
-      },
-    );
-    remote.link = link;
-    _peers.add(CandidateConnection(remote.discoveryId, link.channel));
+  void _incoming(int socketId, int linkId) {
+    final remote = _remotes[socketId];
+    if (remote == null) {
+      _sendClose(socketId, linkId);
+      return;
+    }
+    // Crossed requests share an ID. Each side waits for its own ack.
+    final crossed = remote.linkId == linkId && remote.link == null;
+    if (!crossed) {
+      if (linkId <= remote.lastId) return;
+      remote.lastId = linkId;
+      if (remote.link != null || !_eligible(remote)) {
+        _sendClose(socketId, linkId);
+        return;
+      }
+      remote.linkId = linkId;
+    }
+    _send(ProxyClientMessageLinkAck(socketId: socketId, linkId: linkId));
+    if (!crossed) _establish(remote, linkId);
   }
 
-  void _disconnect(int socket, int id) {
-    _send(ProxyMessageDisconnect(socketId: socket, connectionId: id));
+  void _establish(_Remote remote, int linkId) {
+    if (_closed) return;
+    final link = remote.link = VirtualChannelController((data) {
+      if (remote.linkId == linkId) {
+        _send(
+          ProxyClientMessageSendData(socketId: remote.socketId, data: data),
+        );
+      }
+    }, () => _closeLink(remote, linkId));
+    _peers.add(CandidateConnection(remote.id!, link.channel));
   }
+
+  void _cancelDial(_Remote remote) {
+    final linkId = remote.linkId;
+    if (linkId != null && remote.link == null) _closeLink(remote, linkId);
+  }
+
+  void _closeLink(_Remote remote, int linkId) {
+    if (remote.linkId != linkId) return;
+    remote.release();
+    _sendClose(remote.socketId, linkId);
+  }
+
+  void _sendClose(int socketId, int linkId) =>
+      _send(ProxyClientMessageLinkClose(socketId: socketId, linkId: linkId));
 
   void _fail(Object error, StackTrace stack) {
     if (error is Error) Error.throwWithStackTrace(error, stack);
@@ -268,17 +273,18 @@ class ProxyTransport implements Transport {
   Future<void> close() {
     if (_closing != null) return _closing!;
     _closed = true;
+    // End discovery before peer loss can trigger a new discovery request.
+    // A paused or absent listener must not block shutdown.
+    unawaited(_peers.close());
     _connectingClient?.close(force: true);
     _connectingClient = null;
     _closing = Future<void>.microtask(() async {
-      _discovery?.cancel();
+      _heartbeat?.close();
       for (final remote in _remotes.values) {
-        remote.link?.close();
+        remote.release();
       }
       _remotes.clear();
-      _sockets.clear();
-      // Stream completion must not wait for a consumer to attach or resume.
-      unawaited(_peers.close());
+
       await Future.wait([
         _cleanup(() async => _messages?.cancel()),
         _cleanup(() async => _socket?.sink.close()),
@@ -299,10 +305,18 @@ class ProxyTransport implements Transport {
 }
 
 class _Remote {
-  final Uuid4 discoveryId;
   final int socketId;
-  int connectionId = 0;
+  Uuid4? id;
+  // Declining a newer request advances the counter but keeps the live ID.
+  int lastId = 0;
+  int? linkId;
   VirtualChannelController? link;
 
-  _Remote(this.discoveryId, this.socketId);
+  _Remote(this.socketId);
+
+  void release() {
+    linkId = null;
+    link?.close();
+    link = null;
+  }
 }

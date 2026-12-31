@@ -8,7 +8,6 @@ import 'package:claudare_logging/claudare_logging.dart';
 import 'package:cqrs/cqrs.dart';
 import 'package:peering/peering.dart';
 import 'package:stream_channel/stream_channel.dart';
-import 'package:sync/src/connectivity_message.dart';
 import 'package:sync/src/session_message.dart';
 import 'package:sync/sync.dart';
 import 'package:test/test.dart';
@@ -38,21 +37,82 @@ void main() {
     expect(h.connectivity.snapshot.activePeers, hasLength(1));
   });
 
-  test('keepalives refresh the peer inactivity deadline', () async {
+  test(
+    'admission preserves the candidate channel and its subscription',
+    () async {
+      final h = await _Harness.create(start: false);
+      final iterator = StreamIterator(h.connectivity.peerConnectionStream);
+      addTearDown(iterator.cancel);
+      h.connectivity.start();
+      final peer = h.discover();
+      expect(await iterator.moveNext(), isTrue);
+      final channel = iterator.current.channel;
+      expect(channel, same(peer.channel.local));
+      peer.channel.foreign.sink.add(Uint8List.fromList([42]));
+      expect(await channel.stream.first, [42]);
+    },
+  );
+
+  test('a duplicate cannot replace an idle connection', () async {
+    final h = await _Harness.create();
+    final first = h.discover();
+    final duplicate = h.discover();
+    await flushMessages();
+    await h.clock.elapse(const Duration(minutes: 5));
+    expect(duplicate.closed, isTrue);
+    expect(duplicate.starts, isEmpty);
+    expect(first.closed, isFalse);
+    expect(first.numbers['commands'], 1);
+    expect(h.connectivity.snapshot.activePeers, hasLength(1));
+  });
+
+  test('losing a peer restores only its discovery ID', () async {
     final h = await _Harness.create();
     final peer = h.discover();
+    h.discover(id: Uuid4.staticValue(2));
     await flushMessages();
-    await h.clock.elapse(Connectivity.keepaliveInterval);
-    expect(peer.keepalives, 1);
-    peer.sendFrame(const ConnectivityMessageKeepalive());
+    final transport = h.transports.single;
+    expect(transport.ownId, h.identities.ownData.discoveryId);
+    expect(transport.allowed, isEmpty);
+    await peer.channel.foreign.sink.close();
     await flushMessages();
-    await h.clock.elapse(
-      Connectivity.inactivityTimeout - const Duration(seconds: 1),
+    expect(transport.allowed, [Uuid4.staticValue(1)]);
+  });
+
+  test('discovery excludes a shared ID until it identifies one peer', () async {
+    final h = await _Harness.create();
+    final shared = Uuid4.staticValue(1);
+    final other = await Peering.create(
+      MemoryPeeringStore(),
+      PublicKey.staticValue(3),
+      shared,
     );
-    expect(peer.closed, isFalse);
-    await h.clock.elapse(const Duration(seconds: 1));
-    expect(peer.closed, isTrue);
-    expect(h.clock.activeTimers, 0);
+    await h.identities.mergeReplicationData(other.getReplicationData());
+    await flushMessages();
+    expect(h.transports.single.allowed, [Uuid4.staticValue(2)]);
+
+    await h.identities.removePeer(other.ownPublicKey);
+    await flushMessages();
+    expect(
+      h.transports.single.allowed,
+      unorderedEquals([shared, Uuid4.staticValue(2)]),
+    );
+  });
+
+  test('discovery changes wait for the pending filter update', () async {
+    final h = await _Harness.create();
+    await flushMessages();
+    final transport = h.transports.single;
+    final pending = Completer<void>();
+    transport.discoveryDelay = pending.future;
+    h.discover();
+    await flushMessages();
+    h.discover(id: Uuid4.staticValue(2));
+    await flushMessages();
+    expect(transport.allowed, [Uuid4.staticValue(2)]);
+    pending.complete();
+    await flushMessages();
+    expect(transport.allowed, isEmpty);
   });
 
   test(
@@ -89,7 +149,7 @@ void main() {
     final h = await _Harness.create();
     final peer = h.discover();
     await flushMessages();
-    peer.sendFrame(ConnectivityMessageData(data: Uint8List(0)));
+    peer.channel.foreign.sink.add(Uint8List(0));
     peer.send(CommandReplicationMessageCommand(_command()));
     await flushMessages();
     expect(peer.messages.last, isA<CommandReplicationMessageCommandAdvanced>());
@@ -105,6 +165,7 @@ void main() {
     await flushMessages();
     await h.clock.elapse(SyncDefaults.reconnectInterval);
     expect(peer.numbers['commands'], 2);
+    await peer.channel.foreign.sink.close();
     final replacement = h.discover();
     await flushMessages();
     expect(peer.closed, isTrue);
@@ -728,6 +789,7 @@ void main() {
       final second = h.discover(id: h.identities.activePeers.last.discoveryId);
       await flushMessages();
       h.store.readState = () async => throw failure;
+      await first.channel.foreign.sink.close();
       final failing = h.discover();
       await flushMessages();
       expect(first.closed, isTrue);
@@ -918,6 +980,7 @@ void main() {
       final retry = h.replicationCallbacks.last;
       switch (cause) {
         case 'peer replacement':
+          await peer.channel.foreign.sink.close();
           h.discover();
         case 'peer closure':
           await peer.channel.foreign.sink.close();
@@ -942,6 +1005,8 @@ void main() {
     final old = h.discover();
     await flushMessages();
     h.store.readState = null;
+    expect(old.closed, isFalse);
+    await old.channel.foreign.sink.close();
     final current = h.discover();
     await flushMessages();
     expect(old.closed, isTrue);
@@ -1006,6 +1071,7 @@ void main() {
     old.send(CommandReplicationMessageCommand(_command()));
     await flushMessages();
     expect(h.store.saves, 1);
+    await old.channel.foreign.sink.close();
     final replacement = h.discover();
     await flushMessages();
     expect(old.closed, isTrue);
@@ -1038,7 +1104,7 @@ void main() {
       ),
     );
     await flushMessages();
-    await _closePromptly(h.connectivity);
+    await h.coordinator.close().timeout(const Duration(seconds: 1));
     expect(cancellationStarted, isTrue);
     cancelled.completeError(StateError('private data'));
     await outgoing.stream.drain<void>();
@@ -1093,24 +1159,22 @@ void main() {
     await h.clock.elapse(h.connectivity.reconnectInterval);
     expect(h.attempts, 2);
     expect(h.connectivity.snapshot.connection, ConnectionState.connected);
+    expect(h.transports.last.ownId, isNull);
   });
 
-  test(
-    'connectivity still tracks new peers after replication closes',
-    () async {
-      final h = await _Harness.create();
-      await h.coordinator.close();
-      final peer = h.discover();
-      await flushMessages();
-      peer.start('commands', 1);
-      await h.clock.elapse(Connectivity.keepaliveInterval);
-      expect(h.connectivity.snapshot.activePeers, [PublicKey.staticValue(1)]);
-      expect(peer.keepalives, 1);
-      expect(peer.starts, isEmpty);
-      expect(peer.acks, isEmpty);
-      expect(h.store.stateReads, 0);
-    },
-  );
+  test('consumer cancellation disables discovery and releases peers', () async {
+    final h = await _Harness.create();
+    final admitted = h.discover();
+    await flushMessages();
+    await h.coordinator.close();
+    final latePeer = h.discover();
+    await flushMessages();
+    expect(h.transports.single.ownId, isNull);
+    expect(h.connectivity.snapshot.activePeers, isEmpty);
+    expect(admitted.closed, isTrue);
+    expect(latePeer.closed, isTrue);
+    expect(latePeer.starts, isEmpty);
+  });
 
   test('repeated coordinator closure leaves injected stores usable', () async {
     final h = await _Harness.create();
@@ -1255,6 +1319,7 @@ class _Harness {
 }
 
 class _Transport implements Transport {
+  Future<void>? discoveryDelay;
   Uuid4? ownId;
   List<Uuid4> allowed = [];
   final discovery = StreamController<CandidateConnection>();
@@ -1276,10 +1341,14 @@ class _Transport implements Transport {
   ) async {
     ownId = ownDiscoveryId;
     allowed = peerDiscoveryIds;
+    if (discoveryDelay case final delay?) await delay;
   }
 
   @override
-  Future<void> disableDiscovery() async {}
+  Future<void> disableDiscovery() async {
+    ownId = null;
+    allowed = [];
+  }
 
   @override
   Future<void> start() {
@@ -1308,49 +1377,39 @@ class _Peer {
   final channel = StreamChannelController<Uint8List>();
   final messages = <CommandReplicationMessage>[];
   bool closed = false;
-  int keepalives = 0;
 
-  void sendFrame(ConnectivityMessage frame) =>
-      channel.foreign.sink.add(ConnectivityMessage.codec.toBinary(frame));
-
-  void sendSession(SessionMessage message) => sendFrame(
-    ConnectivityMessageData(data: SessionMessage.codec.toBinary(message)),
-  );
+  void sendSession(SessionMessage message) =>
+      channel.foreign.sink.add(SessionMessage.codec.toBinary(message));
 
   _Peer({String? ignore}) {
     channel.foreign.stream.listen((bytes) {
-      switch (ConnectivityMessage.codec.fromBinary(bytes)) {
-        case ConnectivityMessageKeepalive():
-          keepalives++;
-        case ConnectivityMessageData(:final data):
-          final message = SessionMessage.codec.fromBinary(data);
-          final protocol = message.protocol;
-          switch (message) {
-            case SessionMessageStart(:final number):
-              starts.add(message);
-              numbers[protocol] = number;
-              if (protocol != ignore) {
-                sendSession(SessionMessageStartAck(protocol, number));
-              }
-            case SessionMessageData(:final number, :final data):
-              expect(number, numbers[protocol]);
-              switch (protocol) {
-                case 'commands':
-                  messages.add(_commandCodec.fromBinary(data));
-                case 'blobs':
-                  blobMessages.add(_blobCodec.fromBinary(data));
-                case 'peering':
-                  peeringMessages.add(
-                    PeeringReplicationMessageCodec().fromBinary(data),
-                  );
-                default:
-                  fail('Unexpected protocol: $protocol');
-              }
-            case SessionMessageClose():
-              closes.add(message);
-            case SessionMessageStartAck():
-              acks.add(message);
+      final message = SessionMessage.codec.fromBinary(bytes);
+      final protocol = message.protocol;
+      switch (message) {
+        case SessionMessageStart(:final number):
+          starts.add(message);
+          numbers[protocol] = number;
+          if (protocol != ignore) {
+            sendSession(SessionMessageStartAck(protocol, number));
           }
+        case SessionMessageData(:final number, :final data):
+          expect(number, numbers[protocol]);
+          switch (protocol) {
+            case 'commands':
+              messages.add(_commandCodec.fromBinary(data));
+            case 'blobs':
+              blobMessages.add(_blobCodec.fromBinary(data));
+            case 'peering':
+              peeringMessages.add(
+                PeeringReplicationMessageCodec().fromBinary(data),
+              );
+            default:
+              fail('Unexpected protocol: $protocol');
+          }
+        case SessionMessageClose():
+          closes.add(message);
+        case SessionMessageStartAck():
+          acks.add(message);
       }
     });
     unawaited(channel.foreign.sink.done.then((_) => closed = true));

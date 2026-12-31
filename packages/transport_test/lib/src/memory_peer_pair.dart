@@ -1,7 +1,6 @@
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:id_generator/uuid.dart';
-import 'package:stream_channel/stream_channel.dart';
 import 'package:transport/transport.dart';
 
 /// Creates opposite ends of an identified in-memory connection.
@@ -9,9 +8,18 @@ import 'package:transport/transport.dart';
   Uuid4 firstId,
   Uuid4 secondId,
 ) {
-  final channel = StreamChannelController<Uint8List>();
+  late final VirtualChannelController first;
+  late final VirtualChannelController second;
+  first = VirtualChannelController(
+    (data) => scheduleMicrotask(() => second.receive(data)),
+    () => scheduleMicrotask(second.close),
+  );
+  second = VirtualChannelController(
+    (data) => scheduleMicrotask(() => first.receive(data)),
+    () => scheduleMicrotask(first.close),
+  );
   return (
-    first: CandidateConnection(secondId, channel.local),
-    second: CandidateConnection(firstId, channel.foreign),
+    first: CandidateConnection(secondId, first.channel),
+    second: CandidateConnection(firstId, second.channel),
   );
 }

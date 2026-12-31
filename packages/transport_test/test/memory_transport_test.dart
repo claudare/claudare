@@ -8,6 +8,34 @@ import 'package:transport_test/transport_test.dart';
 
 void main() {
   final ids = [for (var i = 0; i < 3; i++) Uuid4.staticValue(i)];
+  test('cancellation releases both endpoints until renewed interest', () async {
+    final network = MemoryTransportNetwork();
+    final first = network.createTransport(actor: 'first');
+    final second = network.createTransport(actor: 'second');
+    addTearDown(() async => Future.wait([first.close(), second.close()]));
+    final local = <CandidateConnection>[];
+    final remote = <CandidateConnection>[];
+    first.candidateConnections.listen(local.add);
+    second.candidateConnections.listen(remote.add);
+    await Future.wait([first.start(), second.start()]);
+    await first.enableDiscovery(ids[0], [ids[1]]);
+    await second.enableDiscovery(ids[1], []);
+    await _flush();
+    expect(local, isEmpty);
+    await second.enableDiscovery(ids[1], [ids[0]]);
+    await _flush();
+    await local.single.channel.stream.listen(null).cancel();
+    await remote.single.channel.sink.done;
+    await first.enableDiscovery(ids[0], [ids[1], ids[2]]);
+    await _flush();
+    expect(local, hasLength(1));
+    await first.disableDiscovery();
+    await first.enableDiscovery(ids[0], [ids[1]]);
+    await _flush();
+    expect(local, hasLength(2));
+    expect(remote, hasLength(2));
+  });
+
   test('transports discover each other and exchange messages', () async {
     final network = MemoryTransportNetwork();
     final first = network.createTransport(actor: 'first');
@@ -33,6 +61,28 @@ void main() {
     expect(received, [
       [1],
       [255],
+    ]);
+  });
+
+  test('a late subscriber receives records sent before peer closure', () async {
+    final network = MemoryTransportNetwork();
+    final first = network.createTransport(actor: 'first');
+    final second = network.createTransport(actor: 'second');
+    addTearDown(() async => Future.wait([first.close(), second.close()]));
+    final firstPeer = first.candidateConnections.first;
+    final secondPeer = second.candidateConnections.first;
+    await Future.wait([first.start(), second.start()]);
+    await first.enableDiscovery(ids[0], [ids[1]]);
+    await second.enableDiscovery(ids[1], [ids[0]]);
+    final sender = (await firstPeer).channel;
+    final receiver = (await secondPeer).channel;
+
+    sender.sink.add(Uint8List.fromList([42]));
+    await sender.sink.close();
+    await receiver.sink.done;
+
+    expect(await receiver.stream.toList(), [
+      [42],
     ]);
   });
 

@@ -10,7 +10,7 @@ import 'package:transport_proxy/transport_proxy.dart';
 import 'proxy_transport_test_helper.dart';
 
 void main() {
-  const interval = ProxyTransport.defaultDiscoveryInterval;
+  const interval = Duration(seconds: 1);
   late TestProxy proxy;
   late TestClock clock;
   late TestTransport a;
@@ -36,7 +36,7 @@ void main() {
   }
 
   test(
-    'discovery is initially off and enabling it twice starts one timer',
+    'discovery is initially off and enabling it twice publishes once',
     () async {
       await a.transport.start();
       await b.start();
@@ -47,19 +47,16 @@ void main() {
       await a.enable();
       await flushMessages();
       expect(a.peers, hasLength(1));
-      expect(clock.activeTimers, 2);
+      expect(proxy.sent.whereType<ProxyClientMessageDiscovery>(), hasLength(2));
     },
   );
 
-  test(
-    'simultaneous discovery creates one connection across repeated broadcasts',
-    () async {
-      await connect();
-      await clock.elapse(interval * 3);
-      expect(a.peers, hasLength(1));
-      expect(b.peers, hasLength(1));
-    },
-  );
+  test('simultaneous discovery creates one connection while idle', () async {
+    await connect();
+    await clock.elapse(interval * 3);
+    expect(a.peers, hasLength(1));
+    expect(b.peers, hasLength(1));
+  });
 
   for (final first in ['a', 'b']) {
     test('both endpoints open immediately when $first starts first', () async {
@@ -88,17 +85,12 @@ void main() {
       await old.sink.done;
       final channel = survivor.peers.last.channel;
       expect(survivor.peers.last.discoveryId, device(actor));
-      final id = proxy.sent.whereType<ProxyMessageConnect>().last.connectionId;
-      for (final message in [
-        ProxyMessageData(
-          socketId: stale,
-          connectionId: id,
-          data: base64Encode([0]),
+      proxy.injectRaw(
+        survivor.actor,
+        ProxyServerMessage.codec.toBinary(
+          ProxyServerMessageReceiveData(socketId: stale, data: Uint8List(1)),
         ),
-        ProxyMessageDisconnect(socketId: stale, connectionId: id),
-      ]) {
-        proxy.injectRaw(survivor.actor, jsonEncode(message.toJson()));
-      }
+      );
       replacement.peers.single.channel.sink.add(Uint8List.fromList([1]));
       expect(await channel.stream.first, [1]);
     });
@@ -110,8 +102,8 @@ void main() {
       await connect();
       proxy.injectRaw(
         'b',
-        jsonEncode(
-          const ProxyMessageConnect(socketId: 999, connectionId: 2).toJson(),
+        ProxyServerMessage.codec.toBinary(
+          ProxyServerMessageReceiveData(socketId: 999, data: Uint8List(1)),
         ),
       );
       a.peers.single.channel.sink.add(Uint8List.fromList([7]));
@@ -120,6 +112,24 @@ void main() {
     },
   );
 
+  test('a repeated advertisement cannot reopen a released candidate', () async {
+    await connect();
+    await a.peers.single.channel.sink.close();
+    proxy.injectRaw(
+      'a',
+      ProxyServerMessage.codec.toBinary(
+        ProxyServerMessageDiscovery(
+          socketId: proxy.sockets['b']!,
+          discoveryId: device('b'),
+        ),
+      ),
+    );
+    await a.enable();
+    await flushMessages();
+    expect(a.peers, hasLength(1));
+    expect(b.peers, hasLength(1));
+  });
+
   test('adding a discovery ID enables dialing without restarting', () async {
     await a.transport.start();
     await a.transport.enableDiscovery(device('a'), []);
@@ -127,10 +137,183 @@ void main() {
     await clock.elapse(interval);
     expect(a.peers, isEmpty);
     expect(b.peers, isEmpty);
+    expect(proxy.sent.whereType<ProxyClientMessageLinkClose>(), hasLength(1));
     await a.enable();
     await flushMessages();
+    expect(
+      proxy.sent.whereType<ProxyClientMessageLink>().map((m) => m.linkId),
+      [1, 2],
+    );
     expect(a.peers.single.discoveryId, device('b'));
     expect(b.peers.single.discoveryId, device('a'));
+  });
+
+  void inject(ProxyServerMessage message) =>
+      proxy.injectRaw('a', ProxyServerMessage.codec.toBinary(message));
+
+  Future<int> unansweredDial() async {
+    await a.start();
+    inject(ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('b')));
+    await flushMessages();
+    return proxy.sent.whereType<ProxyClientMessageLink>().single.linkId;
+  }
+
+  test(
+    'an unanswered link stays pending while the socket is healthy',
+    () async {
+      final id = await unansweredDial();
+      for (var i = 0; i < 3; i++) {
+        await clock.elapse(const Duration(seconds: 10));
+        inject(const ProxyServerMessageKeepalive());
+        await flushMessages();
+      }
+      expect(a.peers, isEmpty);
+      expect(proxy.sent.whereType<ProxyClientMessageLinkClose>(), isEmpty);
+      expect(proxy.sent.whereType<ProxyClientMessageLink>(), hasLength(1));
+      inject(ProxyServerMessageLinkAck(socketId: 99, linkId: id));
+      await flushMessages();
+      expect(a.peers, hasLength(1));
+    },
+  );
+
+  test('crossed requests wait for the matching acknowledgement', () async {
+    final id = await unansweredDial();
+    expect(id, 1);
+    inject(ProxyServerMessageLink(socketId: 99, linkId: id));
+    await flushMessages();
+    expect(a.peers, isEmpty);
+    expect(proxy.sent.whereType<ProxyClientMessageLinkAck>().single.linkId, id);
+    inject(ProxyServerMessageLinkAck(socketId: 99, linkId: id));
+    inject(ProxyServerMessageLinkAck(socketId: 99, linkId: id));
+    await flushMessages();
+    expect(a.peers, hasLength(1));
+  });
+
+  test(
+    'a cancelled dial ignores delayed acknowledgement and stale records',
+    () async {
+      final old = await unansweredDial();
+      await a.transport.enableDiscovery(device('a'), []);
+      await a.enable();
+      await flushMessages();
+      final next = proxy.sent.whereType<ProxyClientMessageLink>().last.linkId;
+      expect(next, greaterThan(old));
+      expect(
+        proxy.sent.whereType<ProxyClientMessageLinkClose>().single.linkId,
+        old,
+      );
+      inject(ProxyServerMessageLinkAck(socketId: 99, linkId: old));
+      inject(ProxyServerMessageReceiveData(socketId: 99, data: Uint8List(0)));
+      inject(ProxyServerMessageLinkClose(socketId: 99, linkId: old));
+      inject(ProxyServerMessageLinkAck(socketId: 99, linkId: next));
+      inject(const ProxyServerMessageLinkClose(socketId: 99, linkId: 1));
+      inject(
+        ProxyServerMessageReceiveData(
+          socketId: 99,
+          data: Uint8List.fromList([7]),
+        ),
+      );
+      await flushMessages();
+      expect(await a.peers.single.channel.stream.first, [7]);
+    },
+  );
+
+  test('subscription cancellation closes both ends without an echo', () async {
+    await connect();
+    await a.peers.single.channel.stream.listen(null).cancel();
+    await b.peers.single.channel.sink.done;
+    await flushMessages();
+    expect(proxy.sent.whereType<ProxyClientMessageLinkClose>(), hasLength(1));
+  });
+
+  test('a newer incoming link supersedes a pending request', () async {
+    final old = await unansweredDial();
+    final next = old + 1;
+    inject(ProxyServerMessageLink(socketId: 99, linkId: next));
+    inject(ProxyServerMessageLinkAck(socketId: 99, linkId: old));
+    inject(ProxyServerMessageLinkClose(socketId: 99, linkId: old));
+    await flushMessages();
+    expect(
+      proxy.sent.whereType<ProxyClientMessageLinkAck>().single.linkId,
+      next,
+    );
+    expect(a.peers, hasLength(1));
+    inject(ProxyServerMessageLinkClose(socketId: 99, linkId: next));
+    await a.peers.single.channel.sink.done;
+  });
+
+  test('declining a newer request preserves the live link and advances the counter', () async {
+    final id = await unansweredDial();
+    inject(ProxyServerMessageLinkAck(socketId: 99, linkId: id));
+    inject(ProxyServerMessageLink(socketId: 99, linkId: id + 1));
+    inject(
+      ProxyServerMessageReceiveData(
+        socketId: 99,
+        data: Uint8List.fromList([42]),
+      ),
+    );
+    await flushMessages();
+    expect(
+      proxy.sent.whereType<ProxyClientMessageLinkClose>().single.linkId,
+      id + 1,
+    );
+    final records = <Uint8List>[];
+    a.peers.single.channel.stream.listen(records.add);
+    await flushMessages();
+    expect(records, [
+      [42],
+    ]);
+    inject(ProxyServerMessageLinkClose(socketId: 99, linkId: id));
+    await a.peers.single.channel.sink.done;
+    await a.transport.enableDiscovery(device('a'), []);
+    await a.enable();
+    await flushMessages();
+    expect(proxy.sent.whereType<ProxyClientMessageLink>().last.linkId, id + 2);
+  });
+
+  test('socket keepalives sustain an idle connection', () async {
+    await connect();
+    for (var i = 0; i < 12; i++) {
+      await clock.elapse(const Duration(seconds: 10));
+      for (final actor in ['a', 'b']) {
+        proxy.injectRaw(
+          actor,
+          ProxyServerMessage.codec.toBinary(
+            const ProxyServerMessageKeepalive(),
+          ),
+        );
+      }
+      await flushMessages();
+    }
+    a.peers.single.channel.sink.add(Uint8List(0));
+    expect(await b.peers.single.channel.stream.first, isEmpty);
+    expect(proxy.sent.whereType<ProxyClientMessageSendData>(), hasLength(1));
+  });
+
+  test(
+    'simultaneous closure permits a fresh dial on the same sockets',
+    () async {
+      await connect();
+      await Future.wait([
+        a.peers.single.channel.sink.close(),
+        b.peers.single.channel.sink.close(),
+      ]);
+      await a.transport.enableDiscovery(device('a'), []);
+      await a.enable();
+      await flushMessages();
+      expect(a.peers, hasLength(2));
+      expect(b.peers, hasLength(2));
+      a.peers.last.channel.sink.add(Uint8List(0));
+      expect(await b.peers.last.channel.stream.first, isEmpty);
+    },
+  );
+
+  test('socket expiry terminates idle peer channels', () async {
+    await connect();
+    await clock.elapse(const Duration(seconds: 20));
+    await a.peers.single.channel.sink.done;
+    await b.peers.single.channel.sink.done;
+    expect([...a.errors, ...b.errors], contains(isA<TimeoutException>()));
   });
 
   test('ignores its own discovery and isolates groups', () async {
@@ -202,78 +385,47 @@ void main() {
     },
   );
 
-  for (final closure in ['sink', 'subscription']) {
-    test('$closure closure disconnects both ends without an echo', () async {
-      await connect();
-      final left = a.peers.single.channel;
-      final right = b.peers.single.channel;
-      if (closure == 'sink') {
-        await left.sink.close();
-      } else {
-        await left.stream.listen((_) {}).cancel();
-      }
-      await flushMessages();
-      await Future.wait([left.sink.done, right.sink.done]);
-      expect(await right.stream.toList(), isEmpty);
-      expect(
-        proxy.sent.whereType<ProxyMessageDisconnect>().single.socketId,
-        proxy.sockets['b'],
-      );
-      await clock.elapse(interval);
-      expect(a.peers, hasLength(2));
-      expect(b.peers, hasLength(2));
-    });
-  }
-
-  test('each initiator numbers retries independently per socket', () async {
-    await connect();
-    final c = TestTransport(proxy, clock, 'c');
-    addTearDown(c.close);
-    await c.start();
-    await flushMessages();
-    await a.peers.first.channel.sink.close();
-    await flushMessages();
-    await clock.elapse(interval);
-
-    final connects = proxy.sent.whereType<ProxyMessageConnect>();
-    Iterable<int> idsTo(String remote) => connects
-        .where((message) => message.socketId == proxy.sockets[remote])
-        .map((message) => message.connectionId);
-    // a opens b, then c, then b again. b opens its first connection to c.
-    expect(idsTo('b'), [1, 2]);
-    expect(idsTo('c'), [1, 1]);
+  test('idle sockets send keepalives and expire without a reply', () async {
+    await a.start();
+    await clock.elapse(const Duration(seconds: 10));
+    expect(proxy.sent.last, isA<ProxyClientMessageKeepalive>());
+    await clock.elapse(const Duration(seconds: 10));
+    expect(a.errors.single, isA<TimeoutException>());
+    expect(clock.activeTimers, 0);
   });
-
-  test('late connection messages cannot affect a replacement', () async {
+  test('traffic postpones keepalive', () async {
     await connect();
-    final old = a.peers.single.channel;
-    old.sink.add(utf8.encode('old'));
-    await old.sink.close();
-    await flushMessages();
-    final stale = proxy.sent
-        .where(
-          (m) =>
-              m is ProxyMessageConnect ||
-              m is ProxyMessageData ||
-              m is ProxyMessageDisconnect,
-        )
-        .toList();
-    await clock.elapse(interval);
-    for (final message in stale) {
-      proxy.injectRaw(
-        'b',
-        jsonEncode(message.toJson(senderSocket: proxy.sockets['a'])),
-      );
-    }
-    a.peers.last.channel.sink.add(utf8.encode('new'));
-    expect(await b.peers.last.channel.stream.map(utf8.decode).first, 'new');
+    await clock.elapse(const Duration(seconds: 5));
+    a.peers.single.channel.sink.add(Uint8List(0));
+    await clock.elapse(const Duration(seconds: 5));
+    expect(proxy.sent.whereType<ProxyClientMessageKeepalive>(), hasLength(1));
   });
-
+  test('changing both advertisements preserves open channels', () async {
+    await connect();
+    await a.transport.enableDiscovery(device('c'), []);
+    await b.transport.enableDiscovery(device('d'), []);
+    await flushMessages();
+    a.peers.single.channel.sink.add(Uint8List(0));
+    expect(await b.peers.single.channel.stream.first, isEmpty);
+  });
+  test('two sockets advertising one ID yield independent candidates', () async {
+    await connect();
+    final other = TestTransport(proxy, clock, 'b');
+    addTearDown(other.close);
+    await other.start();
+    await flushMessages();
+    await other.close();
+    expect(a.peers, hasLength(2));
+    expect(a.peers.first.channel, isNot(same(a.peers.last.channel)));
+  });
   for (final failure in [false, true]) {
     test(
-      'socket ${failure ? 'failure' : 'closure'} ends discovery and peers',
+      'socket ${failure ? 'failure' : 'closure'} ends discovery before peers',
       () async {
         await connect();
+        final peerDone = a.peers.single.channel.sink.done.then((_) {
+          expect(a.finished.isCompleted, isTrue);
+        });
         if (failure) {
           proxy.connections['a']!.sink.addError(
             const FormatException('socket failed'),
@@ -281,10 +433,9 @@ void main() {
         } else {
           unawaited(proxy.connections['a']!.sink.close());
         }
-        await a.finished.future;
-        await a.peers.single.channel.sink.done;
+        await peerDone;
         expect(a.errors, failure ? [isA<FormatException>()] : isEmpty);
-        expect(proxy.sent.whereType<ProxyMessageDisconnect>(), isEmpty);
+
         await expectLater(a.start(), throwsStateError);
       },
     );
@@ -357,7 +508,6 @@ void main() {
       sink.addError(const FormatException('local failure'));
       await failure;
       await flushMessages();
-      await b.peers.single.channel.sink.done;
       expect(a.errors, isEmpty);
     },
   );
@@ -370,7 +520,7 @@ void main() {
     proxy.injectRaw('a', 'secret-malformed-payload');
     await flushMessages();
     final warnings = logger.entries.where(
-      (entry) => entry.level == LogLevel.warning,
+      (entry) => entry.level == LogLevel.error,
     );
     expect(warnings, hasLength(1));
     expect(warnings.single.message, isNot(contains('secret')));

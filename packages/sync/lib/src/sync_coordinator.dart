@@ -89,10 +89,10 @@ class SyncCoordinator {
   Future<void> close() {
     if (_closed) return Future<void>.value();
     _closed = true;
-    if (_newPeers case final peers?) _cleanup(peers.cancel);
     for (final peer in _peers.values.toList()) {
-      peer.close(notify: true);
+      peer.close(notify: peer.current);
     }
+    if (_newPeers case final peers?) _cleanup(peers.cancel);
     return Future<void>.value();
   }
 

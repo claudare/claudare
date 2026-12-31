@@ -4,7 +4,7 @@ A single threaded development server for WebSocket proxy replication.
 `GET /health` provides a health check. You cannot not run multiple instances of
 this server.
 
-The server does not provide authentication or encryption.
+Each access group supports up to eight simultaneous connections.
 
 Nightly downloads are available from [Proxy releases][releases].
 

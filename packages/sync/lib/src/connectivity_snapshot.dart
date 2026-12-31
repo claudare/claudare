@@ -9,7 +9,7 @@ enum ConnectionState { idle, connecting, connected, reconnecting, closed }
 class ConnectivitySnapshot {
   final ConnectionState connection;
 
-  /// Admitted actors with an open peer connection, listed once.
+  /// Enrolled peers with an open connection, listed once.
   final List<PublicKey> activePeers;
   final String? lastFailure;
 

@@ -1,68 +1,57 @@
-import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:id_generator/uuid.dart';
 import 'package:test/test.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 
 void main() {
-  const id = '00000000-0000-4000-8000-000000000001';
-  for (final (description, json) in <(String, Object?)>[
-    ('non-object', []),
-    ('invalid discovery ID', {'type': 'discovery', 'discoveryId': 'abc'}),
-    ('missing socket ID', {'type': 'connectRequest', 'discoveryId': id}),
-    ('missing destination', {'type': 'discovery'}),
-    ('missing connection ID', {'type': 'connect', 'socketId': 1}),
-    (
-      'zero connection ID',
-      {'type': 'connect', 'socketId': 1, 'connectionId': 0},
-    ),
-    (
-      'invalid payload',
-      {'type': 'data', 'socketId': 1, 'connectionId': 1, 'data': 42},
-    ),
+  final id = Uuid4.staticValue(1);
+  final data = Uint8List.fromList([0, 255, 1]);
+  final client = ProxyClientMessage.codec;
+  final server = ProxyServerMessage.codec;
+  for (final message in <ProxyClientMessage>[
+    const ProxyClientMessageKeepalive(),
+    const ProxyClientMessageLink(socketId: 300, linkId: 512),
+    const ProxyClientMessageLinkAck(socketId: 300, linkId: 512),
+    const ProxyClientMessageLinkClose(socketId: 300, linkId: 512),
+    const ProxyClientMessageWithdraw(),
+    ProxyClientMessageDiscovery(discoveryId: id),
+    ProxyClientMessageSendData(socketId: 256, data: data),
   ]) {
-    test('$description throws FormatException', () {
-      expect(() => ProxyMessage.fromJson(json), throwsFormatException);
+    test('${message.runtimeType} survives a binary round trip', () {
+      final bytes = client.toBinary(message);
+      final decoded = client.fromBinary(bytes);
+      expect(decoded.runtimeType, message.runtimeType);
+      expect(client.toBinary(decoded), bytes);
     });
   }
-
-  for (final original in const [
-    ProxyMessageDiscovery(discoveryId: id, socketId: 1),
-    ProxyMessageConnectRequest(socketId: 1),
-    ProxyMessageConnect(socketId: 1, connectionId: 1),
-    ProxyMessageData(socketId: 1, connectionId: 1, data: 'AA=='),
-    ProxyMessageDisconnect(socketId: 1, connectionId: 1),
+  for (final message in <ProxyServerMessage>[
+    const ProxyServerMessageKeepalive(),
+    const ProxyServerMessageLink(socketId: 300, linkId: 512),
+    const ProxyServerMessageLinkAck(socketId: 300, linkId: 512),
+    const ProxyServerMessageLinkClose(socketId: 300, linkId: 512),
+    const ProxyServerMessageWithdraw(socketId: 255),
+    const ProxyServerMessageLeft(socketId: 2),
+    ProxyServerMessageDiscovery(socketId: 3, discoveryId: id),
+    ProxyServerMessageReceiveData(socketId: 256, data: data),
   ]) {
-    test('${original.toJson()} survives a JSON round trip', () {
-      final decoded = ProxyMessage.fromJson(
-        jsonDecode(jsonEncode(original.toJson())) as Map<String, dynamic>,
-      );
-
-      expect(
-        original.toJson().containsKey('discoveryId'),
-        original is ProxyMessageDiscovery,
-      );
-      expect(decoded.runtimeType, original.runtimeType);
-      expect(decoded.toJson(), original.toJson());
+    test('${message.runtimeType} survives a binary round trip', () {
+      final bytes = server.toBinary(message);
+      final decoded = server.fromBinary(bytes);
+      expect(decoded.runtimeType, message.runtimeType);
+      expect(server.toBinary(decoded), bytes);
     });
   }
-
-  test('missing message type throws FormatException', () {
-    expect(
-      () => ProxyMessage.fromJson({'socketId': 1, 'data': 'payload'}),
-      throwsFormatException,
-    );
-  });
-
-  for (final type in [null, 'unknown', 1]) {
-    test('unsupported message type $type throws FormatException', () {
-      expect(
-        () => ProxyMessage.fromJson({
-          'type': type,
-          'socketId': 1,
-          'data': 'payload',
-        }),
-        throwsFormatException,
-      );
+  for (final frame in [
+    [255],
+    [1, 1],
+    [0, 0],
+    [2, 128],
+  ]) {
+    test('invalid frame $frame is rejected', () {
+      final bytes = Uint8List.fromList(frame);
+      expect(() => client.fromBinary(bytes), throwsFormatException);
+      expect(() => server.fromBinary(bytes), throwsFormatException);
     });
   }
 }

@@ -6,10 +6,11 @@ import 'package:stream_channel/stream_channel.dart';
 /// Returns null while no transport is configured.
 typedef TransportFactory = Transport? Function();
 
-/// A provisional channel identified by the remote peer's discovery ID.
+/// An established bidirectional connection identified by the remote discovery ID.
 ///
-/// Each channel event carries one whole protocol record in order.
-/// Close the sink to retire the connection.
+/// Each event carries one whole binary record in order. Closing the sink
+/// or cancelling the subscription terminates both endpoints. The transport
+/// detects connection loss and completes the stream and sink.done.
 class CandidateConnection {
   final Uuid4 discoveryId;
   final StreamChannel<Uint8List> channel;
@@ -40,9 +41,11 @@ abstract interface class Transport {
   Stream<CandidateConnection> get candidateConnections;
 
   /// Enables advertising, search, and automatic dialing.
-  /// Advertises [ownDiscoveryId] and dials peers in [peerDiscoveryIds].
-  /// Repeated calls replace the peer filter. The local ID stays fixed for
-  /// the lifetime of this transport.
+  /// Advertises [ownDiscoveryId]. Only dial or accept new connections for
+  /// [peerDiscoveryIds]. Transports can filter before opening a channel.
+  /// Repeated calls replace both the advertisement and peer filter.
+  /// Existing channels survive changes. Several endpoints may advertise
+  /// the same ID. Both endpoints must accept a new connection.
   Future<void> enableDiscovery(
     Uuid4 ownDiscoveryId,
     List<Uuid4> peerDiscoveryIds,

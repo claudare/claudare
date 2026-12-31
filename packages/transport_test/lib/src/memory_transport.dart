@@ -24,12 +24,12 @@ class MemoryTransportNetwork {
     _active[transport.actor] = transport;
   }
 
-  void _discover(MemoryTransport transport) {
+  void _discover(MemoryTransport transport, Set<Uuid4> renewed) {
     for (final peer in _active.values) {
       if (identical(peer, transport) ||
           !peer._discovering ||
           !peer._allowed.contains(transport._own) ||
-          !transport._allowed.contains(peer._own) ||
+          !renewed.contains(peer._own) ||
           transport._connections.containsKey(peer.actor)) {
         continue;
       }
@@ -75,13 +75,14 @@ class MemoryTransport implements Transport {
     List<Uuid4> peerDiscoveryIds,
   ) async {
     if (!_started || _closed) throw StateError('Transport is not ready');
-    if (_own != null && _own != ownDiscoveryId) {
-      throw StateError('Discovery ID changed');
-    }
+    final next = peerDiscoveryIds.toSet();
+    final renewed = _discovering && _own == ownDiscoveryId
+        ? next.difference(_allowed)
+        : next;
     _own = ownDiscoveryId;
-    _allowed = peerDiscoveryIds.toSet();
+    _allowed = next;
     _discovering = true;
-    _network._discover(this);
+    _network._discover(this, renewed);
   }
 
   @override
@@ -118,7 +119,7 @@ class MemoryTransport implements Transport {
     _connections.clear();
     unawaited(_peers.close());
     return _closing = Future.wait(
-      connections.map((connection) => connection.close()),
+      connections.map((connection) => connection.closeFrom(this)),
     ).then<void>((_) => _done.complete());
   }
 }
@@ -128,7 +129,6 @@ class _MemoryConnection {
   final MemoryTransport second;
   late final CandidateConnection _firstPeer;
   late final CandidateConnection _secondPeer;
-  Future<void>? _closing;
 
   _MemoryConnection(this.first, this.second) {
     final pair = createMemoryPeerPair(first._own!, second._own!);
@@ -143,25 +143,22 @@ class _MemoryConnection {
   CandidateConnection peerFor(MemoryTransport transport) =>
       identical(transport, first) ? _firstPeer : _secondPeer;
 
-  void _closed(Object? _) => unawaited(close());
+  void _closed(Object? _) => _detach();
 
-  void _failed(Object _, StackTrace _) => unawaited(close());
+  void _failed(Object _, StackTrace _) => _detach();
 
-  Future<void> close() {
-    if (_closing != null) return _closing!;
-    _closing = Future<void>.value();
+  void _detach() {
     first._detach(second, this);
     second._detach(first, this);
-    unawaited(_closeSink(_firstPeer));
-    unawaited(_closeSink(_secondPeer));
-    return _closing!;
   }
 
-  Future<void> _closeSink(CandidateConnection peer) async {
+  Future<void> closeFrom(MemoryTransport transport) async {
+    _detach();
+    // The pair delivers remote closure after any queued records.
     try {
-      await peer.channel.sink.close();
+      await peerFor(transport).channel.sink.close();
     } on Exception {
-      // The other endpoint still receives closure from the first sink.
+      // The sink has already reported its failure.
     }
   }
 }

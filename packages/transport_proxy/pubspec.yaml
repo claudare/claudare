@@ -11,6 +11,7 @@ dependencies:
   claudare_logging: ^1.0.0
   id_generator: ^1.0.0
   pro_binary: ^6.1.1
+  pro_binary_ext: ^1.0.0
   stream_channel: ^2.1.4
   transport: ^1.0.0
   web_socket_channel: ^3.0.3
