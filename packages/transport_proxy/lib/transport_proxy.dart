@@ -1,5 +1,6 @@
 library;
 
+export 'src/direct_message.dart';
 export 'src/proxy_client_message.dart';
 export 'src/proxy_close_reason.dart';
 export 'src/proxy_config.dart';

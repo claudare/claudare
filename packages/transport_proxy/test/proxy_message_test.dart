@@ -11,12 +11,9 @@ void main() {
   final server = ProxyServerMessage.codec;
   for (final message in <ProxyClientMessage>[
     const ProxyClientMessageKeepalive(),
-    const ProxyClientMessageLink(socketId: 300, linkId: 512),
-    const ProxyClientMessageLinkAck(socketId: 300, linkId: 512),
-    const ProxyClientMessageLinkClose(socketId: 300, linkId: 512),
     const ProxyClientMessageWithdraw(),
     ProxyClientMessageDiscovery(discoveryId: id),
-    ProxyClientMessageSendData(socketId: 256, data: data),
+    ProxyClientMessageDirect(socketId: 256, data: data),
   ]) {
     test('${message.runtimeType} survives a binary round trip', () {
       final bytes = client.toBinary(message);
@@ -27,19 +24,44 @@ void main() {
   }
   for (final message in <ProxyServerMessage>[
     const ProxyServerMessageKeepalive(),
-    const ProxyServerMessageLink(socketId: 300, linkId: 512),
-    const ProxyServerMessageLinkAck(socketId: 300, linkId: 512),
-    const ProxyServerMessageLinkClose(socketId: 300, linkId: 512),
     const ProxyServerMessageWithdraw(socketId: 255),
     const ProxyServerMessageLeft(socketId: 2),
     ProxyServerMessageDiscovery(socketId: 3, discoveryId: id),
-    ProxyServerMessageReceiveData(socketId: 256, data: data),
+    ProxyServerMessageDirect(socketId: 256, data: data),
   ]) {
     test('${message.runtimeType} survives a binary round trip', () {
       final bytes = server.toBinary(message);
       final decoded = server.fromBinary(bytes);
       expect(decoded.runtimeType, message.runtimeType);
       expect(server.toBinary(decoded), bytes);
+    });
+  }
+  final direct = DirectMessage.codec;
+  for (final (name, message) in <(String, DirectMessage)>[
+    ('dial', const DirectMessageDial(dialId: 512)),
+    ('accept', const DirectMessageAccept(dialId: 512)),
+    ('close', const DirectMessageClose(dialId: 512)),
+    ('data', DirectMessageData(data: data)),
+  ]) {
+    test('$name survives a binary round trip', () {
+      final bytes = direct.toBinary(message);
+      final decoded = direct.fromBinary(bytes);
+      expect(decoded.runtimeType, message.runtimeType);
+      expect(direct.toBinary(decoded), bytes);
+    });
+  }
+  for (final frame in [
+    <int>[],
+    [255],
+    [0, 128],
+    [1, 128],
+    [2, 128],
+  ]) {
+    test('invalid direct message $frame is rejected', () {
+      expect(
+        () => direct.fromBinary(Uint8List.fromList(frame)),
+        throwsFormatException,
+      );
     });
   }
   for (final frame in [

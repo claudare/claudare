@@ -71,6 +71,9 @@ class TestProxy {
   final connections = <String, StreamChannel<Object?>>{};
   final sockets = <String, int>{};
   final sent = <ProxyClientMessage>[];
+  Iterable<DirectMessage> get direct => sent
+      .whereType<ProxyClientMessageDirect>()
+      .map((message) => DirectMessage.codec.fromBinary(message.data));
   final _ids = <int, Uuid4>{};
   final _routes = <(String, int), StreamChannel<Object?>>{};
   Future<StreamChannel<Object?>> open(
@@ -121,9 +124,11 @@ class TestProxy {
           case ProxyClientMessageWithdraw():
             _ids.remove(socket);
             broadcast(ProxyServerMessageWithdraw(socketId: socket));
-          case ProxyClientDirectMessage(:final socketId):
+          case ProxyClientMessageDirect(:final socketId, :final data):
             _routes[(group, socketId)]?.sink.add(
-              ProxyServerMessage.codec.toBinary(m.forward(socket)),
+              ProxyServerMessage.codec.toBinary(
+                ProxyServerMessageDirect(socketId: socket, data: data),
+              ),
             );
           case ProxyClientMessageKeepalive():
             break;
@@ -176,9 +181,13 @@ class TestTransport {
     );
   }
 
-  Future<void> start() async {
+  Future<void> start({bool dial = true}) async {
     await transport.start();
-    await enable();
+    if (dial) {
+      await enable();
+    } else {
+      await transport.enableDiscovery(device(actor), []);
+    }
   }
 
   Future<void> enable() => transport.enableDiscovery(

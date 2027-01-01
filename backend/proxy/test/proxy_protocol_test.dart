@@ -64,11 +64,11 @@ void main() {
       await transport.start();
     }
     await hub.enableDiscovery(a, [b, c]);
-    await first.enableDiscovery(b, [a]);
+    await first.enableDiscovery(b, []);
     expect(await channels.moveNext(), isTrue);
     expect(await paired.moveNext(), isTrue);
     final original = channels.current;
-    await second.enableDiscovery(c, [a]);
+    await second.enableDiscovery(c, []);
     expect(await channels.moveNext(), isTrue);
     final other = channels.current;
     await original.channel.sink.close();
@@ -101,7 +101,7 @@ void main() {
     await survivor.enableDiscovery(a, [b]);
     final first = create();
     await first.start();
-    await first.enableDiscovery(b, [a]);
+    await first.enableDiscovery(b, []);
     expect(await channels.moveNext(), isTrue);
     final original = channels.current;
     await first.close();
@@ -109,7 +109,7 @@ void main() {
     final next = create();
     final receiver = next.candidateConnections.first;
     await next.start();
-    await next.enableDiscovery(b, [a]);
+    await next.enableDiscovery(b, []);
     expect(await channels.moveNext(), isTrue);
     channels.current.channel.sink.add(Uint8List.fromList([0, 255]));
     expect(await (await receiver).channel.stream.first, [0, 255]);
@@ -145,6 +145,25 @@ void main() {
       );
     },
   );
+  test(
+    'direct payloads are forwarded unchanged with the source socket ID',
+    () async {
+      final sender = await join();
+      final receiver = await join();
+      sender.advertise(a);
+      final source = await receiver.discovery();
+      receiver.advertise(b);
+      final target = await sender.discovery();
+      final unknown = Uint8List.fromList([255, 0, 1, 128]);
+      sender.send(
+        ProxyClientMessageDirect(socketId: target.socketId, data: unknown),
+      );
+      final frame = await receiver.receive() as ProxyServerMessageDirect;
+      expect(frame.socketId, source.socketId);
+      expect(frame.data, unknown);
+    },
+  );
+
   test('stale destinations cannot reach replacement sockets', () async {
     final sender = await join();
     final receiver = await join();
@@ -161,7 +180,7 @@ void main() {
     final source = await replacement.discovery();
     sender.data(old.socketId, 1);
     sender.data(current.socketId, 2);
-    final frame = await replacement.receive() as ProxyServerMessageReceiveData;
+    final frame = await replacement.receive() as ProxyServerMessageDirect;
     expect(frame.socketId, source.socketId);
     expect(frame.data, [2]);
   });
@@ -215,7 +234,7 @@ class _ProxyClient {
   void advertise(Uuid4 id) =>
       send(ProxyClientMessageDiscovery(discoveryId: id));
   void data(int socketId, int value) => send(
-    ProxyClientMessageSendData(
+    ProxyClientMessageDirect(
       socketId: socketId,
       data: Uint8List.fromList([value]),
     ),

@@ -39,7 +39,7 @@ void main() {
     'discovery is initially off and enabling it twice publishes once',
     () async {
       await a.transport.start();
-      await b.start();
+      await b.start(dial: false);
       await clock.elapse(interval);
       expect(a.peers, isEmpty);
       expect(b.peers, isEmpty);
@@ -58,6 +58,16 @@ void main() {
     expect(b.peers, hasLength(1));
     expect(a.peers.single.peerDiscoveryId, device('b'));
     expect(b.peers.single.isInitiator, isFalse);
+    a.peers.single.channel.sink.add(utf8.encode('a to b'));
+    b.peers.single.channel.sink.add(utf8.encode('b to a'));
+    expect(
+      await b.peers.single.channel.stream.map(utf8.decode).first,
+      'a to b',
+    );
+    expect(
+      await a.peers.single.channel.stream.map(utf8.decode).first,
+      'b to a',
+    );
   });
 
   for (final first in ['a', 'b']) {
@@ -66,8 +76,8 @@ void main() {
       await flushMessages();
       await (first == 'a' ? b : a).start();
       await flushMessages();
-      expect(a.peers, hasLength(1));
-      expect(b.peers, hasLength(1));
+      expect(a.peers.single.peerDiscoveryId, device('b'));
+      expect(b.peers.single.isInitiator, isFalse);
     });
   }
 
@@ -81,7 +91,7 @@ void main() {
       await previous.close();
       final replacement = TestTransport(proxy, clock, actor);
       addTearDown(replacement.close);
-      await replacement.start();
+      await replacement.start(dial: actor == 'a');
       await flushMessages();
       expect(survivor.peers, hasLength(2));
       await old.sink.done;
@@ -93,7 +103,12 @@ void main() {
       proxy.injectRaw(
         survivor.actor,
         ProxyServerMessage.codec.toBinary(
-          ProxyServerMessageReceiveData(socketId: stale, data: Uint8List(1)),
+          ProxyServerMessageDirect(
+            socketId: stale,
+            data: DirectMessage.codec.toBinary(
+              DirectMessageData(data: Uint8List(1)),
+            ),
+          ),
         ),
       );
       replacement.peers.single.channel.sink.add(Uint8List.fromList([1]));
@@ -108,7 +123,12 @@ void main() {
       proxy.injectRaw(
         'b',
         ProxyServerMessage.codec.toBinary(
-          ProxyServerMessageReceiveData(socketId: 999, data: Uint8List(1)),
+          ProxyServerMessageDirect(
+            socketId: 999,
+            data: DirectMessage.codec.toBinary(
+              DirectMessageData(data: Uint8List(1)),
+            ),
+          ),
         ),
       );
       a.peers.single.channel.sink.add(Uint8List.fromList([7]));
@@ -142,7 +162,7 @@ void main() {
     await flushMessages();
     expect(a.peers.single.isInitiator, isFalse);
     expect(b.peers.single.peerDiscoveryId, device('a'));
-    expect(proxy.sent.whereType<ProxyClientMessageLink>(), hasLength(1));
+    expect(proxy.direct.whereType<DirectMessageDial>(), hasLength(1));
   });
 
   test('adding a discovery ID enables dialing without restarting', () async {
@@ -155,7 +175,7 @@ void main() {
     expect(b.peers, isEmpty);
     await a.enable();
     await flushMessages();
-    expect(proxy.sent.whereType<ProxyClientMessageLink>(), hasLength(1));
+    expect(proxy.direct.whereType<DirectMessageDial>(), hasLength(1));
     expect(a.peers.single.peerDiscoveryId, device('b'));
     expect(b.peers.single.isInitiator, isFalse);
   });
@@ -163,113 +183,116 @@ void main() {
   void inject(ProxyServerMessage message) =>
       proxy.injectRaw('a', ProxyServerMessage.codec.toBinary(message));
 
-  test('an incoming link needs no prior advertisement', () async {
+  void direct(DirectMessage message) => inject(
+    ProxyServerMessageDirect(
+      socketId: 99,
+      data: DirectMessage.codec.toBinary(message),
+    ),
+  );
+
+  test('an incoming dial needs no prior advertisement', () async {
     await a.start();
-    inject(const ProxyServerMessageLink(socketId: 99, linkId: 1));
+    direct(const DirectMessageDial(dialId: 1));
     await flushMessages();
     expect(a.peers.single.isInitiator, isFalse);
+    expect(proxy.direct.whereType<DirectMessageAccept>().single.dialId, 1);
     expect(
-      proxy.sent.whereType<ProxyClientMessageLinkAck>().single.socketId,
+      proxy.sent.whereType<ProxyClientMessageDirect>().single.socketId,
       99,
     );
   });
 
   test(
-    'a dial after discovery resumes advances past a declined link',
+    'a dial after discovery resumes advances past a declined dial',
     () async {
       await a.start();
       await a.transport.disableDiscovery();
       inject(
         ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('b')),
       );
-      inject(const ProxyServerMessageLink(socketId: 99, linkId: 1));
+      direct(const DirectMessageDial(dialId: 1));
       await flushMessages();
       expect(a.peers, isEmpty);
-      expect(
-        proxy.sent.whereType<ProxyClientMessageLinkClose>().single.linkId,
-        1,
-      );
+      expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, 1);
       await a.enable();
       await flushMessages();
-      expect(proxy.sent.whereType<ProxyClientMessageLink>().single.linkId, 2);
+      expect(proxy.direct.whereType<DirectMessageDial>().single.dialId, 2);
     },
   );
-
-  test('crossed dials with identical discovery IDs close the link', () async {
-    await a.start();
-    inject(ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('a')));
-    inject(const ProxyServerMessageLink(socketId: 99, linkId: 1));
-    inject(const ProxyServerMessageLinkAck(socketId: 99, linkId: 1));
-    await flushMessages();
-    expect(a.peers, isEmpty);
-    expect(
-      proxy.sent.whereType<ProxyClientMessageLinkClose>().single.linkId,
-      1,
-    );
-  });
 
   Future<int> unansweredDial() async {
     await a.start();
     inject(ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('b')));
     await flushMessages();
-    return proxy.sent.whereType<ProxyClientMessageLink>().single.linkId;
+    return proxy.direct.whereType<DirectMessageDial>().single.dialId;
+  }
+
+  Future<void> advanceWithHeartbeat() async {
+    await clock.elapse(const Duration(seconds: 10));
+    inject(const ProxyServerMessageKeepalive());
+    await flushMessages();
   }
 
   test(
-    'an unanswered link stays pending while the socket is healthy',
+    'an unanswered dial stays pending while the socket is healthy',
     () async {
       final id = await unansweredDial();
       for (var i = 0; i < 3; i++) {
-        await clock.elapse(const Duration(seconds: 10));
-        inject(const ProxyServerMessageKeepalive());
-        await flushMessages();
+        await advanceWithHeartbeat();
       }
       expect(a.peers, isEmpty);
-      expect(proxy.sent.whereType<ProxyClientMessageLinkClose>(), isEmpty);
-      expect(proxy.sent.whereType<ProxyClientMessageLink>(), hasLength(1));
-      inject(ProxyServerMessageLinkAck(socketId: 99, linkId: id));
+      expect(proxy.direct.whereType<DirectMessageClose>(), isEmpty);
+      expect(proxy.direct.whereType<DirectMessageDial>(), hasLength(1));
+      direct(DirectMessageAccept(dialId: id));
       await flushMessages();
       expect(a.peers, hasLength(1));
     },
   );
 
-  test('crossed requests wait for the matching acknowledgement', () async {
+  test('crossed dials wait for the matching acceptance', () async {
     final id = await unansweredDial();
     expect(id, 1);
-    inject(ProxyServerMessageLink(socketId: 99, linkId: id));
+    direct(DirectMessageDial(dialId: id));
     await flushMessages();
     expect(a.peers, isEmpty);
-    expect(proxy.sent.whereType<ProxyClientMessageLinkAck>().single.linkId, id);
-    inject(ProxyServerMessageLinkAck(socketId: 99, linkId: id));
-    inject(ProxyServerMessageLinkAck(socketId: 99, linkId: id));
+    expect(proxy.direct.whereType<DirectMessageAccept>().single.dialId, id);
+    direct(DirectMessageAccept(dialId: id));
+    direct(DirectMessageAccept(dialId: id));
     await flushMessages();
     expect(a.peers, hasLength(1));
   });
 
   test(
-    'a cancelled dial ignores delayed acknowledgement and stale records',
+    'crossed dials with identical discovery IDs close the connection',
+    () async {
+      await a.start();
+      inject(
+        ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('a')),
+      );
+      direct(const DirectMessageDial(dialId: 1));
+      direct(const DirectMessageAccept(dialId: 1));
+      await flushMessages();
+      expect(a.peers, isEmpty);
+      expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, 1);
+    },
+  );
+
+  test(
+    'a cancelled dial ignores delayed acceptance and stale records',
     () async {
       final old = await unansweredDial();
       await a.transport.enableDiscovery(device('a'), []);
       await a.enable();
       await flushMessages();
-      final next = proxy.sent.whereType<ProxyClientMessageLink>().last.linkId;
+      final next = proxy.direct.whereType<DirectMessageDial>().last.dialId;
       expect(next, greaterThan(old));
-      expect(
-        proxy.sent.whereType<ProxyClientMessageLinkClose>().single.linkId,
-        old,
-      );
-      inject(ProxyServerMessageLinkAck(socketId: 99, linkId: old));
-      inject(ProxyServerMessageReceiveData(socketId: 99, data: Uint8List(0)));
-      inject(ProxyServerMessageLinkClose(socketId: 99, linkId: old));
-      inject(ProxyServerMessageLinkAck(socketId: 99, linkId: next));
-      inject(const ProxyServerMessageLinkClose(socketId: 99, linkId: 1));
-      inject(
-        ProxyServerMessageReceiveData(
-          socketId: 99,
-          data: Uint8List.fromList([7]),
-        ),
-      );
+      expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, old);
+      direct(DirectMessageAccept(dialId: old));
+      direct(DirectMessageData(data: Uint8List(0)));
+      direct(DirectMessageClose(dialId: old));
+      direct(DirectMessageAccept(dialId: next));
+      direct(const DirectMessageClose(dialId: 1));
+      direct(DirectMessageData(data: Uint8List.fromList([7])));
       await flushMessages();
       expect(await a.peers.single.channel.stream.first, [7]);
     },
@@ -280,52 +303,70 @@ void main() {
     await a.peers.single.channel.stream.listen(null).cancel();
     await b.peers.single.channel.sink.done;
     await flushMessages();
-    expect(proxy.sent.whereType<ProxyClientMessageLinkClose>(), hasLength(1));
+    expect(proxy.direct.whereType<DirectMessageClose>(), hasLength(1));
   });
 
-  test('a newer incoming link supersedes a pending request', () async {
+  test('a newer incoming dial supersedes a pending request', () async {
     final old = await unansweredDial();
     final next = old + 1;
-    inject(ProxyServerMessageLink(socketId: 99, linkId: next));
-    inject(ProxyServerMessageLinkAck(socketId: 99, linkId: old));
-    inject(ProxyServerMessageLinkClose(socketId: 99, linkId: old));
+    direct(DirectMessageDial(dialId: next));
+    direct(DirectMessageAccept(dialId: old));
+    direct(DirectMessageClose(dialId: old));
     await flushMessages();
-    expect(
-      proxy.sent.whereType<ProxyClientMessageLinkAck>().single.linkId,
-      next,
-    );
+    expect(proxy.direct.whereType<DirectMessageAccept>().single.dialId, next);
     expect(a.peers, hasLength(1));
-    inject(ProxyServerMessageLinkClose(socketId: 99, linkId: next));
+    direct(DirectMessageClose(dialId: next));
     await a.peers.single.channel.sink.done;
   });
 
-  test('declining a newer request preserves the live link and advances the counter', () async {
+  test('declining a newer request preserves the live connection and advances the counter', () async {
     final id = await unansweredDial();
-    inject(ProxyServerMessageLinkAck(socketId: 99, linkId: id));
-    inject(ProxyServerMessageLink(socketId: 99, linkId: id + 1));
-    inject(
-      ProxyServerMessageReceiveData(
-        socketId: 99,
-        data: Uint8List.fromList([42]),
-      ),
-    );
+    direct(DirectMessageAccept(dialId: id));
+    direct(DirectMessageDial(dialId: id + 1));
+    direct(DirectMessageData(data: Uint8List.fromList([42])));
     await flushMessages();
-    expect(
-      proxy.sent.whereType<ProxyClientMessageLinkClose>().single.linkId,
-      id + 1,
-    );
+    expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, id + 1);
     final records = <Uint8List>[];
     a.peers.single.channel.stream.listen(records.add);
     await flushMessages();
     expect(records, [
       [42],
     ]);
-    inject(ProxyServerMessageLinkClose(socketId: 99, linkId: id));
+    direct(DirectMessageClose(dialId: id));
     await a.peers.single.channel.sink.done;
     await a.transport.enableDiscovery(device('a'), []);
     await a.enable();
     await flushMessages();
-    expect(proxy.sent.whereType<ProxyClientMessageLink>().last.linkId, id + 2);
+    expect(proxy.direct.whereType<DirectMessageDial>().last.dialId, id + 2);
+  });
+
+  test('removing a discovery ID cancels a pending dial', () async {
+    final id = await unansweredDial();
+    await a.transport.enableDiscovery(device('a'), []);
+    expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, id);
+    await a.enable();
+    await flushMessages();
+    expect(proxy.direct.whereType<DirectMessageDial>().last.dialId, id + 1);
+  });
+
+  test('invalid direct payloads leave peer channels open', () async {
+    await a.close();
+    final logger = RecordingLogger();
+    a = TestTransport(proxy, clock, 'a', logger: logger);
+    await connect();
+    inject(
+      ProxyServerMessageDirect(
+        socketId: proxy.sockets['b']!,
+        data: Uint8List.fromList([255]),
+      ),
+    );
+    b.peers.single.channel.sink.add(Uint8List.fromList([42]));
+    expect(await a.peers.single.channel.stream.first, [42]);
+    expect(a.errors, isEmpty);
+    expect(
+      logger.entries.where((e) => e.level == LogLevel.warning),
+      hasLength(1),
+    );
   });
 
   test('socket keepalives sustain an idle connection', () async {
@@ -344,7 +385,7 @@ void main() {
     }
     a.peers.single.channel.sink.add(Uint8List(0));
     expect(await b.peers.single.channel.stream.first, isEmpty);
-    expect(proxy.sent.whereType<ProxyClientMessageSendData>(), hasLength(1));
+    expect(proxy.direct.whereType<DirectMessageData>(), hasLength(1));
   });
 
   test(
@@ -469,7 +510,7 @@ void main() {
     await connect();
     final other = TestTransport(proxy, clock, 'b');
     addTearDown(other.close);
-    await other.start();
+    await other.start(dial: false);
     await flushMessages();
     await other.close();
     expect(a.peers, hasLength(2));

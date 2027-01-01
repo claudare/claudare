@@ -8,6 +8,7 @@ import 'package:stream_channel/stream_channel.dart';
 import 'package:transport/transport.dart';
 import 'package:web_socket_channel/io.dart';
 
+import 'direct_message.dart';
 import 'proxy_client_message.dart';
 import 'proxy_config.dart';
 import 'proxy_heartbeat.dart';
@@ -190,18 +191,43 @@ class ProxyTransport implements Transport {
         _cancelDial(remote);
       case ProxyServerMessageLeft(:final socketId):
         _remotes.remove(socketId)?.release();
-      case ProxyServerMessageReceiveData(:final socketId, :final data):
-        _remotes[socketId]?.link?.receive(data);
-      case ProxyServerMessageLink(:final socketId, :final linkId):
-        _incoming(socketId, linkId);
-      case ProxyServerMessageLinkAck(:final socketId, :final linkId):
+      case ProxyServerMessageDirect(:final socketId, :final data):
+        _receiveDirect(socketId, data);
+    }
+  }
+
+  void _sendDirect(int socketId, DirectMessage message) {
+    _send(
+      ProxyClientMessageDirect(
+        socketId: socketId,
+        data: DirectMessage.codec.toBinary(message),
+      ),
+    );
+  }
+
+  void _receiveDirect(int socketId, Uint8List data) {
+    final DirectMessage message;
+    try {
+      message = DirectMessage.codec.fromBinary(data);
+    } on FormatException {
+      _logger.warning('Invalid direct message');
+      return;
+    }
+    switch (message) {
+      case DirectMessageData(:final data):
+        _remotes[socketId]?.channel?.receive(data);
+      case DirectMessageDial(:final dialId):
+        _incoming(socketId, dialId);
+      case DirectMessageAccept(:final dialId):
         final remote = _remotes[socketId];
-        if (remote != null && remote.linkId == linkId && remote.link == null) {
-          _establish(remote, linkId);
+        if (remote != null &&
+            remote.dialId == dialId &&
+            remote.channel == null) {
+          _establish(remote, dialId);
         }
-      case ProxyServerMessageLinkClose(:final socketId, :final linkId):
+      case DirectMessageClose(:final dialId):
         final remote = _remotes[socketId];
-        if (remote?.linkId == linkId) remote!.release();
+        if (remote?.dialId == dialId) remote!.release();
     }
   }
 
@@ -209,67 +235,64 @@ class ProxyTransport implements Transport {
       _own != null && _allowed.contains(remote.id);
 
   void _dial(_Remote remote) {
-    if (_closed || remote.linkId != null) return;
-    final linkId = remote.linkId = ++remote.lastId;
+    if (_closed || remote.dialId != null) return;
+    final dialId = remote.dialId = ++remote.lastDialId;
     remote.dialedId = remote.id!;
-    _send(ProxyClientMessageLink(socketId: remote.socketId, linkId: linkId));
+    _sendDirect(remote.socketId, DirectMessageDial(dialId: dialId));
   }
 
-  void _incoming(int socketId, int linkId) {
+  void _incoming(int socketId, int dialId) {
     final own = _own;
     final remote = _remotes.putIfAbsent(socketId, () => _Remote(socketId));
-    // Crossed requests share a link. Both wait for their own ack, but only
+    // Crossed requests share a connection. Both wait for acceptance, but only
     // the lower discovery ID initiates the peer handshake.
     final crossed =
-        own != null && remote.linkId == linkId && remote.link == null;
+        own != null && remote.dialId == dialId && remote.channel == null;
     if (crossed) {
       final dialed = remote.dialedId;
       if (dialed == own) {
-        _closeLink(remote, linkId);
+        _closeConnection(remote, dialId);
         return;
       }
       if (dialed != null && own > dialed) remote.dialedId = null;
     } else {
-      if (linkId <= remote.lastId) return;
-      remote.lastId = linkId;
-      if (own == null || remote.link != null) {
-        _sendClose(socketId, linkId);
+      if (dialId <= remote.lastDialId) return;
+      remote.lastDialId = dialId;
+      if (own == null || remote.channel != null) {
+        _sendDirect(remote.socketId, DirectMessageClose(dialId: dialId));
         return;
       }
-      remote.linkId = linkId;
+      remote.dialId = dialId;
       remote.dialedId = null;
     }
-    _send(ProxyClientMessageLinkAck(socketId: socketId, linkId: linkId));
-    if (!crossed) _establish(remote, linkId);
+    _sendDirect(remote.socketId, DirectMessageAccept(dialId: dialId));
+    if (!crossed) _establish(remote, dialId);
   }
 
-  void _establish(_Remote remote, int linkId) {
+  void _establish(_Remote remote, int dialId) {
     if (_closed) return;
-    final link = remote.link = VirtualChannelController((data) {
-      if (remote.linkId == linkId) {
-        _send(
-          ProxyClientMessageSendData(socketId: remote.socketId, data: data),
-        );
+    final channel = remote.channel = VirtualChannelController((data) {
+      if (remote.dialId == dialId) {
+        _sendDirect(remote.socketId, DirectMessageData(data: data));
       }
-    }, () => _closeLink(remote, linkId));
+    }, () => _closeConnection(remote, dialId));
     _peers.add(
-      CandidateConnection(link.channel, peerDiscoveryId: remote.dialedId),
+      CandidateConnection(channel.channel, peerDiscoveryId: remote.dialedId),
     );
   }
 
   void _cancelDial(_Remote remote) {
-    final linkId = remote.linkId;
-    if (linkId != null && remote.link == null) _closeLink(remote, linkId);
+    final dialId = remote.dialId;
+    if (dialId != null && remote.channel == null) {
+      _closeConnection(remote, dialId);
+    }
   }
 
-  void _closeLink(_Remote remote, int linkId) {
-    if (remote.linkId != linkId) return;
+  void _closeConnection(_Remote remote, int dialId) {
+    if (remote.dialId != dialId) return;
     remote.release();
-    _sendClose(remote.socketId, linkId);
+    _sendDirect(remote.socketId, DirectMessageClose(dialId: dialId));
   }
-
-  void _sendClose(int socketId, int linkId) =>
-      _send(ProxyClientMessageLinkClose(socketId: socketId, linkId: linkId));
 
   void _fail(Object error, StackTrace stack) {
     if (error is Error) Error.throwWithStackTrace(error, stack);
@@ -317,18 +340,18 @@ class ProxyTransport implements Transport {
 class _Remote {
   final int socketId;
   Uuid4? id;
-  // Declining a newer request advances the counter but keeps the live ID.
-  int lastId = 0;
-  int? linkId;
+  // Declining a newer dial advances the counter but keeps the live ID.
+  int lastDialId = 0;
+  int? dialId;
   Uuid4? dialedId;
-  VirtualChannelController? link;
+  VirtualChannelController? channel;
 
   _Remote(this.socketId);
 
   void release() {
-    linkId = null;
+    dialId = null;
     dialedId = null;
-    link?.close();
-    link = null;
+    channel?.close();
+    channel = null;
   }
 }

@@ -21,22 +21,10 @@ sealed class ProxyServerMessage {
         case ProxyServerMessageLeft(:final socketId):
           w.writeUint8(ProxyServerMessageLeft._type);
           w.writeVarUint(socketId);
-        case ProxyServerMessageReceiveData(:final socketId, :final data):
-          w.writeUint8(ProxyServerMessageReceiveData._type);
+        case ProxyServerMessageDirect(:final socketId, :final data):
+          w.writeUint8(ProxyServerMessageDirect._type);
           w.writeVarUint(socketId);
-          w.writeVarBytes(data);
-        case ProxyServerMessageLink(:final socketId, :final linkId):
-          w.writeUint8(ProxyServerMessageLink._type);
-          w.writeVarUint(socketId);
-          w.writeVarUint(linkId);
-        case ProxyServerMessageLinkAck(:final socketId, :final linkId):
-          w.writeUint8(ProxyServerMessageLinkAck._type);
-          w.writeVarUint(socketId);
-          w.writeVarUint(linkId);
-        case ProxyServerMessageLinkClose(:final socketId, :final linkId):
-          w.writeUint8(ProxyServerMessageLinkClose._type);
-          w.writeVarUint(socketId);
-          w.writeVarUint(linkId);
+          w.writeBytes(data);
       }
     },
     decode: (r) {
@@ -53,21 +41,9 @@ sealed class ProxyServerMessage {
           ProxyServerMessageLeft._type => ProxyServerMessageLeft(
             socketId: r.readVarUint(),
           ),
-          ProxyServerMessageReceiveData._type => ProxyServerMessageReceiveData(
+          ProxyServerMessageDirect._type => ProxyServerMessageDirect(
             socketId: r.readVarUint(),
-            data: r.readVarBytes(),
-          ),
-          ProxyServerMessageLink._type => ProxyServerMessageLink(
-            socketId: r.readVarUint(),
-            linkId: r.readVarUint(),
-          ),
-          ProxyServerMessageLinkAck._type => ProxyServerMessageLinkAck(
-            socketId: r.readVarUint(),
-            linkId: r.readVarUint(),
-          ),
-          ProxyServerMessageLinkClose._type => ProxyServerMessageLinkClose(
-            socketId: r.readVarUint(),
-            linkId: r.readVarUint(),
+            data: r.readBytes(r.availableBytes),
           ),
           _ => throw const FormatException('Unknown proxy message'),
         };
@@ -112,39 +88,12 @@ class ProxyServerMessageLeft extends ProxyServerMessage {
   const new({required this.socketId});
 }
 
-/// A record from the server-assigned source [socketId].
-class ProxyServerMessageReceiveData extends ProxyServerMessage {
+/// Opaque [data] from the server-assigned source [socketId].
+class ProxyServerMessageDirect extends ProxyServerMessage {
   static const _type = 4;
 
   final int socketId;
   final Uint8List data;
 
   const new({required this.socketId, required this.data});
-}
-
-/// Requests a virtual link using the next ID for this socket pair.
-class ProxyServerMessageLink extends ProxyServerMessage {
-  static const _type = 5;
-  final int socketId;
-  final int linkId;
-
-  const new({required this.socketId, required this.linkId});
-}
-
-/// Confirms the requested virtual link.
-class ProxyServerMessageLinkAck extends ProxyServerMessage {
-  static const _type = 6;
-  final int socketId;
-  final int linkId;
-
-  const new({required this.socketId, required this.linkId});
-}
-
-/// Declines or terminates a virtual link.
-class ProxyServerMessageLinkClose extends ProxyServerMessage {
-  static const _type = 7;
-  final int socketId;
-  final int linkId;
-
-  const new({required this.socketId, required this.linkId});
 }

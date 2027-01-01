@@ -102,7 +102,7 @@ class _Room {
         if (peer.discoveryId == null) return;
         peer.discoveryId = null;
         _broadcast(peer, ProxyServerMessageWithdraw(socketId: peer.id));
-      case ProxyClientDirectMessage(:final socketId):
+      case ProxyClientMessageDirect(:final socketId, :final data):
         final target = _peers[socketId];
         if (!peer.advertised ||
             target == null ||
@@ -110,7 +110,7 @@ class _Room {
             target == peer) {
           return;
         }
-        target.send(message.forward(peer.id));
+        target.send(ProxyServerMessageDirect(socketId: peer.id, data: data));
     }
   }
 
