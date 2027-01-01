@@ -58,13 +58,13 @@ class ProxyTransport implements Transport {
     String url,
     Map<String, String> headers,
   ) async {
-    final client = _connectingClient = _createHttpClient();
+    _connectingClient = _createHttpClient();
     try {
       final socket = await WebSocket.connect(
         url,
         protocols: const [ProxyInit.subprotocol],
         headers: headers,
-        customClient: client,
+        customClient: _connectingClient,
       );
       if (socket.protocol != ProxyInit.subprotocol) {
         const reason = ProxyCloseReason.protocolMismatch;
@@ -76,8 +76,8 @@ class ProxyTransport implements Transport {
       await channel.ready;
       return channel;
     } finally {
-      if (identical(_connectingClient, client)) _connectingClient = null;
-      client.close(force: true);
+      _connectingClient?.close(force: true);
+      _connectingClient = null;
     }
   }
 

@@ -15,7 +15,7 @@ void main() {
       final failed = expectLater(starting, throwsA(isA<HttpException>()));
       client.request.completeError(const HttpException('offline'));
       await failed.timeout(const Duration(seconds: 1));
-      expect(client.forcedClose, isTrue);
+      expect(client.forcedCloses, 1);
     },
   );
 
@@ -25,8 +25,8 @@ void main() {
     final starting = transport.start();
     final failed = expectLater(starting, throwsA(isA<HttpException>()));
     await transport.close().timeout(const Duration(seconds: 1));
-    expect(client.forcedClose, isTrue);
     await failed.timeout(const Duration(seconds: 1));
+    expect(client.forcedCloses, 1);
   });
 }
 
@@ -44,14 +44,14 @@ ProxyTransport _transport(_Client client) {
 
 class _Client implements HttpClient {
   final request = Completer<HttpClientRequest>();
-  bool forcedClose = false;
+  int forcedCloses = 0;
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) => request.future;
 
   @override
   void close({bool force = false}) {
-    forcedClose = force;
+    if (force) forcedCloses++;
     if (!request.isCompleted) {
       request.completeError(const HttpException('connection aborted'));
     }
