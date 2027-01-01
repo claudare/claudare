@@ -238,7 +238,7 @@ void main() {
     connectivity.publish(
       ConnectivitySnapshot(
         connection: ConnectionState.connected,
-        activePeers: [peer],
+        activePeers: {peer},
         lastFailure: 'Other peer failed',
       ),
     );
@@ -258,7 +258,7 @@ void main() {
     replacement.publish(
       ConnectivitySnapshot(
         connection: ConnectionState.connected,
-        activePeers: [peer],
+        activePeers: {peer},
       ),
     );
     await tester.pumpAndSettle();

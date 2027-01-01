@@ -43,9 +43,9 @@ Future<void> runClient(
   });
   try {
     await transport.start();
-    await transport.enableDiscovery(Uuid4.staticValue(thisActor), [
+    await transport.enableDiscovery(Uuid4.staticValue(thisActor), {
       Uuid4.staticValue(peerActor),
-    ]);
+    });
     await transport.done;
   } finally {
     await transport.close();

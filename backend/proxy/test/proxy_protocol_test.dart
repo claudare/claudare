@@ -34,8 +34,8 @@ void main() {
     final outgoing = first.candidateConnections.first;
     final incoming = second.candidateConnections.first;
     await Future.wait([first.start(), second.start()]);
-    await first.enableDiscovery(one, [two]);
-    await second.enableDiscovery(two, []);
+    await first.enableDiscovery(one, {two});
+    await second.enableDiscovery(two, {});
     final sender = await outgoing;
     final receiver = await incoming;
     expect(sender.peerDiscoveryId, two);
@@ -67,8 +67,8 @@ void main() {
 
       Future<void> connect() async {
         await Future.wait([
-          first.enableDiscovery(a, [b]),
-          second.enableDiscovery(b, [a]),
+          first.enableDiscovery(a, {b}),
+          second.enableDiscovery(b, {a}),
         ]);
         expect(await left.moveNext(), isTrue);
         expect(await right.moveNext(), isTrue);
@@ -78,8 +78,8 @@ void main() {
 
       await Future.wait([first.start(), second.start()]);
       await connect();
-      await first.enableDiscovery(a, []);
-      await second.enableDiscovery(b, []);
+      await first.enableDiscovery(a, {});
+      await second.enableDiscovery(b, {});
       left.current.channel.sink.add(utf8.encode('old'));
       await Future.wait([
         left.current.channel.sink.close(),
@@ -109,18 +109,18 @@ void main() {
       addTearDown(transport.close);
       await transport.start();
     }
-    await hub.enableDiscovery(a, [b, c]);
-    await first.enableDiscovery(b, []);
+    await hub.enableDiscovery(a, {b, c});
+    await first.enableDiscovery(b, {});
     expect(await channels.moveNext(), isTrue);
     expect(await paired.moveNext(), isTrue);
     final original = channels.current;
-    await second.enableDiscovery(c, []);
+    await second.enableDiscovery(c, {});
     expect(await channels.moveNext(), isTrue);
     final other = channels.current;
     await original.channel.sink.close();
     await paired.current.channel.sink.done;
-    await hub.enableDiscovery(a, [c]);
-    await hub.enableDiscovery(a, [b, c]);
+    await hub.enableDiscovery(a, {c});
+    await hub.enableDiscovery(a, {b, c});
     expect(await channels.moveNext(), isTrue);
     expect(await paired.moveNext(), isTrue);
     paired.current.channel.sink.add(Uint8List.fromList([0, 255]));
@@ -144,10 +144,10 @@ void main() {
     final channels = StreamIterator(survivor.candidateConnections);
     addTearDown(channels.cancel);
     await survivor.start();
-    await survivor.enableDiscovery(a, [b]);
+    await survivor.enableDiscovery(a, {b});
     final first = create();
     await first.start();
-    await first.enableDiscovery(b, []);
+    await first.enableDiscovery(b, {});
     expect(await channels.moveNext(), isTrue);
     final original = channels.current;
     await first.close();
@@ -155,7 +155,7 @@ void main() {
     final next = create();
     final receiver = next.candidateConnections.first;
     await next.start();
-    await next.enableDiscovery(b, []);
+    await next.enableDiscovery(b, {});
     expect(await channels.moveNext(), isTrue);
     channels.current.channel.sink.add(Uint8List.fromList([0, 255]));
     expect(await (await receiver).channel.stream.first, [0, 255]);

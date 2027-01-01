@@ -18,21 +18,36 @@ void main() {
     first.candidateConnections.listen(local.add);
     second.candidateConnections.listen(remote.add);
     await Future.wait([first.start(), second.start()]);
-    await first.enableDiscovery(ids[0], [ids[1]]);
-    await second.enableDiscovery(ids[1], []);
+    await first.enableDiscovery(ids[0], {ids[1]});
+    await second.enableDiscovery(ids[1], {});
     await _flush();
     expect(local.single.peerDiscoveryId, ids[1]);
     expect(remote.single.isInitiator, isFalse);
     await local.single.channel.stream.listen(null).cancel();
     await remote.single.channel.sink.done;
-    await first.enableDiscovery(ids[0], [ids[1], ids[2]]);
+    await first.enableDiscovery(ids[0], {ids[1], ids[2]});
     await _flush();
     expect(local, hasLength(1));
     await first.disableDiscovery();
-    await first.enableDiscovery(ids[0], [ids[1]]);
+    await first.enableDiscovery(ids[0], {ids[1]});
     await _flush();
     expect(local, hasLength(2));
     expect(remote, hasLength(2));
+  });
+
+  test('mutating the supplied filter does not change discovery', () async {
+    final network = MemoryTransportNetwork();
+    final first = network.createTransport(actor: 'first');
+    final second = network.createTransport(actor: 'second');
+    addTearDown(() async => Future.wait([first.close(), second.close()]));
+    final outgoing = first.candidateConnections.first;
+    await Future.wait([first.start(), second.start()]);
+    final filter = {ids[1]};
+    await first.enableDiscovery(ids[0], filter);
+    filter.clear();
+
+    await second.enableDiscovery(ids[1], {});
+    expect((await outgoing).peerDiscoveryId, ids[1]);
   });
 
   test('transports discover each other and exchange messages', () async {
@@ -47,8 +62,8 @@ void main() {
 
     await Future.wait([first.start(), second.start()]);
     await Future.wait([
-      first.enableDiscovery(ids[0], [ids[1]]),
-      second.enableDiscovery(ids[1], [ids[0]]),
+      first.enableDiscovery(ids[0], {ids[1]}),
+      second.enableDiscovery(ids[1], {ids[0]}),
     ]);
     await _flush();
 
@@ -71,8 +86,8 @@ void main() {
     final firstPeer = first.candidateConnections.first;
     final secondPeer = second.candidateConnections.first;
     await Future.wait([first.start(), second.start()]);
-    await first.enableDiscovery(ids[0], [ids[1]]);
-    await second.enableDiscovery(ids[1], [ids[0]]);
+    await first.enableDiscovery(ids[0], {ids[1]});
+    await second.enableDiscovery(ids[1], {ids[0]});
     final sender = (await firstPeer).channel;
     final receiver = (await secondPeer).channel;
 
@@ -98,10 +113,11 @@ void main() {
     final discovered = <String, List<CandidateConnection>>{
       for (final transport in transports) transport.actor: [],
     };
-    for (final transport in transports) {
+    final filter = ids.toSet();
+    for (final (index, transport) in transports.indexed) {
       transport.candidateConnections.listen(discovered[transport.actor]!.add);
       await transport.start();
-      await transport.enableDiscovery(ids[transports.indexOf(transport)], ids);
+      await transport.enableDiscovery(ids[index], filter);
     }
     await _flush();
 
@@ -119,8 +135,8 @@ void main() {
 
     await Future.wait([first.start(), second.start()]);
     await Future.wait([
-      first.enableDiscovery(ids[0], [ids[1]]),
-      second.enableDiscovery(ids[1], [ids[0]]),
+      first.enableDiscovery(ids[0], {ids[1]}),
+      second.enableDiscovery(ids[1], {ids[0]}),
     ]);
     await _flush();
 
@@ -137,8 +153,8 @@ void main() {
     final secondPeer = second.candidateConnections.first;
     await Future.wait([first.start(), second.start()]);
     await Future.wait([
-      first.enableDiscovery(ids[0], [ids[1]]),
-      second.enableDiscovery(ids[1], [ids[0]]),
+      first.enableDiscovery(ids[0], {ids[1]}),
+      second.enableDiscovery(ids[1], {ids[0]}),
     ]);
     final firstEndpoint = await firstPeer;
     final secondEndpoint = await secondPeer;

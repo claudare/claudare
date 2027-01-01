@@ -158,7 +158,7 @@ void main() {
 
   test('incoming connections require no matching dial filter', () async {
     await a.transport.start();
-    await a.transport.enableDiscovery(device('a'), []);
+    await a.transport.enableDiscovery(device('a'), {});
     await b.start();
     await flushMessages();
     expect(a.peers.single.isInitiator, isFalse);
@@ -169,11 +169,22 @@ void main() {
     ]);
   });
 
+  test('mutating the supplied filter does not change discovery', () async {
+    final filter = {device('b')};
+    await a.transport.start();
+    await a.transport.enableDiscovery(device('a'), filter);
+    filter.clear();
+
+    await b.start(dial: false);
+    await flushMessages();
+    expect(a.peers.single.peerDiscoveryId, device('b'));
+  });
+
   test('adding a discovery ID enables dialing without restarting', () async {
     await a.transport.start();
-    await a.transport.enableDiscovery(device('a'), []);
+    await a.transport.enableDiscovery(device('a'), {});
     await b.transport.start();
-    await b.transport.enableDiscovery(device('b'), []);
+    await b.transport.enableDiscovery(device('b'), {});
     await flushMessages();
     expect(a.peers, isEmpty);
     expect(b.peers, isEmpty);
@@ -223,7 +234,7 @@ void main() {
         DirectMessageReset.reply,
       ]);
 
-      await b.transport.enableDiscovery(device('b'), []);
+      await b.transport.enableDiscovery(device('b'), {});
       await flushMessages();
       expect(a.peers.single.peerDiscoveryId, device('b'));
       expect(b.peers.single.isInitiator, isFalse);
@@ -268,7 +279,7 @@ void main() {
     direct(DirectMessageReset.reply);
     await flushMessages();
     await a.peers.single.channel.sink.close();
-    await a.transport.enableDiscovery(device('a'), []);
+    await a.transport.enableDiscovery(device('a'), {});
     await a.enable();
     direct(DirectMessageData(data: Uint8List(0)));
     direct(const DirectMessageClose());
@@ -301,7 +312,7 @@ void main() {
     'changes to the dial filter coalesce while waiting for a reset',
     () async {
       await startReset();
-      await a.transport.enableDiscovery(device('a'), []);
+      await a.transport.enableDiscovery(device('a'), {});
       await a.enable();
       await flushMessages();
       expect(proxy.direct.single, DirectMessageReset.request);
@@ -314,7 +325,7 @@ void main() {
 
   test('a removed target is closed when the reset completes', () async {
     await startReset();
-    await a.transport.enableDiscovery(device('a'), []);
+    await a.transport.enableDiscovery(device('a'), {});
     direct(DirectMessageReset.reply);
     await flushMessages();
     expect(proxy.direct.last, isA<DirectMessageClose>());
@@ -343,7 +354,7 @@ void main() {
     'crossed resets use the IDs advertised when the requests were sent',
     () async {
       await startReset();
-      await a.transport.enableDiscovery(device('c'), [device('b')]);
+      await a.transport.enableDiscovery(device('c'), {device('b')});
       direct(DirectMessageReset.request);
       await flushMessages();
       expect(proxy.direct.single, DirectMessageReset.request);
@@ -356,7 +367,7 @@ void main() {
     await flushMessages();
     await a.enable();
     await b.enable();
-    await a.transport.enableDiscovery(device('a'), []);
+    await a.transport.enableDiscovery(device('a'), {});
     await flushMessages();
     expect(a.peers.single.isInitiator, !b.peers.single.isInitiator);
     b.peers.single.channel.sink.add(Uint8List.fromList([7]));
@@ -432,7 +443,7 @@ void main() {
         a.peers.single.channel.sink.close(),
         b.peers.single.channel.sink.close(),
       ]);
-      await a.transport.enableDiscovery(device('a'), []);
+      await a.transport.enableDiscovery(device('a'), {});
       await a.enable();
       await flushMessages();
       expect(a.peers, hasLength(2));
@@ -536,8 +547,8 @@ void main() {
   });
   test('changing both advertisements preserves open channels', () async {
     await connect();
-    await a.transport.enableDiscovery(device('c'), []);
-    await b.transport.enableDiscovery(device('d'), []);
+    await a.transport.enableDiscovery(device('c'), {});
+    await b.transport.enableDiscovery(device('d'), {});
     await flushMessages();
     a.peers.single.channel.sink.add(Uint8List(0));
     expect(await b.peers.single.channel.stream.first, isEmpty);

@@ -52,7 +52,7 @@ abstract interface class Transport {
   /// the same ID.
   Future<void> enableDiscovery(
     Uuid4 ownDiscoveryId,
-    List<Uuid4> peerDiscoveryIds,
+    Set<Uuid4> peerDiscoveryIds,
   );
 
   /// Stops discovery and leaves existing channels open.

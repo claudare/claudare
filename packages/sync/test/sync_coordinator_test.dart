@@ -152,7 +152,7 @@ void main() {
     await flushMessages();
     await h.clock.elapse(const Duration(seconds: 1));
     expect(closed, isFalse);
-    expect(h.connectivity.snapshot.activePeers, [PublicKey.staticValue(1)]);
+    expect(h.connectivity.snapshot.activePeers, {PublicKey.staticValue(1)});
     await h.clock.elapse(const Duration(seconds: 1));
     expect(closed, isTrue);
     expect(admitted.closed, isFalse);
@@ -166,13 +166,13 @@ void main() {
     final admitted = h.discover(id: Uuid4.staticValue(2));
     final silent = h.outgoing();
     await flushMessages();
-    expect(transport.allowed, [Uuid4.staticValue(1)]);
+    expect(transport.allowed, {Uuid4.staticValue(1)});
 
     await h.clock.elapse(SyncDefaults.reconnectInterval);
     await silent.sink.done;
     expect(transport.allowed, isEmpty);
     await h.clock.elapse(SyncDefaults.reconnectInterval);
-    expect(transport.allowed, [Uuid4.staticValue(1)]);
+    expect(transport.allowed, {Uuid4.staticValue(1)});
     expect(h.clock.activeTimers, 0);
     expect(admitted.closed, isFalse);
     expect(transport.closes, 0);
@@ -184,7 +184,7 @@ void main() {
     await flushMessages();
     await remote.sink.close();
     await flushMessages();
-    expect(h.transports.single.allowed, [Uuid4.staticValue(2)]);
+    expect(h.transports.single.allowed, {Uuid4.staticValue(2)});
     expect(h.clock.activeTimers, 1);
     await h.clock.elapse(SyncDefaults.reconnectInterval);
     expect(
@@ -204,7 +204,7 @@ void main() {
     await h.identities.removePeer(PublicKey.staticValue(1));
     await flushMessages();
     expect(h.clock.activeTimers, 0);
-    expect(h.transports.single.allowed, [Uuid4.staticValue(2)]);
+    expect(h.transports.single.allowed, {Uuid4.staticValue(2)});
   });
 
   test('a failed handshake stream closes only its candidate', () async {
@@ -255,12 +255,12 @@ void main() {
       high.transports.single.discovery.add(preferred.second);
       await flushMessages();
       await duplicate.first.channel.sink.done;
-      expect(low.connectivity.snapshot.activePeers, [
+      expect(low.connectivity.snapshot.activePeers, {
         high.identities.ownPublicKey,
-      ]);
-      expect(high.connectivity.snapshot.activePeers, [
+      });
+      expect(high.connectivity.snapshot.activePeers, {
         low.identities.ownPublicKey,
-      ]);
+      });
       await preferred.first.channel.sink.close();
       await flushMessages();
       expect(high.connectivity.snapshot.activePeers, isEmpty);
@@ -300,7 +300,7 @@ void main() {
     expect(transport.allowed, isEmpty);
     await peer.channel.foreign.sink.close();
     await flushMessages();
-    expect(transport.allowed, [Uuid4.staticValue(1)]);
+    expect(transport.allowed, {Uuid4.staticValue(1)});
   });
 
   test('discovery excludes a shared ID until it identifies one peer', () async {
@@ -313,7 +313,7 @@ void main() {
     );
     await h.identities.mergeReplicationData(other.getReplicationData());
     await flushMessages();
-    expect(h.transports.single.allowed, [Uuid4.staticValue(2)]);
+    expect(h.transports.single.allowed, {Uuid4.staticValue(2)});
 
     await h.identities.removePeer(other.ownPublicKey);
     await flushMessages();
@@ -333,7 +333,7 @@ void main() {
     await flushMessages();
     h.discover(id: Uuid4.staticValue(2));
     await flushMessages();
-    expect(transport.allowed, [Uuid4.staticValue(2)]);
+    expect(transport.allowed, {Uuid4.staticValue(2)});
     pending.complete();
     await flushMessages();
     expect(transport.allowed, isEmpty);
@@ -645,13 +645,13 @@ void main() {
   );
 
   test(
-    'diagnostics list admitted peers until their connection closes',
+    'diagnostics include admitted peers until their connection closes',
     () async {
       final h = await _Harness.create();
       final peer = h.discover();
       await flushMessages();
       final admitted = h.connectivity.snapshot;
-      expect(admitted.activePeers, [h.identities.activePeers.first.publicKey]);
+      expect(admitted.activePeers, {h.identities.activePeers.first.publicKey});
       expect(() => admitted.activePeers.clear(), throwsUnsupportedError);
       await peer.channel.foreign.sink.close();
       await flushMessages();
@@ -695,7 +695,7 @@ void main() {
       );
       await h.identities.removePeer(PublicKey.staticValue(1));
       await flushMessages();
-      expect(transport.allowed, [Uuid4.staticValue(2)]);
+      expect(transport.allowed, {Uuid4.staticValue(2)});
       final peer = await Peering.create(
         MemoryPeeringStore(),
         PublicKey.staticValue(3),
@@ -789,7 +789,7 @@ void main() {
         admitted.messages.single,
         isA<CommandReplicationMessageDependency>(),
       );
-      expect(h.connectivity.snapshot.activePeers, [key]);
+      expect(h.connectivity.snapshot.activePeers, {key});
     },
   );
 
@@ -1557,7 +1557,7 @@ class _Harness {
 class _Transport implements Transport {
   Future<void>? discoveryDelay;
   Uuid4? ownId;
-  List<Uuid4> allowed = [];
+  Set<Uuid4> allowed = {};
   final discovery = StreamController<CandidateConnection>();
   Future<void> Function()? onStart;
   Future<void> Function()? onClose;
@@ -1573,17 +1573,17 @@ class _Transport implements Transport {
   @override
   Future<void> enableDiscovery(
     Uuid4 ownDiscoveryId,
-    List<Uuid4> peerDiscoveryIds,
+    Set<Uuid4> peerDiscoveryIds,
   ) async {
     ownId = ownDiscoveryId;
-    allowed = peerDiscoveryIds;
+    allowed = Set.unmodifiable(peerDiscoveryIds);
     if (discoveryDelay case final delay?) await delay;
   }
 
   @override
   Future<void> disableDiscovery() async {
     ownId = null;
-    allowed = [];
+    allowed = {};
   }
 
   @override

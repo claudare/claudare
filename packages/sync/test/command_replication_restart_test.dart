@@ -58,8 +58,8 @@ void main() {
     await a0Transport.disableDiscovery();
     final second = start(1, network.createTransport(actor: 'a1'), a1);
     await flushMessages();
-    expect(first.snapshot.activePeers, [identities[2].ownPublicKey]);
-    expect(second.snapshot.activePeers, [identities[2].ownPublicKey]);
+    expect(first.snapshot.activePeers, {identities[2].ownPublicKey});
+    expect(second.snapshot.activePeers, {identities[2].ownPublicKey});
 
     final delayed = _command('a0');
     b.reject = delayed.commandId;

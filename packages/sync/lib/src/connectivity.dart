@@ -410,7 +410,7 @@ class Connectivity {
         }
         _known = ids;
         _advertised = own;
-        await transport.enableDiscovery(own, ids.toList());
+        await transport.enableDiscovery(own, ids);
       }
     } on Exception {
       _recover(generation);

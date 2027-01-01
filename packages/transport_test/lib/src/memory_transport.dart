@@ -78,10 +78,10 @@ class MemoryTransport implements Transport {
   @override
   Future<void> enableDiscovery(
     Uuid4 ownDiscoveryId,
-    List<Uuid4> peerDiscoveryIds,
+    Set<Uuid4> peerDiscoveryIds,
   ) async {
     if (!_started || _closed) throw StateError('Transport is not ready');
-    final next = peerDiscoveryIds.toSet();
+    final next = Set<Uuid4>.unmodifiable(peerDiscoveryIds);
     final advertise = !_discovering || _own != ownDiscoveryId;
     final renewed = advertise ? next : next.difference(_allowed);
     _own = ownDiscoveryId;

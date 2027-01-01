@@ -321,12 +321,12 @@ void main() {
         (await readNote(firstApp, 'shared-note')).title,
         'From the other device',
       );
-      expect(first.connectivity!.snapshot.activePeers, [
+      expect(first.connectivity!.snapshot.activePeers, {
         secondSystem.identity.publicKey,
-      ]);
-      expect(second.connectivity!.snapshot.activePeers, [
+      });
+      expect(second.connectivity!.snapshot.activePeers, {
         firstSystem.identity.publicKey,
-      ]);
+      });
     },
   );
 

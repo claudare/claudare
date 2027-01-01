@@ -9,8 +9,8 @@ enum ConnectionState { idle, connecting, connected, reconnecting, closed }
 class ConnectivitySnapshot {
   final ConnectionState connection;
 
-  /// Enrolled peers with an open connection, listed once.
-  final List<PublicKey> activePeers;
+  /// Enrolled peers with an open connection at the time of this snapshot.
+  final Set<PublicKey> activePeers;
   final String? lastFailure;
 
   /// Time of [lastFailure], retained until another failure occurs.
@@ -18,8 +18,8 @@ class ConnectivitySnapshot {
 
   ConnectivitySnapshot({
     required this.connection,
-    Iterable<PublicKey> activePeers = const [],
+    Iterable<PublicKey> activePeers = const <PublicKey>{},
     this.lastFailure,
     this.lastFailureAt,
-  }) : activePeers = List.unmodifiable(activePeers);
+  }) : activePeers = Set.unmodifiable(activePeers);
 }

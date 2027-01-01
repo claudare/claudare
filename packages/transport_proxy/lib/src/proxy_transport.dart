@@ -127,13 +127,13 @@ class ProxyTransport implements Transport {
   @override
   Future<void> enableDiscovery(
     Uuid4 ownDiscoveryId,
-    List<Uuid4> peerDiscoveryIds,
+    Set<Uuid4> peerDiscoveryIds,
   ) async {
     if (_closed || _socket == null) throw StateError('Transport is not ready');
     final changed = _own != ownDiscoveryId;
     final previous = _allowed;
     _own = ownDiscoveryId;
-    _allowed = peerDiscoveryIds.toSet();
+    _allowed = Set.unmodifiable(peerDiscoveryIds);
     if (changed) {
       _send(ProxyClientMessageDiscovery(discoveryId: ownDiscoveryId));
     }

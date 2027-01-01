@@ -186,14 +186,15 @@ class TestTransport {
     if (dial) {
       await enable();
     } else {
-      await transport.enableDiscovery(device(actor), []);
+      await transport.enableDiscovery(device(actor), {});
     }
   }
 
-  Future<void> enable() => transport.enableDiscovery(
-    device(actor),
-    ['a', 'b', 'c'].map(device).toList(),
-  );
+  Future<void> enable() => transport.enableDiscovery(device(actor), {
+    device('a'),
+    device('b'),
+    device('c'),
+  });
   Future<void> close() => transport.close();
 }
 
