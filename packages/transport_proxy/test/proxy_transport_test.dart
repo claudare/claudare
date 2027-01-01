@@ -51,11 +51,12 @@ void main() {
     },
   );
 
-  test('simultaneous discovery creates one connection while idle', () async {
+  test('crossed resets establish one channel without extra replies', () async {
     await connect();
-    await clock.elapse(interval * 3);
-    expect(a.peers, hasLength(1));
-    expect(b.peers, hasLength(1));
+    expect(proxy.direct, [
+      DirectMessageReset.request,
+      DirectMessageReset.request,
+    ]);
     expect(a.peers.single.peerDiscoveryId, device('b'));
     expect(b.peers.single.isInitiator, isFalse);
     a.peers.single.channel.sink.add(utf8.encode('a to b'));
@@ -162,7 +163,10 @@ void main() {
     await flushMessages();
     expect(a.peers.single.isInitiator, isFalse);
     expect(b.peers.single.peerDiscoveryId, device('a'));
-    expect(proxy.direct.whereType<DirectMessageDial>(), hasLength(1));
+    expect(proxy.direct, [
+      DirectMessageReset.request,
+      DirectMessageReset.reply,
+    ]);
   });
 
   test('adding a discovery ID enables dialing without restarting', () async {
@@ -175,7 +179,10 @@ void main() {
     expect(b.peers, isEmpty);
     await a.enable();
     await flushMessages();
-    expect(proxy.direct.whereType<DirectMessageDial>(), hasLength(1));
+    expect(proxy.direct, [
+      DirectMessageReset.request,
+      DirectMessageReset.reply,
+    ]);
     expect(a.peers.single.peerDiscoveryId, device('b'));
     expect(b.peers.single.isInitiator, isFalse);
   });
@@ -190,12 +197,12 @@ void main() {
     ),
   );
 
-  test('an incoming dial needs no prior advertisement', () async {
+  test('an incoming reset needs no prior advertisement', () async {
     await a.start();
-    direct(const DirectMessageDial(dialId: 1));
+    direct(DirectMessageReset.request);
     await flushMessages();
     expect(a.peers.single.isInitiator, isFalse);
-    expect(proxy.direct.whereType<DirectMessageAccept>().single.dialId, 1);
+    expect(proxy.direct.single, DirectMessageReset.reply);
     expect(
       proxy.sent.whereType<ProxyClientMessageDirect>().single.socketId,
       99,
@@ -203,98 +210,170 @@ void main() {
   });
 
   test(
-    'a dial after discovery resumes advances past a declined dial',
+    'withdrawal during a reset leaves both peers ready for rediscovery',
     () async {
-      await a.start();
-      await a.transport.disableDiscovery();
-      inject(
-        ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('b')),
-      );
-      direct(const DirectMessageDial(dialId: 1));
+      await Future.wait([a.start(dial: false), b.start(dial: false)]);
+      await flushMessages();
+      await Future.wait([a.enable(), b.transport.disableDiscovery()]);
       await flushMessages();
       expect(a.peers, isEmpty);
-      expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, 1);
-      await a.enable();
+      expect(b.peers, isEmpty);
+      expect(proxy.direct, [
+        DirectMessageReset.request,
+        DirectMessageReset.reply,
+      ]);
+
+      await b.transport.enableDiscovery(device('b'), []);
       await flushMessages();
-      expect(proxy.direct.whereType<DirectMessageDial>().single.dialId, 2);
+      expect(a.peers.single.peerDiscoveryId, device('b'));
+      expect(b.peers.single.isInitiator, isFalse);
     },
   );
 
-  Future<int> unansweredDial() async {
+  Future<void> startReset() async {
     await a.start();
     inject(ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('b')));
     await flushMessages();
-    return proxy.direct.whereType<DirectMessageDial>().single.dialId;
-  }
-
-  Future<void> advanceWithHeartbeat() async {
-    await clock.elapse(const Duration(seconds: 10));
-    inject(const ProxyServerMessageKeepalive());
-    await flushMessages();
+    expect(proxy.direct.single, DirectMessageReset.request);
   }
 
   test(
-    'an unanswered dial stays pending while the socket is healthy',
+    'a late reset completes once while the proxy socket stays healthy',
     () async {
-      final id = await unansweredDial();
+      await startReset();
       for (var i = 0; i < 3; i++) {
-        await advanceWithHeartbeat();
+        await clock.elapse(const Duration(seconds: 10));
+        inject(const ProxyServerMessageKeepalive());
+        await flushMessages();
       }
       expect(a.peers, isEmpty);
-      expect(proxy.direct.whereType<DirectMessageClose>(), isEmpty);
-      expect(proxy.direct.whereType<DirectMessageDial>(), hasLength(1));
-      direct(DirectMessageAccept(dialId: id));
+      expect(proxy.direct.single, DirectMessageReset.request);
+      direct(DirectMessageReset.reply);
       await flushMessages();
-      expect(a.peers, hasLength(1));
+      expect(a.peers.single.peerDiscoveryId, device('b'));
     },
   );
 
-  test('crossed dials wait for the matching acceptance', () async {
-    final id = await unansweredDial();
-    expect(id, 1);
-    direct(DirectMessageDial(dialId: id));
+  test('an unexpected reply leaves the current channel open', () async {
+    await startReset();
+    direct(DirectMessageReset.reply);
+    direct(DirectMessageReset.reply);
+    direct(DirectMessageData(data: Uint8List.fromList([42])));
     await flushMessages();
-    expect(a.peers, isEmpty);
-    expect(proxy.direct.whereType<DirectMessageAccept>().single.dialId, id);
-    direct(DirectMessageAccept(dialId: id));
-    direct(DirectMessageAccept(dialId: id));
+    expect(await a.peers.single.channel.stream.first, [42]);
+  });
+
+  test('the peer reset separates delayed records from fresh ones', () async {
+    await startReset();
+    direct(DirectMessageReset.reply);
     await flushMessages();
-    expect(a.peers, hasLength(1));
+    await a.peers.single.channel.sink.close();
+    await a.transport.enableDiscovery(device('a'), []);
+    await a.enable();
+    direct(DirectMessageData(data: Uint8List(0)));
+    direct(const DirectMessageClose());
+    direct(DirectMessageReset.reply);
+    direct(DirectMessageData(data: Uint8List.fromList([7])));
+    await flushMessages();
+    expect(a.peers, hasLength(2));
+    expect(await a.peers.last.channel.stream.first, [7]);
   });
 
   test(
-    'crossed dials with identical discovery IDs close the connection',
+    'a reset replaces an active channel before delivering new data',
+    () async {
+      await startReset();
+      direct(DirectMessageReset.reply);
+      await flushMessages();
+      final old = a.peers.single.channel;
+      direct(DirectMessageReset.request);
+      direct(DirectMessageData(data: Uint8List.fromList([42])));
+      await old.sink.done;
+      await flushMessages();
+      expect(await old.stream.toList(), isEmpty);
+      expect(a.peers, hasLength(2));
+      expect(a.peers.last.isInitiator, isFalse);
+      expect(await a.peers.last.channel.stream.first, [42]);
+    },
+  );
+
+  test(
+    'changes to the dial filter coalesce while waiting for a reset',
+    () async {
+      await startReset();
+      await a.transport.enableDiscovery(device('a'), []);
+      await a.enable();
+      await flushMessages();
+      expect(proxy.direct.single, DirectMessageReset.request);
+      expect(a.peers, isEmpty);
+      direct(DirectMessageReset.reply);
+      await flushMessages();
+      expect(a.peers.single.peerDiscoveryId, device('b'));
+    },
+  );
+
+  test('a removed target is closed when the reset completes', () async {
+    await startReset();
+    await a.transport.enableDiscovery(device('a'), []);
+    direct(DirectMessageReset.reply);
+    await flushMessages();
+    expect(proxy.direct.last, isA<DirectMessageClose>());
+    expect(a.peers, isEmpty);
+  });
+
+  test(
+    'disabling discovery during a reset closes the remote candidate',
+    () async {
+      await Future.wait([a.start(dial: false), b.start(dial: false)]);
+      await flushMessages();
+      await a.enable();
+      await a.transport.disableDiscovery();
+      await flushMessages();
+      expect(a.peers, isEmpty);
+      await b.peers.single.channel.sink.done;
+      expect(proxy.direct, [
+        DirectMessageReset.request,
+        DirectMessageReset.reply,
+        isA<DirectMessageClose>(),
+      ]);
+    },
+  );
+
+  test(
+    'crossed resets use the IDs advertised when the requests were sent',
+    () async {
+      await startReset();
+      await a.transport.enableDiscovery(device('c'), [device('b')]);
+      direct(DirectMessageReset.request);
+      await flushMessages();
+      expect(proxy.direct.single, DirectMessageReset.request);
+      expect(a.peers.single.peerDiscoveryId, device('b'));
+    },
+  );
+
+  test('a crossed request survives removal from the outgoing filter', () async {
+    await Future.wait([a.start(dial: false), b.start(dial: false)]);
+    await flushMessages();
+    await a.enable();
+    await b.enable();
+    await a.transport.enableDiscovery(device('a'), []);
+    await flushMessages();
+    expect(a.peers.single.isInitiator, !b.peers.single.isInitiator);
+    b.peers.single.channel.sink.add(Uint8List.fromList([7]));
+    expect(await a.peers.single.channel.stream.first, [7]);
+  });
+
+  test(
+    'crossed resets with identical discovery IDs close the channel',
     () async {
       await a.start();
       inject(
         ProxyServerMessageDiscovery(socketId: 99, discoveryId: device('a')),
       );
-      direct(const DirectMessageDial(dialId: 1));
-      direct(const DirectMessageAccept(dialId: 1));
+      direct(DirectMessageReset.request);
       await flushMessages();
       expect(a.peers, isEmpty);
-      expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, 1);
-    },
-  );
-
-  test(
-    'a cancelled dial ignores delayed acceptance and stale records',
-    () async {
-      final old = await unansweredDial();
-      await a.transport.enableDiscovery(device('a'), []);
-      await a.enable();
-      await flushMessages();
-      final next = proxy.direct.whereType<DirectMessageDial>().last.dialId;
-      expect(next, greaterThan(old));
-      expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, old);
-      direct(DirectMessageAccept(dialId: old));
-      direct(DirectMessageData(data: Uint8List(0)));
-      direct(DirectMessageClose(dialId: old));
-      direct(DirectMessageAccept(dialId: next));
-      direct(const DirectMessageClose(dialId: 1));
-      direct(DirectMessageData(data: Uint8List.fromList([7])));
-      await flushMessages();
-      expect(await a.peers.single.channel.stream.first, [7]);
+      expect(proxy.direct.last, isA<DirectMessageClose>());
     },
   );
 
@@ -304,49 +383,6 @@ void main() {
     await b.peers.single.channel.sink.done;
     await flushMessages();
     expect(proxy.direct.whereType<DirectMessageClose>(), hasLength(1));
-  });
-
-  test('a newer incoming dial supersedes a pending request', () async {
-    final old = await unansweredDial();
-    final next = old + 1;
-    direct(DirectMessageDial(dialId: next));
-    direct(DirectMessageAccept(dialId: old));
-    direct(DirectMessageClose(dialId: old));
-    await flushMessages();
-    expect(proxy.direct.whereType<DirectMessageAccept>().single.dialId, next);
-    expect(a.peers, hasLength(1));
-    direct(DirectMessageClose(dialId: next));
-    await a.peers.single.channel.sink.done;
-  });
-
-  test('declining a newer request preserves the live connection and advances the counter', () async {
-    final id = await unansweredDial();
-    direct(DirectMessageAccept(dialId: id));
-    direct(DirectMessageDial(dialId: id + 1));
-    direct(DirectMessageData(data: Uint8List.fromList([42])));
-    await flushMessages();
-    expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, id + 1);
-    final records = <Uint8List>[];
-    a.peers.single.channel.stream.listen(records.add);
-    await flushMessages();
-    expect(records, [
-      [42],
-    ]);
-    direct(DirectMessageClose(dialId: id));
-    await a.peers.single.channel.sink.done;
-    await a.transport.enableDiscovery(device('a'), []);
-    await a.enable();
-    await flushMessages();
-    expect(proxy.direct.whereType<DirectMessageDial>().last.dialId, id + 2);
-  });
-
-  test('removing a discovery ID cancels a pending dial', () async {
-    final id = await unansweredDial();
-    await a.transport.enableDiscovery(device('a'), []);
-    expect(proxy.direct.whereType<DirectMessageClose>().single.dialId, id);
-    await a.enable();
-    await flushMessages();
-    expect(proxy.direct.whereType<DirectMessageDial>().last.dialId, id + 1);
   });
 
   test('invalid direct payloads leave peer channels open', () async {

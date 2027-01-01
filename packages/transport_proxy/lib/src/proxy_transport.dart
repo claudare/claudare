@@ -22,6 +22,11 @@ typedef ProxyConnectionOpener = Future<StreamChannel<Object?>> Function(
 );
 
 /// Discovers virtual channels over a single shared WebSocket.
+///
+/// Each socket pair exchanges one reset in each direction before first use
+/// and on restart. Crossed requests produce a single [CandidateConnection].
+/// A pending reset waits for the peer's reset or socket departure. Changes
+/// to the discovery filter do not start a second exchange.
 class ProxyTransport implements Transport {
   final ProxyTransportConfig _config;
   Uuid4? _own;
@@ -133,10 +138,8 @@ class ProxyTransport implements Transport {
       _send(ProxyClientMessageDiscovery(discoveryId: ownDiscoveryId));
     }
     for (final remote in _remotes.values) {
-      if (!_eligible(remote)) {
-        _cancelDial(remote);
-      } else if (changed || !previous.contains(remote.id)) {
-        _dial(remote);
+      if (changed || !previous.contains(remote.discoveryId)) {
+        _requestReset(remote);
       }
     }
   }
@@ -146,9 +149,6 @@ class ProxyTransport implements Transport {
     if (_own == null) return;
     _own = null;
     _allowed = {};
-    for (final remote in _remotes.values) {
-      _cancelDial(remote);
-    }
     _send(const ProxyClientMessageWithdraw());
   }
 
@@ -180,17 +180,13 @@ class ProxyTransport implements Transport {
         return;
       case ProxyServerMessageDiscovery(:final socketId, :final discoveryId):
         final remote = _remotes.putIfAbsent(socketId, () => _Remote(socketId));
-        if (remote.id == discoveryId) return;
-        _cancelDial(remote);
-        remote.id = discoveryId;
-        if (_eligible(remote)) _dial(remote);
+        if (remote.discoveryId == discoveryId) return;
+        remote.discoveryId = discoveryId;
+        _requestReset(remote);
       case ProxyServerMessageWithdraw(:final socketId):
-        final remote = _remotes[socketId];
-        if (remote == null) return;
-        remote.id = null;
-        _cancelDial(remote);
+        _remotes[socketId]?.discoveryId = null;
       case ProxyServerMessageLeft(:final socketId):
-        _remotes.remove(socketId)?.release();
+        _remotes.remove(socketId)?.closeChannel();
       case ProxyServerMessageDirect(:final socketId, :final data):
         _receiveDirect(socketId, data);
     }
@@ -216,82 +212,64 @@ class ProxyTransport implements Transport {
     switch (message) {
       case DirectMessageData(:final data):
         _remotes[socketId]?.channel?.receive(data);
-      case DirectMessageDial(:final dialId):
-        _incoming(socketId, dialId);
-      case DirectMessageAccept(:final dialId):
-        final remote = _remotes[socketId];
-        if (remote != null &&
-            remote.dialId == dialId &&
-            remote.channel == null) {
-          _establish(remote, dialId);
-        }
-      case DirectMessageClose(:final dialId):
-        final remote = _remotes[socketId];
-        if (remote?.dialId == dialId) remote!.release();
+      case DirectMessageClose():
+        _remotes[socketId]?.closeChannel();
+      case DirectMessageReset():
+        final remote = _remotes.putIfAbsent(socketId, () => _Remote(socketId));
+        _receiveReset(remote, message);
     }
   }
 
-  bool _eligible(_Remote remote) =>
-      _own != null && _allowed.contains(remote.id);
-
-  void _dial(_Remote remote) {
-    if (_closed || remote.dialId != null) return;
-    final dialId = remote.dialId = ++remote.lastDialId;
-    remote.dialedId = remote.id!;
-    _sendDirect(remote.socketId, DirectMessageDial(dialId: dialId));
-  }
-
-  void _incoming(int socketId, int dialId) {
-    final own = _own;
-    final remote = _remotes.putIfAbsent(socketId, () => _Remote(socketId));
-    // Crossed requests share a connection. Both wait for acceptance, but only
-    // the lower discovery ID initiates the peer handshake.
-    final crossed =
-        own != null && remote.dialId == dialId && remote.channel == null;
-    if (crossed) {
-      final dialed = remote.dialedId;
-      if (dialed == own) {
-        _closeConnection(remote, dialId);
-        return;
-      }
-      if (dialed != null && own > dialed) remote.dialedId = null;
-    } else {
-      if (dialId <= remote.lastDialId) return;
-      remote.lastDialId = dialId;
-      if (own == null || remote.channel != null) {
-        _sendDirect(remote.socketId, DirectMessageClose(dialId: dialId));
-        return;
-      }
-      remote.dialId = dialId;
-      remote.dialedId = null;
+  void _requestReset(_Remote remote) {
+    if (_closed || _own == null || !_allowed.contains(remote.discoveryId)) {
+      return;
     }
-    _sendDirect(remote.socketId, DirectMessageAccept(dialId: dialId));
-    if (!crossed) _establish(remote, dialId);
+    if (remote.channel != null || remote.resetRequestedAs != null) return;
+    remote.resetRequestedAs = _own;
+    _sendDirect(remote.socketId, DirectMessageReset.request);
   }
 
-  void _establish(_Remote remote, int dialId) {
+  void _receiveReset(_Remote remote, DirectMessageReset reset) {
+    final requestedAs = remote.resetRequestedAs;
+    if (requestedAs == null) {
+      if (reset != DirectMessageReset.request) return;
+      remote.closeChannel();
+      // Reply even when disabled. Our Withdraw reaches the peer first.
+      _sendDirect(remote.socketId, DirectMessageReset.reply);
+      if (_own != null) _establish(remote);
+      return;
+    }
+
+    remote.resetRequestedAs = null;
+    final peer = remote.discoveryId;
+    if (peer == null) return;
+
+    // A crossed request is also incoming, so it survives filter removal.
+    // Only the lower discovery ID starts identification in that case.
+    final crossed = reset == DirectMessageReset.request;
+    final eligible = crossed ? requestedAs != peer : _allowed.contains(peer);
+    if (_own == null || !eligible) {
+      _sendDirect(remote.socketId, const DirectMessageClose());
+      return;
+    }
+    final initiator = !crossed || requestedAs < peer;
+    _establish(remote, peerDiscoveryId: initiator ? peer : null);
+  }
+
+  void _establish(_Remote remote, {Uuid4? peerDiscoveryId}) {
     if (_closed) return;
-    final channel = remote.channel = VirtualChannelController((data) {
-      if (remote.dialId == dialId) {
+    final controller = remote.channel = VirtualChannelController(
+      (data) {
         _sendDirect(remote.socketId, DirectMessageData(data: data));
-      }
-    }, () => _closeConnection(remote, dialId));
-    _peers.add(
-      CandidateConnection(channel.channel, peerDiscoveryId: remote.dialedId),
+      },
+      () {
+        remote.channel = null;
+        _sendDirect(remote.socketId, const DirectMessageClose());
+      },
     );
-  }
-
-  void _cancelDial(_Remote remote) {
-    final dialId = remote.dialId;
-    if (dialId != null && remote.channel == null) {
-      _closeConnection(remote, dialId);
-    }
-  }
-
-  void _closeConnection(_Remote remote, int dialId) {
-    if (remote.dialId != dialId) return;
-    remote.release();
-    _sendDirect(remote.socketId, DirectMessageClose(dialId: dialId));
+    _peers.add(
+      CandidateConnection(controller.channel, peerDiscoveryId: peerDiscoveryId),
+    );
   }
 
   void _fail(Object error, StackTrace stack) {
@@ -314,7 +292,7 @@ class ProxyTransport implements Transport {
     _closing = Future<void>.microtask(() async {
       _heartbeat?.close();
       for (final remote in _remotes.values) {
-        remote.release();
+        remote.closeChannel();
       }
       _remotes.clear();
 
@@ -339,18 +317,16 @@ class ProxyTransport implements Transport {
 
 class _Remote {
   final int socketId;
-  Uuid4? id;
-  // Declining a newer dial advances the counter but keeps the live ID.
-  int lastDialId = 0;
-  int? dialId;
-  Uuid4? dialedId;
+  Uuid4? discoveryId;
+
+  // Keep the advertised ID from the request until the peer's reset arrives.
+  // Ordered delivery puts all data and closes from the old channel before it.
+  Uuid4? resetRequestedAs;
   VirtualChannelController? channel;
 
   _Remote(this.socketId);
 
-  void release() {
-    dialId = null;
-    dialedId = null;
+  void closeChannel() {
     channel?.close();
     channel = null;
   }

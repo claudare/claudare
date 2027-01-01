@@ -48,6 +48,52 @@ void main() {
 
   final a = Uuid4.staticValue(1);
   final b = Uuid4.staticValue(2);
+
+  test(
+    'simultaneous restarts reuse the sockets without leaking old records',
+    () async {
+      final config = ProxyTransportConfig(
+        url: baseUrl.toString(),
+        group: 'pair',
+      );
+      final first = ProxyTransport(config: config, logger: const NoopLogger());
+      final second = ProxyTransport(config: config, logger: const NoopLogger());
+      addTearDown(first.close);
+      addTearDown(second.close);
+      final left = StreamIterator(first.candidateConnections);
+      final right = StreamIterator(second.candidateConnections);
+      addTearDown(left.cancel);
+      addTearDown(right.cancel);
+
+      Future<void> connect() async {
+        await Future.wait([
+          first.enableDiscovery(a, [b]),
+          second.enableDiscovery(b, [a]),
+        ]);
+        expect(await left.moveNext(), isTrue);
+        expect(await right.moveNext(), isTrue);
+        expect(left.current.peerDiscoveryId, b);
+        expect(right.current.isInitiator, isFalse);
+      }
+
+      await Future.wait([first.start(), second.start()]);
+      await connect();
+      await first.enableDiscovery(a, []);
+      await second.enableDiscovery(b, []);
+      left.current.channel.sink.add(utf8.encode('old'));
+      await Future.wait([
+        left.current.channel.sink.close(),
+        right.current.channel.sink.close(),
+      ]);
+      await connect();
+      left.current.channel.sink.add(utf8.encode('fresh'));
+      expect(
+        await right.current.channel.stream.map(utf8.decode).first,
+        'fresh',
+      );
+    },
+  );
+
   test('redialing one socket pair leaves another channel open', () async {
     final config = ProxyTransportConfig(url: baseUrl.toString(), group: 'room');
     final c = Uuid4.staticValue(3);

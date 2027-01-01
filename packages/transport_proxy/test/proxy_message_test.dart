@@ -38,9 +38,9 @@ void main() {
   }
   final direct = DirectMessage.codec;
   for (final (name, message) in <(String, DirectMessage)>[
-    ('dial', const DirectMessageDial(dialId: 512)),
-    ('accept', const DirectMessageAccept(dialId: 512)),
-    ('close', const DirectMessageClose(dialId: 512)),
+    for (final reset in DirectMessageReset.values)
+      ('reset ${reset.name}', reset),
+    ('close', const DirectMessageClose()),
     ('data', DirectMessageData(data: data)),
   ]) {
     test('$name survives a binary round trip', () {
