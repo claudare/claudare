@@ -10,6 +10,7 @@ import 'package:web_socket_channel/io.dart';
 
 import 'direct_message.dart';
 import 'proxy_client_message.dart';
+import 'proxy_close_reason.dart';
 import 'proxy_config.dart';
 import 'proxy_heartbeat.dart';
 import 'proxy_init.dart';
@@ -65,9 +66,15 @@ class ProxyTransport implements Transport {
     try {
       final socket = await WebSocket.connect(
         url,
+        protocols: const [ProxyInit.subprotocol],
         headers: headers,
         customClient: client,
       );
+      if (socket.protocol != ProxyInit.subprotocol) {
+        const reason = ProxyCloseReason.protocolMismatch;
+        unawaited(socket.close(reason.value, reason.name));
+        throw const WebSocketException('Proxy subprotocol mismatch');
+      }
       final channel = IOWebSocketChannel(socket);
       await channel.ready;
       return channel;

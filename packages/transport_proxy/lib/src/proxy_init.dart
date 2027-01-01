@@ -1,5 +1,8 @@
 /// Connection initialization carried in HTTP headers.
 class ProxyInit {
+  /// Required WebSocket subprotocol.
+  static const subprotocol = 'claudare-0';
+
   /// Routing scope shared by peers.
   final String group;
 

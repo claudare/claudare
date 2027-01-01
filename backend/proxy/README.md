@@ -5,6 +5,7 @@ A single threaded development server for WebSocket proxy replication.
 this server.
 
 Each access group supports up to eight simultaneous connections.
+Clients must offer the `claudare-0` WebSocket subprotocol.
 
 Nightly downloads are available from [Proxy releases][releases].
 

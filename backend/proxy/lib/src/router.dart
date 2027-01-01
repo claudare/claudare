@@ -38,7 +38,6 @@ class _Room {
 
   void register(WebSocketChannel channel) {
     if (_peers.length >= 8) {
-      channel.stream.listen(null, onError: (Object _) {});
       _close(channel, ProxyCloseReason.roomFull);
       return;
     }
@@ -154,11 +153,15 @@ Router createRouter({
       }
       final group = init.group;
       return webSocketHandler((channel, protocol) {
+        if (protocol != ProxyInit.subprotocol) {
+          _close(channel, ProxyCloseReason.protocolMismatch);
+          return;
+        }
         final room = rooms.putIfAbsent(
           group,
           () => _Room(logger, timerFactory, () => rooms.remove(group)),
         );
         room.register(channel);
-      })(request);
+      }, protocols: const [ProxyInit.subprotocol])(request);
     });
 }

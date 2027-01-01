@@ -1,8 +1,9 @@
 enum ProxyCloseReason {
   normal(1000),
-  badMessage(4001),
-  roomFull(4002),
-  timeout(4003),
+  protocolMismatch(4000),
+  roomFull(4001),
+  timeout(4002),
+  badMessage(4003),
   streamError(4011);
 
   const ProxyCloseReason(this.value);

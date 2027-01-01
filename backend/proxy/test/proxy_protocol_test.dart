@@ -23,6 +23,19 @@ void main() {
     addTearDown(() => server.close(force: true));
   });
 
+  test(
+    'proxy closes an upgraded socket without a negotiated subprotocol',
+    () async {
+      final socket = await WebSocket.connect(
+        baseUrl.toString(),
+        headers: ProxyInit(group: 'pair').toHeaders(),
+      );
+      addTearDown(socket.close);
+      await expectLater(socket, emitsDone);
+      expect(socket.closeCode, ProxyCloseReason.protocolMismatch.value);
+    },
+  );
+
   test('proxy transports exchange data after both withdraw', () async {
     final config = ProxyTransportConfig(url: baseUrl.toString(), group: 'pair');
     final first = ProxyTransport(config: config, logger: const NoopLogger());
@@ -267,6 +280,7 @@ class _ProxyClient {
   static Future<_ProxyClient> connect(Uri baseUrl, String group) async {
     final socket = await WebSocket.connect(
       baseUrl.toString(),
+      protocols: const [ProxyInit.subprotocol],
       headers: ProxyInit(group: group).toHeaders(),
     );
     final client = _ProxyClient(socket);
