@@ -9,8 +9,6 @@ sealed class ProxyServerMessage {
   static final codec = BinaryCodec<ProxyServerMessage>(
     encode: (message, w) {
       switch (message) {
-        case ProxyServerMessageKeepalive():
-          w.writeUint8(ProxyServerMessageKeepalive._type);
         case ProxyServerMessageDiscovery(:final socketId, :final discoveryId):
           w.writeUint8(ProxyServerMessageDiscovery._type);
           w.writeVarUint(socketId);
@@ -30,7 +28,6 @@ sealed class ProxyServerMessage {
     decode: (r) {
       try {
         return switch (r.readUint8()) {
-          ProxyServerMessageKeepalive._type => ProxyServerMessageKeepalive(),
           ProxyServerMessageDiscovery._type => ProxyServerMessageDiscovery(
             socketId: r.readVarUint(),
             discoveryId: Uuid4.decode(r),
@@ -52,12 +49,6 @@ sealed class ProxyServerMessage {
       }
     },
   );
-
-  const new();
-}
-
-class ProxyServerMessageKeepalive extends ProxyServerMessage {
-  static const _type = 0;
 
   const new();
 }

@@ -10,22 +10,18 @@ import 'package:transport_proxy/transport_proxy.dart';
 import 'proxy_transport_test_helper.dart';
 
 void main() {
-  const interval = Duration(seconds: 1);
   late TestProxy proxy;
-  late TestClock clock;
   late TestTransport a;
   late TestTransport b;
 
   setUp(() {
     proxy = TestProxy();
-    clock = TestClock();
-    a = TestTransport(proxy, clock, 'a');
-    b = TestTransport(proxy, clock, 'b');
+    a = TestTransport(proxy, 'a');
+    b = TestTransport(proxy, 'b');
   });
 
   tearDown(() async {
     await Future.wait([a.close(), b.close()]);
-    expect(clock.activeTimers, 0);
   });
 
   Future<void> connect() async {
@@ -40,7 +36,7 @@ void main() {
     () async {
       await a.transport.start();
       await b.start(dial: false);
-      await clock.elapse(interval);
+      await flushMessages();
       expect(a.peers, isEmpty);
       expect(b.peers, isEmpty);
       await a.enable();
@@ -90,7 +86,7 @@ void main() {
       final stale = proxy.sockets[actor]!;
       final old = survivor.peers.single.channel;
       await previous.close();
-      final replacement = TestTransport(proxy, clock, actor);
+      final replacement = TestTransport(proxy, actor);
       addTearDown(replacement.close);
       await replacement.start(dial: actor == 'a');
       await flushMessages();
@@ -248,22 +244,14 @@ void main() {
     expect(proxy.direct.single, DirectMessageReset.request);
   }
 
-  test(
-    'a late reset completes once while the proxy socket stays healthy',
-    () async {
-      await startReset();
-      for (var i = 0; i < 3; i++) {
-        await clock.elapse(const Duration(seconds: 10));
-        inject(const ProxyServerMessageKeepalive());
-        await flushMessages();
-      }
-      expect(a.peers, isEmpty);
-      expect(proxy.direct.single, DirectMessageReset.request);
-      direct(DirectMessageReset.reply);
-      await flushMessages();
-      expect(a.peers.single.peerDiscoveryId, device('b'));
-    },
-  );
+  test('a reset reply completes the pending dial', () async {
+    await startReset();
+    expect(a.peers, isEmpty);
+    expect(proxy.direct.single, DirectMessageReset.request);
+    direct(DirectMessageReset.reply);
+    await flushMessages();
+    expect(a.peers.single.peerDiscoveryId, device('b'));
+  });
 
   test('an unexpected reply leaves the current channel open', () async {
     await startReset();
@@ -399,7 +387,7 @@ void main() {
   test('invalid direct payloads leave peer channels open', () async {
     await a.close();
     final logger = RecordingLogger();
-    a = TestTransport(proxy, clock, 'a', logger: logger);
+    a = TestTransport(proxy, 'a', logger: logger);
     await connect();
     inject(
       ProxyServerMessageDirect(
@@ -414,25 +402,6 @@ void main() {
       logger.entries.where((e) => e.level == LogLevel.warning),
       hasLength(1),
     );
-  });
-
-  test('socket keepalives sustain an idle connection', () async {
-    await connect();
-    for (var i = 0; i < 12; i++) {
-      await clock.elapse(const Duration(seconds: 10));
-      for (final actor in ['a', 'b']) {
-        proxy.injectRaw(
-          actor,
-          ProxyServerMessage.codec.toBinary(
-            const ProxyServerMessageKeepalive(),
-          ),
-        );
-      }
-      await flushMessages();
-    }
-    a.peers.single.channel.sink.add(Uint8List(0));
-    expect(await b.peers.single.channel.stream.first, isEmpty);
-    expect(proxy.direct.whereType<DirectMessageData>(), hasLength(1));
   });
 
   test(
@@ -453,19 +422,11 @@ void main() {
     },
   );
 
-  test('socket expiry terminates idle peer channels', () async {
-    await connect();
-    await clock.elapse(const Duration(seconds: 20));
-    await a.peers.single.channel.sink.done;
-    await b.peers.single.channel.sink.done;
-    expect([...a.errors, ...b.errors], contains(isA<TimeoutException>()));
-  });
-
   test('ignores its own discovery and isolates groups', () async {
-    final other = TestTransport(proxy, clock, 'c', group: 'other');
+    final other = TestTransport(proxy, 'c', group: 'other');
     await a.start();
     await other.start();
-    await clock.elapse(interval * 2);
+    await flushMessages();
     expect(a.peers, isEmpty);
     expect(other.peers, isEmpty);
     await other.close();
@@ -477,9 +438,9 @@ void main() {
       await connect();
       await a.transport.disableDiscovery();
       await a.transport.disableDiscovery();
-      final c = TestTransport(proxy, clock, 'c');
+      final c = TestTransport(proxy, 'c');
       await c.start();
-      await clock.elapse(interval);
+      await flushMessages();
       expect(a.peers, hasLength(1));
       expect(c.peers, hasLength(1));
       b.peers.first.channel.sink.add(utf8.encode('still connected'));
@@ -512,7 +473,7 @@ void main() {
     'closing one peer leaves the others connected in both directions',
     () async {
       await connect();
-      final c = TestTransport(proxy, clock, 'c');
+      final c = TestTransport(proxy, 'c');
       c.onPeer = (peer) {
         peer.channel.stream.listen((data) => peer.channel.sink.add(data));
       };
@@ -530,21 +491,6 @@ void main() {
     },
   );
 
-  test('idle sockets send keepalives and expire without a reply', () async {
-    await a.start();
-    await clock.elapse(const Duration(seconds: 10));
-    expect(proxy.sent.last, isA<ProxyClientMessageKeepalive>());
-    await clock.elapse(const Duration(seconds: 10));
-    expect(a.errors.single, isA<TimeoutException>());
-    expect(clock.activeTimers, 0);
-  });
-  test('traffic postpones keepalive', () async {
-    await connect();
-    await clock.elapse(const Duration(seconds: 5));
-    a.peers.single.channel.sink.add(Uint8List(0));
-    await clock.elapse(const Duration(seconds: 5));
-    expect(proxy.sent.whereType<ProxyClientMessageKeepalive>(), hasLength(1));
-  });
   test('changing both advertisements preserves open channels', () async {
     await connect();
     await a.transport.enableDiscovery(device('c'), {});
@@ -555,7 +501,7 @@ void main() {
   });
   test('two sockets advertising one ID yield independent candidates', () async {
     await connect();
-    final other = TestTransport(proxy, clock, 'b');
+    final other = TestTransport(proxy, 'b');
     addTearDown(other.close);
     await other.start(dial: false);
     await flushMessages();
@@ -590,7 +536,6 @@ void main() {
     await a.close();
     a = TestTransport(
       proxy,
-      clock,
       'a',
       open: (_, _) async {
         throw const FormatException('opening failed');
@@ -604,7 +549,7 @@ void main() {
   test('close during startup disposes a late connection', () async {
     await a.close();
     final opening = Completer<StreamChannel<Object?>>();
-    a = TestTransport(proxy, clock, 'a', open: (_, _) => opening.future);
+    a = TestTransport(proxy, 'a', open: (_, _) => opening.future);
     final starting = a.transport.start();
     await a.close();
     opening.complete(
@@ -660,7 +605,7 @@ void main() {
   test('malformed message diagnostics exclude payload contents', () async {
     await a.close();
     final logger = RecordingLogger();
-    a = TestTransport(proxy, clock, 'a', logger: logger);
+    a = TestTransport(proxy, 'a', logger: logger);
     await connect();
     proxy.injectRaw('a', 'secret-malformed-payload');
     await flushMessages();
@@ -677,7 +622,6 @@ void main() {
       config: ProxyTransportConfig(url: 'ws://unused', group: 'test'),
       logger: const NoopLogger(),
       openConnection: proxy.open,
-      timerFactory: clock.schedule,
     );
     await transport.start();
     await transport.close();

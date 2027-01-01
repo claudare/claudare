@@ -10,7 +10,6 @@ void main() {
   final client = ProxyClientMessage.codec;
   final server = ProxyServerMessage.codec;
   for (final message in <ProxyClientMessage>[
-    const ProxyClientMessageKeepalive(),
     const ProxyClientMessageWithdraw(),
     ProxyClientMessageDiscovery(discoveryId: id),
     ProxyClientMessageDirect(socketId: 256, data: data),
@@ -23,7 +22,6 @@ void main() {
     });
   }
   for (final message in <ProxyServerMessage>[
-    const ProxyServerMessageKeepalive(),
     const ProxyServerMessageWithdraw(socketId: 255),
     const ProxyServerMessageLeft(socketId: 2),
     ProxyServerMessageDiscovery(socketId: 3, discoveryId: id),

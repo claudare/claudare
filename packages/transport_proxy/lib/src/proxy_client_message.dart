@@ -9,8 +9,6 @@ sealed class ProxyClientMessage {
   static final codec = BinaryCodec<ProxyClientMessage>(
     encode: (message, w) {
       switch (message) {
-        case ProxyClientMessageKeepalive():
-          w.writeUint8(ProxyClientMessageKeepalive._type);
         case ProxyClientMessageDiscovery(:final discoveryId):
           w.writeUint8(ProxyClientMessageDiscovery._type);
           discoveryId.encode(w);
@@ -25,7 +23,6 @@ sealed class ProxyClientMessage {
     decode: (r) {
       try {
         return switch (r.readUint8()) {
-          ProxyClientMessageKeepalive._type => ProxyClientMessageKeepalive(),
           ProxyClientMessageDiscovery._type => ProxyClientMessageDiscovery(
             discoveryId: Uuid4.decode(r),
           ),
@@ -41,13 +38,6 @@ sealed class ProxyClientMessage {
       }
     },
   );
-
-  const new();
-}
-
-/// Sent after ten seconds without outgoing traffic.
-class ProxyClientMessageKeepalive extends ProxyClientMessage {
-  static const _type = 0;
 
   const new();
 }

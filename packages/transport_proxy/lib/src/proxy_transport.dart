@@ -12,7 +12,6 @@ import 'direct_message.dart';
 import 'proxy_client_message.dart';
 import 'proxy_close_reason.dart';
 import 'proxy_config.dart';
-import 'proxy_heartbeat.dart';
 import 'proxy_init.dart';
 import 'proxy_server_message.dart';
 
@@ -37,13 +36,11 @@ class ProxyTransport implements Transport {
   final ProxyConnectionOpener? _openConnection;
   final HttpClient Function() _createHttpClient;
   HttpClient? _connectingClient;
-  final TransportTimerFactory _timerFactory;
 
   final _peers = StreamController<CandidateConnection>();
   final _done = Completer<void>();
   StreamChannel<Object?>? _socket;
   StreamSubscription<Object?>? _messages;
-  ProxyHeartbeat? _heartbeat;
   bool _started = false;
   bool _closed = false;
   Future<void>? _closing;
@@ -53,7 +50,6 @@ class ProxyTransport implements Transport {
     required this._logger,
     this._openConnection,
     this._createHttpClient = HttpClient.new,
-    this._timerFactory = Timer.new,
   }) {
     _done.future.ignore();
   }
@@ -75,6 +71,7 @@ class ProxyTransport implements Transport {
         unawaited(socket.close(reason.value, reason.name));
         throw const WebSocketException('Proxy subprotocol mismatch');
       }
+      socket.pingInterval = ProxyInit.pingInterval;
       final channel = IOWebSocketChannel(socket);
       await channel.ready;
       return channel;
@@ -113,11 +110,6 @@ class ProxyTransport implements Transport {
         return;
       }
       _socket = socket;
-      _heartbeat = ProxyHeartbeat(
-        _timerFactory,
-        () => _send(const ProxyClientMessageKeepalive()),
-        () => _fail(TimeoutException('Proxy timed out'), StackTrace.current),
-      );
       _messages = socket.stream.listen(
         _receive,
         onError: _fail,
@@ -163,7 +155,6 @@ class ProxyTransport implements Transport {
     if (_closed) return;
     try {
       _socket!.sink.add(ProxyClientMessage.codec.toBinary(message));
-      _heartbeat!.sent();
     } on Exception catch (error, stack) {
       _fail(error, stack);
     }
@@ -181,10 +172,7 @@ class ProxyTransport implements Transport {
       _fail(error, stack);
       return;
     }
-    _heartbeat!.received();
     switch (message) {
-      case ProxyServerMessageKeepalive():
-        return;
       case ProxyServerMessageDiscovery(:final socketId, :final discoveryId):
         final remote = _remotes.putIfAbsent(socketId, () => _Remote(socketId));
         if (remote.discoveryId == discoveryId) return;
@@ -297,7 +285,6 @@ class ProxyTransport implements Transport {
     _connectingClient?.close(force: true);
     _connectingClient = null;
     _closing = Future<void>.microtask(() async {
-      _heartbeat?.close();
       for (final remote in _remotes.values) {
         remote.closeChannel();
       }

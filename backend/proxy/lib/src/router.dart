@@ -12,7 +12,6 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 class _Peer {
   final int id;
   final WebSocketChannel channel;
-  late final ProxyHeartbeat heartbeat;
   Uuid4? discoveryId;
   bool advertised = false;
 
@@ -24,17 +23,15 @@ class _Peer {
 
   void sendBytes(Uint8List bytes) {
     channel.sink.add(bytes);
-    heartbeat.sent();
   }
 }
 
 class _Room {
   final Logger logger;
-  final TransportTimerFactory timerFactory;
   final void Function() onEmpty;
   final _peers = <int, _Peer>{};
   int _next = 0;
-  _Room(this.logger, this.timerFactory, this.onEmpty);
+  _Room(this.logger, this.onEmpty);
 
   void register(WebSocketChannel channel) {
     if (_peers.length >= 8) {
@@ -43,11 +40,6 @@ class _Room {
     }
     final peer = _Peer(++_next, channel);
     _peers[peer.id] = peer;
-    peer.heartbeat = ProxyHeartbeat(
-      timerFactory,
-      () => peer.send(const ProxyServerMessageKeepalive()),
-      () => _remove(peer, ProxyCloseReason.timeout),
-    );
     for (final other in _peers.values) {
       if (other.discoveryId case final id?) {
         peer.send(
@@ -63,7 +55,6 @@ class _Room {
             throw const FormatException('Expected binary frame');
           }
           final message = ProxyClientMessage.codec.fromBinary(frame);
-          peer.heartbeat.received();
           _receive(peer, message);
         } on FormatException {
           logger.warning('Invalid proxy frame');
@@ -84,8 +75,6 @@ class _Room {
 
   void _receive(_Peer peer, ProxyClientMessage message) {
     switch (message) {
-      case ProxyClientMessageKeepalive():
-        return;
       case ProxyClientMessageDiscovery(:final discoveryId):
         if (peer.discoveryId == discoveryId) return;
         peer.advertised = true;
@@ -122,7 +111,6 @@ class _Room {
 
   void _remove(_Peer peer, ProxyCloseReason reason) {
     if (_peers.remove(peer.id) == null) return;
-    peer.heartbeat.close();
     _close(peer.channel, reason);
     if (_peers.isEmpty) {
       onEmpty();
@@ -137,10 +125,7 @@ void _close(WebSocketChannel channel, ProxyCloseReason reason) {
 }
 
 /// Creates an isolated proxy server with group-scoped rooms.
-Router createRouter({
-  required Logger logger,
-  TransportTimerFactory timerFactory = Timer.new,
-}) {
+Router createRouter({required Logger logger}) {
   final rooms = <String, _Room>{};
   return Router()
     ..get('/health', (Request request) => Response.ok('Ok'))
@@ -152,16 +137,20 @@ Router createRouter({
         return Response.badRequest(body: 'Invalid init');
       }
       final group = init.group;
-      return webSocketHandler((channel, protocol) {
-        if (protocol != ProxyInit.subprotocol) {
-          _close(channel, ProxyCloseReason.protocolMismatch);
-          return;
-        }
-        final room = rooms.putIfAbsent(
-          group,
-          () => _Room(logger, timerFactory, () => rooms.remove(group)),
-        );
-        room.register(channel);
-      }, protocols: const [ProxyInit.subprotocol])(request);
+      return webSocketHandler(
+        (channel, protocol) {
+          if (protocol != ProxyInit.subprotocol) {
+            _close(channel, ProxyCloseReason.protocolMismatch);
+            return;
+          }
+          final room = rooms.putIfAbsent(
+            group,
+            () => _Room(logger, () => rooms.remove(group)),
+          );
+          room.register(channel);
+        },
+        protocols: const [ProxyInit.subprotocol],
+        pingInterval: ProxyInit.pingInterval,
+      )(request);
     });
 }
