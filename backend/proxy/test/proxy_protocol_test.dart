@@ -223,6 +223,46 @@ void main() {
     },
   );
 
+  test('a socket can send and receive before advertising', () async {
+    final sender = await join();
+    final receiver = await join();
+    receiver.advertise(b);
+    final target = await sender.discovery();
+
+    sender.data(target.socketId, 1);
+    final request = await receiver.receive() as ProxyServerMessageDirect;
+    expect(request.data, [1]);
+    receiver.data(request.socketId, 2);
+    final reply = await sender.receive() as ProxyServerMessageDirect;
+    expect(reply.socketId, target.socketId);
+    expect(reply.data, [2]);
+  });
+
+  test('a socket can send a direct message to itself', () async {
+    final sender = await join();
+    final observer = await join();
+    sender.advertise(a);
+    final source = await observer.discovery();
+
+    sender.data(source.socketId, 1);
+    final frame = await sender.receive() as ProxyServerMessageDirect;
+    expect(frame.socketId, source.socketId);
+    expect(frame.data, [1]);
+  });
+
+  test('Left identifies a socket that never advertised', () async {
+    final observer = await join();
+    final sender = await join();
+    observer.advertise(a);
+    final target = await sender.discovery();
+    sender.data(target.socketId, 1);
+    final source = await observer.receive() as ProxyServerMessageDirect;
+
+    await sender._socket.close();
+    final left = await observer.receive() as ProxyServerMessageLeft;
+    expect(left.socketId, source.socketId);
+  });
+
   test('stale destinations cannot reach replacement sockets', () async {
     final sender = await join();
     final receiver = await join();
@@ -234,7 +274,6 @@ void main() {
     replacement.advertise(b);
     final current = await sender.discovery();
     expect(current.socketId, isNot(old.socketId));
-    sender.data(current.socketId, 0);
     sender.advertise(a);
     final source = await replacement.discovery();
     sender.data(old.socketId, 1);

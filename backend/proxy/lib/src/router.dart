@@ -9,11 +9,12 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 import 'package:transport_proxy/transport_proxy.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+const maxPeers = 8;
+
 class _Peer {
   final int id;
   final WebSocketChannel channel;
   Uuid4? discoveryId;
-  bool advertised = false;
 
   _Peer(this.id, this.channel);
 
@@ -34,7 +35,7 @@ class _Room {
   _Room(this.logger, this.onEmpty);
 
   void register(WebSocketChannel channel) {
-    if (_peers.length >= 8) {
+    if (_peers.length >= maxPeers) {
       _close(channel, ProxyCloseReason.roomFull);
       return;
     }
@@ -77,7 +78,6 @@ class _Room {
     switch (message) {
       case ProxyClientMessageDiscovery(:final discoveryId):
         if (peer.discoveryId == discoveryId) return;
-        peer.advertised = true;
         peer.discoveryId = discoveryId;
         _broadcast(
           peer,
@@ -91,14 +91,9 @@ class _Room {
         peer.discoveryId = null;
         _broadcast(peer, ProxyServerMessageWithdraw(socketId: peer.id));
       case ProxyClientMessageDirect(:final socketId, :final data):
-        final target = _peers[socketId];
-        if (!peer.advertised ||
-            target == null ||
-            !target.advertised ||
-            target == peer) {
-          return;
-        }
-        target.send(ProxyServerMessageDirect(socketId: peer.id, data: data));
+        _peers[socketId]?.send(
+          ProxyServerMessageDirect(socketId: peer.id, data: data),
+        );
     }
   }
 
@@ -114,7 +109,7 @@ class _Room {
     _close(peer.channel, reason);
     if (_peers.isEmpty) {
       onEmpty();
-    } else if (peer.advertised) {
+    } else {
       _broadcast(peer, ProxyServerMessageLeft(socketId: peer.id));
     }
   }
